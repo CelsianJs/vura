@@ -23,6 +23,8 @@ import { fileURLToPath } from 'node:url';
 import { renderToString } from 'what-framework/server';
 import { h } from 'what-framework';
 import { marked } from 'marked';
+import { DOC_GROUPS, LADDER, REFERENCE, SELF_HOST, PLATFORM } from './nav.mjs';
+import { runDocsSearch } from './search/build-step.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const DIST = join(ROOT, 'dist');
@@ -63,49 +65,32 @@ const BADGE = `v${VERSION}`;
 // ---------------------------------------------------------------------------
 // Sidebar nav data
 // ---------------------------------------------------------------------------
-const LADDER = [
-  ['/ladder/0-create', '0 · Create an app'],
-  ['/ladder/1-static', '1 · Static page'],
-  ['/ladder/2-cache', '2 · Server + cache'],
-  ['/ladder/3-api', '3 · API route'],
-  ['/ladder/4-hot', '4 · Hot route'],
-  ['/ladder/5-tasks', '5 · Background task'],
-  ['/ladder/6-deploy', '6 · Deploy'],
-];
+// The sidebar's pages live in nav.mjs, which the docs search reads too.
 
-const REFERENCE = [
-  ['/reference/config', 'vura.config'],
-  ['/reference/route-kinds', 'Route kinds'],
-  ['/reference/page-modes', 'Page modes'],
-  ['/reference/data-fetching', 'Data fetching'],
-  ['/reference/actions', 'Server actions'],
-  ['/reference/tasks', 'Tasks'],
-  ['/reference/streaming', 'Streaming'],
-  ['/reference/middleware', 'Middleware'],
-  ['/reference/hooks', 'Hooks'],
-  ['/reference/errors', 'Error handling'],
-  ['/reference/auth', 'Auth'],
-  ['/reference/logging', 'Logging'],
-  ['/reference/server', 'Programmatic server'],
-  ['/reference/cli', 'CLI'],
-  ['/reference/build-output', 'Build output'],
-  ['/reference/adapters', 'Adapters'],
-];
-
-const SELF_HOST = [
-  ['/self-host', 'Overview'],
-  ['/self-host/node-vps', 'Node / VPS'],
-  ['/self-host/docker', 'Docker'],
-  ['/self-host/fly', 'Fly.io'],
-  ['/self-host/railway', 'Railway'],
-  ['/self-host/cloudflare', 'Cloudflare Workers'],
-  ['/self-host/lambda', 'AWS Lambda'],
-];
-
-const PLATFORM = [
-  ['/platform/services', 'Services'],
-  ['/platform/headers-and-redirects', 'Headers and redirects'],
-];
+// Headings get GitHub-style ids, so "#factory-helpers" links land and the docs
+// search can open a section. Ids are unique per page: a repeat gets "-1", "-2".
+let headingIds = new Map();
+function headingSlug(html) {
+  let text = html.replace(/<[^>]*>/g, '');
+  text = text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|#39);/gi, (m, e) => {
+    const named = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e.toLowerCase()];
+    if (named) return named;
+    const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return String.fromCodePoint(n);
+  });
+  const base = text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-') || 'section';
+  const seen = headingIds.get(base) ?? 0;
+  headingIds.set(base, seen + 1);
+  return seen === 0 ? base : `${base}-${seen}`;
+}
+marked.use({
+  renderer: {
+    heading({ tokens, depth }) {
+      const inner = this.parser.parseInline(tokens);
+      return `<h${depth} id="${headingSlug(inner)}">${inner}</h${depth}>\n`;
+    },
+  },
+});
 
 // ---------------------------------------------------------------------------
 // Chrome HTML snippets
@@ -113,6 +98,13 @@ const PLATFORM = [
 const THEME_TOGGLE = `<button class="theme-toggle" aria-label="Toggle theme">
       <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
       <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+    </button>`;
+
+// Hidden until /search.js binds it, so a reader without scripts never sees a dead button.
+const SEARCH_BUTTON = `<button class="search-trigger" type="button" aria-label="Search docs" aria-keyshortcuts="/ Control+K Meta+K" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+      <span class="search-trigger-label">Search docs</span>
+      <kbd class="search-trigger-kbd">/</kbd>
     </button>`;
 
 const GITHUB_LINK = `<a href="https://github.com/CelsianJs/vura" class="nav-github" target="_blank" rel="noopener" data-lf="nav.github">
@@ -129,6 +121,7 @@ function navHtml() {
       </a>
     </div>
     <div class="nav-right">
+      ${SEARCH_BUTTON}
       ${GITHUB_LINK}
       ${THEME_TOGGLE}
     </div>
@@ -239,6 +232,7 @@ function headHtml(title, { description, canonical } = {}) {
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
   <script src="/theme.js"></script>
+  <script src="/search.js" defer></script>
 ${LITTLE_FRIEND}
 </head>`;
 }
@@ -355,6 +349,7 @@ function walkPagesSync(dir, routeBase) {
       const slug = entry.name.replace(/\.md$/, '');
       const route = slug === 'index' ? (routeBase || '/') : `${routeBase}/${slug}`;
       const src = readFileSync(join(dir, entry.name), 'utf8');
+      headingIds = new Map();
       // Extract title from first h1
       const titleMatch = src.match(/^#\s+(.+)$/m);
       const title = titleMatch ? titleMatch[1].trim() : route.split('/').pop() || 'Vura';
@@ -416,6 +411,17 @@ if (existsSync(landingPath)) {
 
 // Markdown pages
 total += walkPagesSync(PAGES_DIR, '');
+
+// Docs search: writes /search.js, and on a production build syncs the Headband
+// index (search/build-step.mjs). It never fails the build.
+await runDocsSearch({ staticDir: STATIC_DIR, groups: DOC_GROUPS });
+manifestPages.push({
+  filePath: 'search.js',
+  urlPattern: '/search.js',
+  mode: 'static',
+  hasGetServerData: false,
+  config: { staticKey: 'search.js' },
+});
 
 // Vura Platform artifact: emit the route manifest the deploy pipeline reads.
 // Pure-static site → no api/hot/serverless routes, no layouts.
