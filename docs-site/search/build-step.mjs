@@ -57,7 +57,8 @@ export function renderSearchScript(config) {
   if (!src.includes(CONFIG_MARKER)) throw new Error('docs search: search.js lost its config marker');
   // U+2028/2029 are line breaks inside a script's string literal on old engines.
   const json = JSON.stringify(config).replace(/[\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
-  return src.replace(CONFIG_MARKER, json);
+  // A function, so a "$'" or "$&" in a docs title is text, not a replacement pattern.
+  return src.replace(CONFIG_MARKER, () => json);
 }
 
 /**
@@ -112,15 +113,21 @@ export async function runDocsSearch(opts) {
   }
 
   const version = buildVersion();
+  // Past the overall limit the sync is aborted, not just abandoned: no request
+  // it has not sent yet goes out, so it cannot write or delete after the warning.
+  const stop = new AbortController();
   let timer;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`gave up after ${OVERALL_TIMEOUT_MS / 1000} s`)), OVERALL_TIMEOUT_MS);
+    timer = setTimeout(() => {
+      stop.abort();
+      reject(new Error(`gave up after ${OVERALL_TIMEOUT_MS / 1000} s`));
+    }, OVERALL_TIMEOUT_MS);
     timer.unref?.();
   });
   try {
     const result = await Promise.race([
       syncDocsIndex(
-        { host: plan.host, adminKey: plan.adminKey, index: DOCS_SEARCH_INDEX, records, version },
+        { host: plan.host, adminKey: plan.adminKey, index: DOCS_SEARCH_INDEX, records, version, signal: stop.signal },
         { fetch: opts.fetch ?? fetch }
       ),
       timeout,

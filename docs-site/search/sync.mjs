@@ -11,7 +11,9 @@
 // Two production builds can finish out of order. Every document carries the
 // `version` of the build that wrote it (its commit time), so a sync whose
 // version is older than one the index already holds writes nothing, and a sync
-// never deletes a document a newer build wrote.
+// never deletes a document a newer build wrote. Two syncs whose few seconds
+// overlap exactly can still leave the older docs; the next production build
+// corrects that.
 import { DOCS_SEARCH_DEFAULT_HOST, DOCS_SEARCH_SETTINGS } from './config.mjs';
 
 /** Most JSON per write request. The docs are far smaller, so this is one request. */
@@ -95,7 +97,7 @@ export function byteBatches(records, maxBytes) {
 
 /**
  * @param {{ host: string, adminKey: string, index: string, records: object[], version: number,
- *           timeoutMs?: number, taskWaitMs?: number }} opts
+ *           timeoutMs?: number, taskWaitMs?: number, signal?: AbortSignal }} opts
  * @param {{ fetch: typeof fetch, sleep?: (ms: number) => Promise<void> }} deps
  * @returns {Promise<{ written: number, deleted: number, skipped?: string }>}
  */
@@ -106,6 +108,9 @@ export async function syncDocsIndex(opts, deps) {
   const index = encodeURIComponent(opts.index);
 
   async function call(method, path, body) {
+    if (opts.signal?.aborted) throw new DocsSyncError(`${method} ${path}: the sync was stopped`);
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = opts.signal && AbortSignal.any ? AbortSignal.any([opts.signal, timeout]) : timeout;
     let res;
     try {
       res = await deps.fetch(`${base}${path}`, {
@@ -115,7 +120,7 @@ export async function syncDocsIndex(opts, deps) {
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       });
     } catch (err) {
       throw new DocsSyncError(`${method} ${path}: ${err instanceof Error ? err.message : 'request failed'}`);
@@ -206,6 +211,7 @@ export async function syncDocsIndex(opts, deps) {
       if (Date.now() >= deadline) {
         throw new DocsSyncError(`write documents: task ${taskUid} still ${status || 'pending'}`);
       }
+      if (opts.signal?.aborted) throw new DocsSyncError(`read task ${taskUid}: the sync was stopped`);
       await sleep(500);
     }
   }

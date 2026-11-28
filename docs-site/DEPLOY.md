@@ -87,8 +87,9 @@ or zero hits.
 (`search/records.mjs`) and writes `/search.js`. On a Vercel production build
 with the admin key it then syncs the index (`search/sync.mjs`): create the
 index if missing, apply settings, write, wait, delete ids the docs no longer
-have. Each record carries the commit time, so an older build never overwrites
-a newer one. Records that do not look whole are refused. A failed sync warns
+have. Each record carries the commit time, so an older build does not
+overwrite a newer one. Two syncs that overlap exactly can still leave the older
+docs; the next production build corrects that. Records that do not look whole are refused. A failed sync warns
 in the build log (`[docs-search] warning: ...`) and never fails the build.
 Previews and local builds skip it.
 

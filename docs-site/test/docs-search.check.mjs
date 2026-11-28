@@ -97,6 +97,7 @@ test('the built docs give whole records: every sidebar page, its anchors, and te
 });
 
 test('every heading has an id, unique on its page, and in-page links land on one', () => {
+  assert.ok(builtHtml('/reference/errors').includes('<h2 id="factory-helpers">'));
   for (const page of pages) {
     const html = builtHtml(page.id);
     const ids = [...html.matchAll(/<h[1-6] id="([^"]+)"/g)].map((m) => m[1]);
@@ -135,9 +136,10 @@ test('only a search key is inlined; an admin key or junk gives none', () => {
   assert.equal(searchKey({ VURA_DOCS_SEARCH_KEY: ' hb_src_live_abc ' }), 'hb_src_live_abc');
   assert.equal(searchKey({ VURA_DOCS_SEARCH_KEY: 'hb_adm_live_abc' }), '');
   assert.equal(searchKey({}), '');
-  const src = renderSearchScript({ key: 'hb_src_x', host: 'h', index: 'i', titles: [{ p: '/a', a: '', t: 'A\u2028B', s: 'G' }] });
+  const title = "A\u2028B costs $' and $& and $$ and $`";
+  const src = renderSearchScript({ key: 'hb_src_x', host: 'h', index: 'i', titles: [{ p: '/a', a: '', t: title, s: 'G' }] });
   assert.doesNotMatch(src, /\u2028/);
-  assert.equal(loadSearchScript(src).config.titles[0].t, 'A\u2028B');
+  assert.equal(loadSearchScript(src).config.titles[0].t, title);
 });
 
 function siteFixture() {
@@ -288,6 +290,18 @@ test('an older build writes nothing over a newer one', async () => {
   assert.ok(!hb.calls.some((c) => c.method === 'DELETE'));
 });
 
+test('a stopped sync sends nothing more', async () => {
+  const hb = fakeHeadband({ existing: [{ id: 'gone', version: 1 }] });
+  const stop = new AbortController();
+  const fetch = async (url, init) => {
+    const res = await hb.fetch(url, init);
+    if (init.method === 'PATCH') stop.abort();
+    return res;
+  };
+  await assert.rejects(syncDocsIndex({ ...syncOpts(recs), signal: stop.signal }, { fetch }), /the sync was stopped/);
+  assert.deepEqual(hb.calls.map((c) => c.method), ['POST', 'PATCH']);
+});
+
 test('a failed write or task stops the sync before any delete', async () => {
   const failedWrite = fakeHeadband({ existing: [{ id: 'gone', version: 1 }], fail: { 'POST /v1/documents': 413 } });
   await assert.rejects(syncDocsIndex(syncOpts(recs), { fetch: failedWrite.fetch }), /write documents: 413 boom failed/);
@@ -345,7 +359,7 @@ test('with no search key the box is the title filter, and sends nothing', async 
   const answer = await core.search('factory');
   assert.equal(answer.source, 'titles');
   assert.equal(answer.reason, 'no-client');
-  assert.deepEqual(answer.results.map((r) => r.href), ['/reference/errors/#factory-helpers']);
+  assert.deepEqual(answer.results.map((r) => r.href), ['/reference/errors#factory-helpers']);
   core.warm();
   assert.equal(calls, 0);
 });
@@ -371,7 +385,7 @@ test('Headband hits become links the build knows, with highlights parsed, never 
   assert.equal(sent.body.index, DOCS_SEARCH_INDEX);
   assert.equal(sent.body.q, 'facotry');
   assert.equal(answer.source, 'headband');
-  assert.deepEqual(answer.results.map((r) => r.href), ['/reference/errors/#factory-helpers', '/reference/config/']);
+  assert.deepEqual(answer.results.map((r) => r.href), ['/reference/errors#factory-helpers', '/reference/config']);
   const [first, second] = answer.results;
   assert.deepEqual(first.titleParts, [{ text: 'Factory', hit: true }, { text: ' helpers', hit: false }]);
   assert.deepEqual(first.snippet.map((p) => p.text), ['use ', 'badRequest', ' <img src=x onerror=alert(1)>']);
@@ -440,7 +454,10 @@ test('a search that never answers times out, retries once, then shows titles', a
   assert.equal(stuck.reason, 'failed');
 });
 
-test('the list never shows an answer for a query other than the one typed', () => {
+// shown() may keep the hits of a query the typed one extends, for 0.7 s, so the
+// list does not flicker. Enter never opens those: search.js sends the typed
+// query and opens its own answer (checked in a browser, see the PR).
+test('the list shows an older answer only for a query the typed one extends, and only until slow', () => {
   const core = boxCore(async () => json(200, { hits: [] }));
   const hb = { query: 'conf', source: 'headband', results: [{ key: '/reference/config#', title: 'vura.config' }] };
   // The answer for this query.

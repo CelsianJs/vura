@@ -171,7 +171,7 @@ export function extractPageRecords(html, page, firstOrder = 0) {
         if (!text) continue;
         if (name === 'h1') {
           if (!pageHeading) pageHeading = text;
-        } else if (ANCHOR_HEADINGS.has(name) && /^[A-Za-z0-9_-]+$/.test(id)) {
+        } else if (ANCHOR_HEADINGS.has(name) && /^[\p{L}\p{N}_-]+$/u.test(id)) {
           if (name === 'h2') {
             h2Title = text;
             sections[0].headings.push(text);

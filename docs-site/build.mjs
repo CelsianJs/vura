@@ -76,12 +76,19 @@ function headingSlug(html) {
     const named = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e.toLowerCase()];
     if (named) return named;
     const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-    return String.fromCodePoint(n);
+    try {
+      return String.fromCodePoint(n);
+    } catch {
+      return '';
+    }
   });
   const base = text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-') || 'section';
-  const seen = headingIds.get(base) ?? 0;
-  headingIds.set(base, seen + 1);
-  return seen === 0 ? base : `${base}-${seen}`;
+  // Like GitHub's slugger: a taken id gets the next free "-n", whatever took it.
+  let id = base;
+  for (let n = headingIds.get(base) ?? 0; headingIds.has(id); n++) id = `${base}-${n + 1}`;
+  headingIds.set(base, (headingIds.get(base) ?? 0) + 1);
+  if (id !== base) headingIds.set(id, 1);
+  return id;
 }
 marked.use({
   renderer: {

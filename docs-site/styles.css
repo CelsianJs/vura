@@ -478,6 +478,8 @@ html.ds-locked { overflow: hidden; }
   .search-trigger { min-width: 0; padding: 5px 7px; }
   .search-trigger-label, .search-trigger-kbd { display: none; }
   .ds-panel { margin: 6vh 12px 0; }
+  /* 16px or more, or iOS zooms into the field when it takes focus. */
+  .ds-input { font-size: 16px; }
 }
 
 /* ─── Landing Chrome (no sidebar) ─── */

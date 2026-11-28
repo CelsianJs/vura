@@ -29,7 +29,7 @@
   /** Markers around a matched word. Private-use characters, so no docs text holds them. */
   var HL_PRE = '\uE000';
   var HL_POST = '\uE001';
-  var ANCHOR_RE = /^[A-Za-z0-9_-]*$/;
+  var ANCHOR_RE = /^[\p{L}\p{N}_-]*$/u;
 
   // --- core: no DOM, so tests run it in Node -------------------------------
 
@@ -52,7 +52,8 @@
     for (var i = 0; i < titles.length; i++) known[titles[i].p + '#' + titles[i].a] = titles[i];
 
     function hrefFor(page, anchor) {
-      return page.replace(/\/+$/, '') + '/' + (anchor ? '#' + anchor : '');
+      // Like the sidebar's links. Vercel adds the slash and keeps the fragment.
+      return (page.replace(/\/+$/, '') || '/') + (anchor ? '#' + encodeURIComponent(anchor) : '');
     }
 
     function titleResults(query) {
@@ -171,7 +172,9 @@
         .then(
           function (res) {
             if (!res.ok) throw new HeadbandError('status ' + res.status, res.status, res.headers && res.headers.get ? res.headers.get('retry-after') : null);
-            return res.json();
+            return res.json().catch(function () {
+              throw new HeadbandError(timedOut ? 'timeout' : 'unreadable body', timedOut ? 0 : 200, null);
+            });
           },
           function () {
             throw new HeadbandError(timedOut ? 'timeout' : 'network', 0, null);
@@ -307,6 +310,10 @@
   var view = { results: [], fromHeadband: false, degraded: false, forQuery: '' };
   var chosen = null;
   var timers = { send: 0, slow: 0 };
+  /** A query whose Enter waits for its own answer, or null. */
+  var pendingEnter = null;
+  /** What had focus before the box opened, to give it back on close. */
+  var returnFocus = null;
 
   function isOpen() {
     return !!overlay && overlay.classList.contains('open');
@@ -323,7 +330,7 @@
       '<input class="ds-input" type="search" placeholder="Search docs" aria-label="Search docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="ds-results" aria-autocomplete="list">' +
       '<button class="ds-esc" type="button" aria-label="Close search">esc</button>' +
       '</div>' +
-      '<p class="ds-note" hidden>Full-text search did not answer, so these are page titles only.</p>' +
+      '<p class="ds-note" role="status" hidden>Full-text search did not answer, so these are page titles only.</p>' +
       '<ul class="ds-results" id="ds-results" role="listbox" aria-label="Search results"></ul>' +
       '</div>';
     document.body.appendChild(overlay);
@@ -344,10 +351,30 @@
       if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
       else if (e.key === 'Enter') {
+        if (e.isComposing) return;
         e.preventDefault();
+        var q = state.query.trim();
+        if (view.forQuery !== q) {
+          // The list still shows the answer for a query this one extends. Enter
+          // never opens that: it searches what is typed now and opens its answer.
+          pendingEnter = q;
+          clearTimeout(timers.send);
+          send(q);
+          return;
+        }
         var r = view.results[activeIndex()];
         if (r) go(r.href);
-      } else if (e.key === 'Escape') { e.preventDefault(); close(); }
+      }
+    });
+    // Escape from anywhere in the dialog, and Tab stays inside it.
+    overlay.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'Tab') {
+        var focusable = [input, overlay.querySelector('.ds-esc')];
+        var at = focusable.indexOf(document.activeElement);
+        e.preventDefault();
+        focusable[(at + (e.shiftKey ? -1 : 1) + focusable.length) % focusable.length].focus();
+      }
     });
     list.addEventListener('mousemove', function (e) {
       var li = e.target.closest && e.target.closest('.ds-item');
@@ -370,12 +397,14 @@
   }
 
   function open() {
+    returnFocus = document.activeElement;
     ensureModal();
     overlay.classList.add('open');
     document.documentElement.classList.add('ds-locked');
     input.value = '';
     state = { query: '', answer: null, slowQuery: null };
     chosen = null;
+    pendingEnter = null;
     render();
     input.focus();
     // A freshly appended modal can refuse focus before its first layout.
@@ -389,11 +418,15 @@
     document.documentElement.classList.remove('ds-locked');
     clearTimeout(timers.send);
     clearTimeout(timers.slow);
+    pendingEnter = null;
+    if (returnFocus && returnFocus.focus && returnFocus !== document.body) returnFocus.focus();
+    returnFocus = null;
   }
 
   function setQuery(value) {
     var q = value.trim();
     state.query = value;
+    pendingEnter = null;
     clearTimeout(timers.send);
     clearTimeout(timers.slow);
     render();
@@ -402,16 +435,23 @@
       state.slowQuery = q;
       render();
     }, SLOW_MS);
-    timers.send = setTimeout(function () {
-      core.search(q).then(function (answer) {
-        // An answer for a query no longer typed is dropped.
-        if (state.query.trim() !== q) return;
-        clearTimeout(timers.slow);
-        answer.query = q;
-        state.answer = answer;
-        render();
-      });
-    }, DEBOUNCE_MS);
+    timers.send = setTimeout(function () { send(q); }, DEBOUNCE_MS);
+  }
+
+  function send(q) {
+    core.search(q).then(function (answer) {
+      // An answer for a query no longer typed is dropped.
+      if (!isOpen() || state.query.trim() !== q) return;
+      clearTimeout(timers.slow);
+      answer.query = q;
+      state.answer = answer;
+      render();
+      if (pendingEnter === q) {
+        pendingEnter = null;
+        var r = view.results[activeIndex()];
+        if (r) go(r.href);
+      }
+    });
   }
 
   function activeIndex() {
@@ -462,6 +502,7 @@
     if (!view.results.length) {
       var empty = document.createElement('li');
       empty.className = 'ds-empty';
+      empty.setAttribute('role', 'presentation');
       empty.textContent = q ? 'No results for \u201c' + q + '\u201d' : 'No pages';
       list.appendChild(empty);
       input.removeAttribute('aria-activedescendant');
