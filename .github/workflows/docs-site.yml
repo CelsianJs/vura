@@ -40,6 +40,11 @@ jobs:
       - name: Verify the analytics tag and privacy text
         run: node --test docs-site/test/little-friend.check.mjs
 
+      - name: Verify docs search records, sync and search box
+        # Extracts the records from this build as a dry run, so a docs change
+        # that breaks them fails here, not in the production sync.
+        run: node --test docs-site/test/docs-search.check.mjs
+
       - name: Link check
         # Skip external GitHub URLs — their tree/ paths only resolve after the
         # PR is merged to main, so CI on a feature branch would always 404.

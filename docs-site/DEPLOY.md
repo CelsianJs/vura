@@ -68,3 +68,34 @@ Preview/production deploys via the GitHub integration do not require it.
 If you need to add it: Vercel dashboard → Account Settings → Tokens →
 create a token scoped to `zvn-dev`, then add it as a repo secret
 `VERCEL_TOKEN`.
+
+## Docs search on Headband
+
+The nav's search box (`search.js`) searches a Headband index of the docs:
+titles, headings, text and code. It falls back to a title filter when Headband
+does not answer: no key in the build, an error, a timeout (3.5 s, one retry)
+or zero hits.
+
+| What | Value |
+|---|---|
+| Headband project | `Vura docs` (`6CgjRH8Qq_Ix`) in zvndev's org, branch `main` |
+| Index | `vura-docs` |
+| `VURA_DOCS_SEARCH_KEY` | Branch search key, Vercel production only. Inlined into `/search.js`: a search key is public by design |
+| `VURA_DOCS_ADMIN_KEY` | Branch admin key, Vercel production only, a Secret. Used only by the build's sync |
+
+`node build.mjs` builds the records from the pages it just wrote
+(`search/records.mjs`) and writes `/search.js`. On a Vercel production build
+with the admin key it then syncs the index (`search/sync.mjs`): create the
+index if missing, apply settings, write, wait, delete ids the docs no longer
+have. Each record carries the commit time, so an older build does not
+overwrite a newer one. Two syncs that overlap exactly can still leave the older
+docs; the next production build corrects that. Records that do not look whole are refused. A failed sync warns
+in the build log (`[docs-search] warning: ...`) and never fails the build.
+Previews and local builds skip it.
+
+To sync by hand, make a branch admin key on the project for the run, then
+delete it (Vercel's copy is a Secret and cannot be read back):
+
+```sh
+VURA_DOCS_ADMIN_KEY=<branch admin key> DOCS_SEARCH_SYNC=1 node build.mjs
+```
