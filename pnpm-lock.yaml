@@ -16,11 +16,11 @@ importers:
   .:
     dependencies:
       what-core:
-        specifier: ^0.13.11
-        version: 0.13.11
+        specifier: ^0.14.0
+        version: 0.14.0
       what-framework:
-        specifier: ^0.13.11
-        version: 0.13.11(@babel/core@7.29.7)
+        specifier: ^0.14.0
+        version: 0.14.0(@babel/core@7.29.7)
     devDependencies:
       '@types/node':
         specifier: 26.4.0
@@ -70,8 +70,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
       what-framework:
-        specifier: ^0.13.11
-        version: 0.13.11(@babel/core@7.29.7)
+        specifier: ^0.14.0
+        version: 0.14.0(@babel/core@7.29.7)
 
   examples/hot-server: {}
 
@@ -84,8 +84,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
       what-framework:
-        specifier: ^0.13.11
-        version: 0.13.11(@babel/core@7.29.7)
+        specifier: ^0.14.0
+        version: 0.14.0(@babel/core@7.29.7)
 
   examples/stress-test: {}
 
@@ -122,8 +122,8 @@ importers:
         specifier: ^0.28.2
         version: 0.28.2
       what-framework:
-        specifier: ^0.13.11
-        version: 0.13.11(@babel/core@7.29.7)
+        specifier: ^0.14.0
+        version: 0.14.0(@babel/core@7.29.7)
     devDependencies:
       '@celsian/vura-adapter-vura':
         specifier: workspace:0.9.0
@@ -166,11 +166,11 @@ importers:
         specifier: ^0.28.2
         version: 0.28.2
       what-framework:
-        specifier: ^0.13.11
-        version: 0.13.11(@babel/core@7.29.7)
+        specifier: ^0.14.0
+        version: 0.14.0(@babel/core@7.29.7)
       what-isr:
-        specifier: ^0.13.11
-        version: 0.13.11(what-server@0.13.11(what-core@0.13.11)(what-router@0.13.11(what-core@0.13.11)))
+        specifier: ^0.14.0
+        version: 0.14.0(what-server@0.14.0(what-core@0.14.0)(what-router@0.14.0(what-core@0.14.0)))
     devDependencies:
       '@types/ws':
         specifier: ^8.18.1
@@ -200,8 +200,8 @@ importers:
         specifier: ^6.0.0 || ^7.0.0 || ^8.0.0
         version: 8.2.2(@types/node@26.4.0)(esbuild@0.28.2)
       what-framework:
-        specifier: ^0.13.11
-        version: 0.13.11(@babel/core@7.29.7)
+        specifier: ^0.14.0
+        version: 0.14.0(@babel/core@7.29.7)
     devDependencies:
       '@types/ws':
         specifier: ^8.18.1
@@ -2014,36 +2014,36 @@ packages:
       jsdom:
         optional: true
 
-  what-compiler@0.13.11:
-    resolution: {integrity: sha512-cGpdszzerLh71Qro3w+z/zopQ5xv1M+eRwOAAaH/CuufI1gQiPRJSVppncCAHrwtrpzcRK2inc35o3gpPMJg4w==}
+  what-compiler@0.14.0:
+    resolution: {integrity: sha512-jPd5DrTMqdyARylAviE4cmVkermvU95H3Xr/kDeOyBFQJrQNQRuRJMWB1P4vzLhFOPgHECv+ZtuOEbf5jg5RQg==}
     peerDependencies:
       '@babel/core': ^7.0.0
-      what-core: ^0.13.11
+      what-core: ^0.14.0
 
-  what-core@0.13.11:
-    resolution: {integrity: sha512-1h3TT1+tlIrLMnJWBVGD64ttqRkqZJwHz0/BRzpQxlZC7K8PJipxzyXUZgUwX3njLa61WG0CEfb180mYponqlA==}
+  what-core@0.14.0:
+    resolution: {integrity: sha512-BLzR0dbGKLVM2tnvTag1dq/GlSuSJg2Bg50UW8nIbOpNu6QNJVljhoUFM8tpUVBSh5aGUOvhnzpa+gvSvE5jow==}
 
-  what-framework@0.13.11:
-    resolution: {integrity: sha512-HtvraJYI3ly/PBsHScR74WCMV7gLfkJ/nYj0y7onJG3dwizUGOIw+TFdvs7q7W0OMGg9iD7mk7ItOvY8Gmv+hw==}
+  what-framework@0.14.0:
+    resolution: {integrity: sha512-2Pi1kGheLrxojK6ZsvOrZ4zJgJJsH0Fa+eU7lol1TfGpBQNF6TXGIWYdmec/wIvekRNAOZY7/Hwto6ucYDOodQ==}
 
-  what-isr@0.13.11:
-    resolution: {integrity: sha512-S9l0zB5RV4TrEnwN/v+Mr6qLKet4I5BAvnxGHb30OEg1+R+CBdyZWSPNMdC9Jkvy9x0ITRn7/+uV7wBfaKF/hg==}
+  what-isr@0.14.0:
+    resolution: {integrity: sha512-ZNCudV+QZhHFgCASU/f+5LqE6S9RyYzImynxV0Mxspn1KnQsIoL8sGf/BzhzdLF30Os6bxHbHEEt4mRtTptrYg==}
     peerDependencies:
-      what-server: ^0.13.11
+      what-server: ^0.14.0
     peerDependenciesMeta:
       what-server:
         optional: true
 
-  what-router@0.13.11:
-    resolution: {integrity: sha512-NX77OZJ1Zs26mUxRyQIrh+AVbc6CQN0OystFBWp9Xm7Dri+6GyGUVMkCv1eMD1hc6ifaj6Bl+DfUCEHLw4fb1w==}
+  what-router@0.14.0:
+    resolution: {integrity: sha512-VBRWKNMuT/wtFgwVQiNJ2Xxf9iG/Fj5hnt4tFjMOv/UYAJpemmMml2KHiEBF9I/HlMV2bB9nqoRVV6DdRjTj0g==}
     peerDependencies:
-      what-core: ^0.13.11
+      what-core: ^0.14.0
 
-  what-server@0.13.11:
-    resolution: {integrity: sha512-ijr1rZZu4ZNhFOFSRO5/AidoY/NOBlbkYXlzaygLqpIvt6Enp5ZjV1+TwCKXXi7yujSEbOVGqsO4gW0Q7UylbA==}
+  what-server@0.14.0:
+    resolution: {integrity: sha512-UvhJNgY4o0Nm/SloVGq6rrATrD8kCmWHtzU3oie/TA/ImcJfjzcP0z33zE0D9YGLMzTO9wxT0Qoge5QbRzrMpA==}
     peerDependencies:
-      what-core: ^0.13.11
-      what-router: ^0.13.11
+      what-core: ^0.14.0
+      what-router: ^0.14.0
 
   whatwg-mimetype@3.0.0:
     resolution: {integrity: sha512-nt+N2dzIutVRxARx1nghPKGv1xHikU7HKdfafKkLNLindmPU/ch3U31NOCGGA/dmPcmb1VlofO0vnKAcsm0o/Q==}
@@ -3557,34 +3557,34 @@ snapshots:
     transitivePeerDependencies:
       - msw
 
-  what-compiler@0.13.11(@babel/core@7.29.7)(what-core@0.13.11):
+  what-compiler@0.14.0(@babel/core@7.29.7)(what-core@0.14.0):
     dependencies:
       '@babel/core': 7.29.7
-      what-core: 0.13.11
+      what-core: 0.14.0
 
-  what-core@0.13.11: {}
+  what-core@0.14.0: {}
 
-  what-framework@0.13.11(@babel/core@7.29.7):
+  what-framework@0.14.0(@babel/core@7.29.7):
     dependencies:
-      what-compiler: 0.13.11(@babel/core@7.29.7)(what-core@0.13.11)
-      what-core: 0.13.11
-      what-router: 0.13.11(what-core@0.13.11)
-      what-server: 0.13.11(what-core@0.13.11)(what-router@0.13.11(what-core@0.13.11))
+      what-compiler: 0.14.0(@babel/core@7.29.7)(what-core@0.14.0)
+      what-core: 0.14.0
+      what-router: 0.14.0(what-core@0.14.0)
+      what-server: 0.14.0(what-core@0.14.0)(what-router@0.14.0(what-core@0.14.0))
     transitivePeerDependencies:
       - '@babel/core'
 
-  what-isr@0.13.11(what-server@0.13.11(what-core@0.13.11)(what-router@0.13.11(what-core@0.13.11))):
+  what-isr@0.14.0(what-server@0.14.0(what-core@0.14.0)(what-router@0.14.0(what-core@0.14.0))):
     optionalDependencies:
-      what-server: 0.13.11(what-core@0.13.11)(what-router@0.13.11(what-core@0.13.11))
+      what-server: 0.14.0(what-core@0.14.0)(what-router@0.14.0(what-core@0.14.0))
 
-  what-router@0.13.11(what-core@0.13.11):
+  what-router@0.14.0(what-core@0.14.0):
     dependencies:
-      what-core: 0.13.11
+      what-core: 0.14.0
 
-  what-server@0.13.11(what-core@0.13.11)(what-router@0.13.11(what-core@0.13.11)):
+  what-server@0.14.0(what-core@0.14.0)(what-router@0.14.0(what-core@0.14.0)):
     dependencies:
-      what-core: 0.13.11
-      what-router: 0.13.11(what-core@0.13.11)
+      what-core: 0.14.0
+      what-router: 0.14.0(what-core@0.14.0)
 
   whatwg-mimetype@3.0.0: {}
 
