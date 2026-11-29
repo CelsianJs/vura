@@ -29,10 +29,10 @@
     "@types/node": ">=20 <27",
     "@types/ws": "^8.5.14",
     "esbuild": "^0.28.2",
-    "happy-dom": "^20.11.13",
+    "happy-dom": "^21.0.4",
     "typescript": "^6.0.0",
-    "vite": "^8.2.2",
-    "vitest": "^4.1.11",
+    "vite": "^8.2.4",
+    "vitest": "^4.1.12",
     "wrangler": "^4.127.1",
     "ws": "^8.21.3"
   },
@@ -44,13 +44,13 @@
       "@types/node": "26.4.0",
       "js-yaml": "^4.3.2",
       "sharp": "^0.35.5",
-      "undici": "^7.29.1",
+      "undici": "^7.30.1",
       "source-map-js": "^1.2.2"
     }
   },
   "dependencies": {
-    "what-core": "^0.13.11",
-    "what-framework": "^0.13.11"
+    "what-core": "^0.14.0",
+    "what-framework": "^0.14.0"
   },
   "license": "MIT",
   "packageManager": "pnpm@10.11.0",
