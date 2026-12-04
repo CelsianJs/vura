@@ -75,8 +75,9 @@ export default function Post({ data }) {
 ### Request-specific data and cache variants
 
 Prefer `mode: 'server'` without `revalidate` for authenticated or personalized
-pages. Adding `revalidate` opts into shared rendered-output caching; a loader
-reading a session cookie does not automatically make that cache private.
+pages. With `revalidate`, public output can be cached. Reading `ctx.request`
+in any page or layout loader makes that render private and prevents an ISR write,
+even when every header it reads appears in `vary`. Repeated requests rerun the loader.
 
 When an origin-cached page intentionally varies by a request header or cookie,
 declare every source that affects its output:
@@ -90,8 +91,8 @@ export const page = {
 ```
 
 `vary` accepts a string or an array of strings. Cookie sources use
-`cookie:<name>`; header sources use the header name or `header:<name>`. These
-variants have separate origin cache entries and send `Cache-Control: private,
+`cookie:<name>`; header sources use the header name or `header:<name>`. For cacheable renders,
+these declarations separate origin entries. Varied responses send `Cache-Control: private,
 no-store` with `Vary`, so a shared CDN must not store them. Ordinary query
 parameters participate in the cache key, including the order of repeated values.
 Tracking parameters (`utm_*`, `fbclid`, `gclid`, `_`, `mc_cid`, `mc_eid`) are
@@ -184,7 +185,7 @@ Concrete-path hybrid pages (e.g. `/landing`) do not warn — they work end-to-en
 
 ## Who serves what in production
 
-The unified server (`dist/server/entry.js`) dispatches every request through these layers, in order. First match wins:
+The unified Node server (`dist/server/entry.js`) dispatches application HTTP requests through these layers in order. The table shows caching for paths outside the middleware matcher. A matched path sends `private, no-store` across all four layers, including assets and redirects.
 
 | Order | Layer | Serves | Cache-Control |
 |---|---|---|---|
@@ -200,7 +201,7 @@ Per mode, that means:
 | `static` | static layer (3) — `dist/static/<path>/index.html` | at build time |
 | `client` | static layer (3) — shell HTML + `_then/pages/*.js` bundle | in the browser (`mount()`) |
 | `hybrid` | static layer (3) — prerendered HTML + `_then/pages/*.js` bundle | at build time, hydrated in the browser (`hydrate()`) |
-| `server` | SSR pages handler (4) | per request (cached by what-isr when `revalidate` is set) |
+| `server` | SSR pages handler (4) | per request (eligible public renders can use ISR with `revalidate`) |
 
 This dispatch order is locked in by the self-host audit (`tests/self-host-audit/`, assertions A10–A12): one booted entry serves a static `/`, a client shell + bundle, and a prerendered hybrid page, alongside the API/ISR/WebSocket/task assertions A0–A9.
 
