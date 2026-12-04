@@ -68,7 +68,7 @@
     "node": ">=20 <23"
   },
   "peerDependencies": {
-    "ws": "^8.0.0"
+    "ws": "^8.23.1"
   },
   "peerDependenciesMeta": {
     "ws": {
@@ -77,6 +77,6 @@
   },
   "devDependencies": {
     "@types/ws": "^8.18.1",
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   }
 }
