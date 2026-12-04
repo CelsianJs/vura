@@ -40,6 +40,10 @@ These are the fields of `VuraCacheConfig`, nested under the `cache` key.
 | `cache.cdn.apiToken` | `string` | — | Cloudflare or Fastly API token. |
 | `cache.cdn.serviceId` | `string` | — | Fastly service ID. Required when `provider === 'fastly'`. |
 
+Vura writes persistent ISR entries under the `vura-isr-v2` filesystem subdirectory or Redis namespace. Existing entries stay in the old store. Drain old instances and purge previously cached responses at the CDN before sending traffic to the upgraded app. Keep the old store isolated on rollback.
+
+A page or layout loader that reads `ctx.request` makes its render private, including when the page declares `vary`. Loaders that use only keyed params and query data can still use shared ISR.
+
 ## How the generated entry wires `cache`
 
 `vura build` passes the non-secret `cache` fields from `vura.config` into the generated server entry (`dist/server/entry.js`) as build-time literals: `store`, `dir`, `maxEntries`, and `cdn.provider` / `cdn.zoneId` / `cdn.serviceId`.

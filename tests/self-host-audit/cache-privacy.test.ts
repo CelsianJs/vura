@@ -11,6 +11,15 @@ beforeAll(async () => {
 afterAll(async () => { await server?.kill(); });
 
 describe('packed Node application cache privacy', () => {
+  it('renders concurrent request-aware loaders independently', async () => {
+    const views = ['blue', 'green', 'orange'];
+    await Promise.all(views.map(async view => {
+      const res = await fetch(`${server.url}/account`, { headers: { 'x-demo-view': view } });
+      expect(res.headers.get('cache-control')).toBe('private, no-store');
+      expect(await res.text()).toContain(`"view":"${view}"`);
+    }));
+  });
+
   it('separates cookie, header and repeated-query variants without advertising shared caching', async () => {
     const visit = (session: string, language: string, query = 'filter=a&filter=b') =>
       fetch(`${server.url}/account?${query}`, { headers: { cookie: `session=${session}`, 'accept-language': language } });
@@ -28,7 +37,7 @@ describe('packed Node application cache privacy', () => {
 
     const repeat = await visit('bob', 'en');
     expect(await repeat.text()).toBe(bobBody);
-    expect(repeat.headers.get('x-what-cache')).toBe('HIT');
+    expect(repeat.headers.get('x-what-cache')).toBe('MISS');
 
     const language = await visit('bob', 'fr');
     expect(await language.text()).not.toBe(bobBody);

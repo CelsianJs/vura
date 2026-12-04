@@ -15,6 +15,7 @@
  *   - createMemoryStore types { max?: number } — used as-is (canonical typed key).
  */
 
+import { join } from 'node:path';
 import {
   createCacheEngine,
   createMemoryStore,
@@ -145,11 +146,13 @@ export interface VuraCacheConfig {
  */
 export function createVuraCache(config: VuraCacheConfig) {
   // --- store ---
+  // what-isr 0.15 calls this option namespace at runtime (its declaration says prefix).
+  const redisOptions = { client: config.redisClient, namespace: 'vura-isr-v2' };
   const store =
     config.store === 'filesystem'
-      ? createFilesystemStore({ dir: config.dir ?? '.vura/cache' })
+      ? createFilesystemStore({ dir: join(config.dir ?? '.vura/cache', 'vura-isr-v2') })
       : config.store === 'redis'
-        ? createRedisStore({ client: config.redisClient })
+        ? createRedisStore(redisOptions)
         : createMemoryStore({ max: config.maxEntries ?? 1000 });
 
   // --- cdn adapter (optional) ---

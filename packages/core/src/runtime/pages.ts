@@ -204,6 +204,7 @@ async function prepareRender(
   query: Record<string, string | string[]>,
   path: string,
   request: Request,
+  onRequestRead?: () => void,
 ): Promise<{ vnode: unknown; pageConfig: Record<string, any>; byId: Record<string, unknown>; page: RuntimePage }> {
   const p = route.vura;
   const mod = p.module;
@@ -214,7 +215,7 @@ async function prepareRender(
     ...layouts.map((layout, i) => ({ id: `layout:${i}`, loader: layout.loader })),
     { id: 'page', loader: mod.loader, getServerData: mod.getServerData },
   ];
-  const ctx = createLoaderContext({ params, url: path, query, request });
+  const ctx = createLoaderContext({ params, url: path, query, request, onRequestRead });
   const { data, byId } = await runLoaderChain(segments, ctx);
   const pageData = data[data.length - 1];
 
@@ -400,8 +401,9 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
       // Loaders, props and the component tree are built by prepareRender, which
       // the streaming path uses too. One function, so the two renders cannot
       // disagree about what a page is.
+      let usedRequest = false;
       const { vnode, pageConfig, byId, page: p } = await prepareRender(
-        route, params, query, path, request,
+        route, params, query, path, request, () => { usedRequest = true; },
       );
 
       // Produce full HTML document
@@ -418,7 +420,9 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
       // but we echo them back for any cache engines that read the result.
       const tags: string[] = routeMatch.config?.tags ?? [];
 
-      return { html, status: 200, tags, path };
+      return { html, status: 200, tags, path,
+        ...(usedRequest ? { headers: { 'cache-control': 'private, no-store' } } : {}),
+      };
     } catch (err) {
       // A loader's notFound()/redirect() is control flow, not a failure. Letting
       // it fall into the 500 branch below would turn "no post with that id" into

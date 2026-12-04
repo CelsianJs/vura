@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createCacheEngine, createFilesystemStore } from 'what-isr';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createVuraCache } from '../src/runtime/cache.js';
 import { revalidatePath, revalidateTag } from '../src/index.js';
@@ -24,6 +28,21 @@ import { setRevalidationHandler, getRevalidationHandler } from 'what-framework/s
  */
 
 describe('createVuraCache', () => {
+  it('starts a fresh filesystem namespace on upgrade', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vura-cache-upgrade-'));
+    try {
+      const old = createCacheEngine({ store: createFilesystemStore({ dir }) });
+      const route = { path: '/page', query: {}, config: { revalidate: 60 } };
+      await old.handle(route, async () => ({ status: 200, html: 'old', path: '/page' }));
+      const { engine } = createVuraCache({ store: 'filesystem', dir });
+      const fresh = await engine.handle(route, async () => ({ status: 200, html: 'new', path: '/page' }));
+      expect(fresh.html).toBe('new');
+      expect(fresh.cacheStatus).toBe('MISS');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('builds a memory-store engine by default and serves HIT on second call', async () => {
     const { engine } = createVuraCache({});
     const routeMatch = { path: '/p', query: {}, config: { revalidate: 60 } };

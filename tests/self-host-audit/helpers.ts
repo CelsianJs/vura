@@ -104,7 +104,7 @@ const ACCOUNT_PAGE = `import { useLoaderData } from '@celsian/vura-core';
 export const page = { mode: 'server', revalidate: 60, vary: ['cookie:session', 'accept-language'] };
 
 export function loader({ request, query }) {
-  return { session: request.headers.get('cookie'), language: request.headers.get('accept-language'), query };
+  return { session: request.headers.get('cookie'), language: request.headers.get('accept-language'), view: request.headers.get('x-demo-view'), query };
 }
 
 export default function Account() {
