@@ -40,7 +40,7 @@ These are the fields of `VuraCacheConfig`, nested under the `cache` key.
 | `cache.cdn.apiToken` | `string` | — | Cloudflare or Fastly API token. |
 | `cache.cdn.serviceId` | `string` | — | Fastly service ID. Required when `provider === 'fastly'`. |
 
-Vura writes persistent ISR entries under the `vura-isr-v2` filesystem subdirectory or Redis namespace. Existing entries stay in the old store. Drain old instances and purge previously cached responses at the CDN before sending traffic to the upgraded app. Keep the old store isolated on rollback.
+Vura writes persistent ISR entries under the `vura-isr-v2` filesystem subdirectory or Redis namespace. Existing entries stay in the old store. Drain old instances and purge previously cached responses at the CDN before sending traffic to the upgraded app. On rollback, point the older runtime at an empty, isolated filesystem directory or Redis database before restoring traffic. Keep both previously used stores offline and purge shared CDN entries again. Returning to the old application also restores its old caching behavior. Disable shared ISR for personalized routes until the guarded runtime is back in service.
 
 A page or layout loader that reads `ctx.request` makes its render private, including when the page declares `vary`. Loaders that use only keyed params and query data can still use shared ISR.
 
