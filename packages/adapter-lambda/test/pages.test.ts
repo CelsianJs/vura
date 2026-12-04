@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 /**
  * The Lambda adapter serves pages.
  *
@@ -122,6 +123,32 @@ describe('lambdaAdapter pages', () => {
       expect(result.headers['content-type']).toContain('text/html');
       expect(result.body).toContain('LOADED:from-the-loader');
       expect(result.body).toContain('id="__VURA_LOADER__"');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves encoded text from both generated response writers', async () => {
+    const { root, ctx } = scaffold();
+    try {
+      const response = `import { gzipSync } from 'node:zlib';
+function compressed() {
+  return new Response(gzipSync('hello'), { headers: { 'content-type': 'text/plain', 'content-encoding': 'gzip' } });
+}`;
+      mkdirSync(join(root, 'src/api'), { recursive: true });
+      writeFileSync(join(root, 'src/api/text.ts'), response + '\nexport const GET = compressed;');
+      ctx.manifest.api.push({ filePath: 'src/api/text.ts', urlPattern: '/api/text', methods: ['GET'], kind: 'serverless', config: {} });
+      await lambdaAdapter().buildEnd(ctx);
+      const lambdaDir = join(root, 'dist/lambda');
+      // Inject a compressed page response at the worker boundary. The real
+      // page renderer emits identity HTML, so it cannot exercise this path.
+      writeFileSync(join(lambdaDir, '__pages/pages.js'), response + '\nexport const matchesPage = () => true; export const handlePage = compressed;');
+      for (const [dir, path] of [['api_text_get', '/api/text'], ['__pages', '/posts']]) {
+        const result = invoke(join(lambdaDir, dir!, 'index.js'), path!);
+        expect(result.headers['content-encoding']).toBe('gzip');
+        expect(result.isBase64Encoded).toBe(true);
+        expect(result.body).toBe(gzipSync('hello').toString('base64'));
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
