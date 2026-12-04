@@ -1,6 +1,6 @@
 {
   "name": "@celsian/vura-core",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -36,8 +36,8 @@
   "dependencies": {
     "@celsian/core": "^0.6.6",
     "@celsian/jwt": "^0.6.6",
-    "@celsian/vura-compiler": "workspace:0.9.0",
-    "@celsian/vura-contract": "workspace:0.9.0",
+    "@celsian/vura-compiler": "workspace:0.10.0",
+    "@celsian/vura-contract": "workspace:0.10.0",
     "@noble/hashes": "^2.4.0",
     "esbuild": "^0.28.2",
     "what-framework": "^0.15.0",
@@ -68,7 +68,7 @@
     "node": ">=20 <23"
   },
   "peerDependencies": {
-    "ws": "^8.0.0"
+    "ws": "^8.23.1"
   },
   "peerDependenciesMeta": {
     "ws": {
@@ -77,6 +77,6 @@
   },
   "devDependencies": {
     "@types/ws": "^8.18.1",
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   }
 }

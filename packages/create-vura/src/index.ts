@@ -243,7 +243,7 @@ export function getFiles(projectName: string, options: ScaffoldOptions = {}): Re
   const files = getBaseFiles(projectName);
   if (options.hot) {
     const packageJson = JSON.parse(files['package.json']);
-    packageJson.dependencies = { ...packageJson.dependencies, 'ws': '^8.18.0' };
+    packageJson.dependencies = { ...packageJson.dependencies, 'ws': '^8.23.1' };
     files['package.json'] = JSON.stringify(packageJson, null, 2) + '\n';
     files['src/api/chat.ts'] = HOT_CHAT_ROUTE;
   }

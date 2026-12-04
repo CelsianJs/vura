@@ -734,7 +734,7 @@ async function _scaffoldAndBuild(): Promise<{
       // framework fix Vura depended on could not be seen by the audit that
       // exists to catch exactly that.
       'what-framework': whatFrameworkRange(),
-      'ws': '^8.18.0',
+      'ws': '^8.23.1',
     },
   };
   await writeFile(join(dir, 'package.json'), JSON.stringify(packageJson, null, 2) + '\n');

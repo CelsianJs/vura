@@ -183,7 +183,7 @@ export async function GET(_req: Request): Promise<Response> {
     expect(pkg.dependencies?.['what-framework']).toBe('9.9.9-fixture');
   }, 15000);
 
-  it('includes ws pinned to exact 8.18.0 in dist/package.json when hot route has websocket', async () => {
+  it('includes ws pinned to exact 8.23.1 in dist/package.json when hot route has websocket', async () => {
     const root = mkdtempSync(join(TMPDIR, 'vura-deploy-ws-'));
     tempRoots.add(root);
     mkdirSync(join(root, 'src', 'api'), { recursive: true });
@@ -205,7 +205,7 @@ export async function GET(_req: Request): Promise<Response> {
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
     expect(pkg.type).toBe('module');
     // ws must be pinned exactly — no ^ or ~ (no lockfile in Docker image; floating range is non-reproducible)
-    expect(pkg.dependencies?.ws).toBe('8.18.0');
+    expect(pkg.dependencies?.ws).toBe('8.23.1');
   }, 15000);
 
   it('merges ws into an existing dist/package.json rather than clobbering it', async () => {
@@ -232,7 +232,7 @@ export async function GET(_req: Request): Promise<Response> {
 
     const pkg = JSON.parse(readFileSync(join(root, 'dist', 'package.json'), 'utf8'));
     expect(pkg.dependencies?.['some-dep']).toBe('^1.0.0');
-    expect(pkg.dependencies?.ws).toBe('8.18.0');
+    expect(pkg.dependencies?.ws).toBe('8.23.1');
   }, 15000);
 
   describe('app name sanitizer', () => {

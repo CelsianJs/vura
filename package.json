@@ -35,7 +35,7 @@
     "vitest": "^4.1.12",
     "what-compiler": "^0.15.0",
     "wrangler": "^4.127.1",
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

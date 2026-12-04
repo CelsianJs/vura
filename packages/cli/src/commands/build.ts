@@ -151,7 +151,7 @@ async function emitDeployPackageJson(
     );
   }
 
-  if (hasWsRoutes) deps.ws = '8.18.0';
+  if (hasWsRoutes) deps.ws = '8.23.1';
 
   const merged: Record<string, unknown> = { ...existing, type: 'module' };
   if (Object.keys(deps).length > 0) merged.dependencies = deps;
