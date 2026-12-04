@@ -26,7 +26,7 @@
   },
   "peerDependencies": {
     "@celsian/vura-adapter-vura": "0.9.0",
-    "ws": "^8.0.0"
+    "ws": "^8.23.1"
   },
   "peerDependenciesMeta": {
     "@celsian/vura-adapter-vura": {
@@ -39,7 +39,7 @@
   "devDependencies": {
     "@celsian/vura-adapter-vura": "workspace:0.9.0",
     "@types/ws": "^8.18.1",
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   },
   "license": "MIT",
   "publishConfig": {

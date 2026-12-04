@@ -72,7 +72,7 @@ describe('create-vura templates', () => {
   it('adds the ws dependency only when the hot WebSocket example is requested', () => {
     expect(JSON.parse(getFiles('demo-app')['package.json']).dependencies).not.toHaveProperty('ws');
     const hot = JSON.parse(getFiles('demo-app', { hot: true })['package.json']);
-    expect(hot.dependencies['ws']).toBe('^8.18.0');
+    expect(hot.dependencies['ws']).toBe('^8.23.1');
   });
 
   // ENG-6739: Vura's free tier covers builds, static pages and Functions. A hot

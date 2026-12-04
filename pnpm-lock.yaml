@@ -10,6 +10,7 @@ overrides:
   sharp: ^0.35.5
   undici: ^7.30.1
   source-map-js: ^1.2.2
+  ws: ^8.23.1
 
 importers:
 
@@ -47,8 +48,8 @@ importers:
         specifier: ^4.127.1
         version: 4.127.1(@types/node@26.4.0)
       ws:
-        specifier: ^8.21.3
-        version: 8.21.3
+        specifier: ^8.23.1
+        version: 8.23.1
 
   examples/adapter-test: {}
 
@@ -132,8 +133,8 @@ importers:
         specifier: ^8.18.1
         version: 8.18.1
       ws:
-        specifier: ^8.21.3
-        version: 8.21.3
+        specifier: ^8.23.1
+        version: 8.23.1
 
   packages/compiler: {}
 
@@ -149,10 +150,10 @@ importers:
     dependencies:
       '@celsian/core':
         specifier: ^0.6.6
-        version: 0.6.6(ws@8.21.3)
+        version: 0.6.6(ws@8.23.1)
       '@celsian/jwt':
         specifier: ^0.6.6
-        version: 0.6.6(ws@8.21.3)
+        version: 0.6.6(ws@8.23.1)
       '@celsian/vura-compiler':
         specifier: workspace:0.9.0
         version: link:../compiler
@@ -176,8 +177,8 @@ importers:
         specifier: ^8.18.1
         version: 8.18.1
       ws:
-        specifier: ^8.21.3
-        version: 8.21.3
+        specifier: ^8.23.1
+        version: 8.23.1
 
   packages/create-vura:
     devDependencies:
@@ -207,8 +208,8 @@ importers:
         specifier: ^8.18.1
         version: 8.18.1
       ws:
-        specifier: ^8.21.3
-        version: 8.21.3
+        specifier: ^8.23.1
+        version: 8.23.1
 
 packages:
 
@@ -283,7 +284,7 @@ packages:
     resolution: {integrity: sha512-AouTosdqHCWBag6b/4LoF5NNywM6uPlP1fHsmzNoxCiKNPQNYbMKdx2Y9vg/ognMxaJSdRRRbveODFo1Pz95Zw==}
     engines: {node: '>=20'}
     peerDependencies:
-      ws: ^8.18.0
+      ws: ^8.23.1
     peerDependenciesMeta:
       ws:
         optional: true
@@ -2084,20 +2085,8 @@ packages:
       '@cloudflare/workers-types':
         optional: true
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
-  ws@8.21.3:
-    resolution: {integrity: sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2219,19 +2208,19 @@ snapshots:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@celsian/core@0.6.6(ws@8.21.3)':
+  '@celsian/core@0.6.6(ws@8.23.1)':
     dependencies:
       '@celsian/schema': 0.6.6
     optionalDependencies:
-      ws: 8.21.3
+      ws: 8.23.1
     transitivePeerDependencies:
       - '@sinclair/typebox'
       - valibot
       - zod
 
-  '@celsian/jwt@0.6.6(ws@8.21.3)':
+  '@celsian/jwt@0.6.6(ws@8.23.1)':
     dependencies:
-      '@celsian/core': 0.6.6(ws@8.21.3)
+      '@celsian/core': 0.6.6(ws@8.23.1)
       jose: 6.2.12
     transitivePeerDependencies:
       - '@sinclair/typebox'
@@ -3312,7 +3301,7 @@ snapshots:
       buffer-image-size: 0.6.4
       entities: 7.0.1
       whatwg-mimetype: 3.0.0
-      ws: 8.21.3
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -3400,7 +3389,7 @@ snapshots:
       sharp: 0.35.5(@types/node@26.4.0)
       undici: 7.30.2
       workerd: 1.20260828.1
-      ws: 8.21.0
+      ws: 8.23.1
       youch: 4.1.0-beta.10
     transitivePeerDependencies:
       - '@types/node'
@@ -3645,9 +3634,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  ws@8.21.0: {}
-
-  ws@8.21.3: {}
+  ws@8.23.1: {}
 
   yallist@3.1.1: {}
 
