@@ -100,9 +100,8 @@ export function createLoaderContext(input: {
   url: string;
   query: Record<string, string | string[]>;
   request?: Request;
-  onRequestRead?: () => void;
 }): LoaderContext {
-  const ctx: LoaderContext = {
+  return {
     params: input.params,
     url: input.url,
     query: input.query,
@@ -110,16 +109,6 @@ export function createLoaderContext(input: {
     notFound: (message?: string) => new LoaderNotFoundError(message),
     redirect: (to: string, status = 302) => new LoaderRedirectError(to, status),
   };
-  if (input.request && input.onRequestRead) {
-    Object.defineProperty(ctx, 'request', {
-      enumerable: true,
-      get() {
-        input.onRequestRead!();
-        return input.request;
-      },
-    });
-  }
-  return ctx;
 }
 
 // ─── Reading loader data from a component ───

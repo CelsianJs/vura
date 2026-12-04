@@ -28,6 +28,13 @@ import { setRevalidationHandler, getRevalidationHandler } from 'what-framework/s
  */
 
 describe('createVuraCache', () => {
+  it('uses a fresh Redis namespace for lookups', async () => {
+    const get = vi.fn().mockResolvedValue(null);
+    const { store } = createVuraCache({ store: 'redis', redisClient: { get } });
+    await store.get('example');
+    expect(get).toHaveBeenCalledWith('vura-isr-v2:cache:example');
+  });
+
   it('starts a fresh filesystem namespace on upgrade', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'vura-cache-upgrade-'));
     try {

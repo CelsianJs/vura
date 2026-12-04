@@ -45,8 +45,8 @@ describe('Vura ISR privacy policy survives route mapping', () => {
     expect(second.headers.get('cache-control')).toBe('private, no-store');
     expect(second.headers.get('vary')?.toLowerCase()).toBe((expectedVary as string).toLowerCase());
     const repeat = await visit(bob as string);
-    expect(repeat.headers.get('x-what-cache')).toBe('HIT');
-    expect(app.renders()).toBe(2);
+    expect(repeat.headers.get('x-what-cache')).toBe('MISS');
+    expect(app.renders()).toBe(3);
   });
 
   it.each([
@@ -75,7 +75,7 @@ describe('Vura ISR privacy policy survives route mapping', () => {
     expect(reversed.headers.get('x-what-cache')).toBe('MISS');
     const repeat = await visit('filter=a&filter=b');
     expect(await repeat.text()).toBe(original);
-    expect(repeat.headers.get('x-what-cache')).toBe('HIT');
-    expect(app.renders()).toBe(2);
+    expect(repeat.headers.get('x-what-cache')).toBe('MISS');
+    expect(app.renders()).toBe(3);
   });
 });

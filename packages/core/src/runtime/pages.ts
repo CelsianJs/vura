@@ -215,7 +215,16 @@ async function prepareRender(
     ...layouts.map((layout, i) => ({ id: `layout:${i}`, loader: layout.loader })),
     { id: 'page', loader: mod.loader, getServerData: mod.getServerData },
   ];
-  const ctx = createLoaderContext({ params, url: path, query, request, onRequestRead });
+  const ctx = createLoaderContext({ params, url: path, query, request });
+  if (onRequestRead) {
+    Object.defineProperty(ctx, 'request', {
+      enumerable: true,
+      get() {
+        onRequestRead();
+        return request;
+      },
+    });
+  }
   const { data, byId } = await runLoaderChain(segments, ctx);
   const pageData = data[data.length - 1];
 
