@@ -25,6 +25,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { build } from 'esbuild';
 import { join } from 'node:path';
 import { scaffoldAndBuild, bootServer } from './helpers.js';
 
@@ -154,12 +155,8 @@ describe('L4: a hybrid page keeps its loader data across hydration', () => {
   it('does not drag Node built-ins into the browser bundle', async () => {
     const dir = join(app.dir, 'dist', 'static', '_then', 'pages', 'loaders');
     const bundleName = readdirSync(dir).find(f => f.startsWith('island.') && f.endsWith('.js'));
-    const bundle = readFileSync(join(dir, bundleName!), 'utf8');
-
-    // `@celsian/vura-core` reaches node:fs, node:crypto and node:http. A page
-    // importing it for useLoaderData must still bundle for a browser.
-    expect(bundle).not.toMatch(/from ?["']node:/);
-    expect(bundle).not.toMatch(/require\(["']node:/);
+    // Resolve executable imports, ignoring import examples inside diagnostic strings.
+    await build({ entryPoints: [join(dir, bundleName!)], platform: 'browser', format: 'esm', bundle: true, write: false });
   });
 });
 

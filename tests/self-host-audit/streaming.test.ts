@@ -88,13 +88,13 @@ describe('S1: a streaming page delivers its shell before its slow data', () => {
     await res.text();
   });
 
-  it('resolves the Suspense boundary rather than shipping the fallback', async () => {
+  it('streams the fallback before the resolved boundary', async () => {
     const res = await fetch(`${base()}/streamed`);
     const html = await res.text();
     expect(html).toContain('id="slow"');
     expect(html).toContain('SLOW-STREAM-DATA');
-    // The fallback is the failure mode: it means the boundary gave up.
-    expect(html).not.toContain('>loading<');
+    expect(html).toContain('>loading<');
+    expect(html.indexOf('>loading<')).toBeLessThan(html.indexOf('id="slow"'));
   }, 30_000);
 
   it('closes the document it opened', async () => {

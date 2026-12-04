@@ -57,7 +57,7 @@ export default function Dashboard() {
 }
 ```
 
-The browser receives `<head>` and everything up to the `<Suspense>` boundary immediately, so it can start fetching your stylesheets and scripts while the server is still waiting on `api.example.com`. The boundary's content is emitted in place once its resources resolve.
+The browser receives `<head>` and everything up to the `<Suspense>` boundary immediately, so it can start fetching your stylesheets and scripts while the server is still waiting on `api.example.com`. What 0.15 sends the fallback in the shell. When the resource resolves, a later chunk carries the content and a script replaces the fallback in the browser.
 
 Without `streaming: true`, a page is rendered to a complete string and sent in one piece. Both are supported, and neither is a default you are stuck with: the flag is per page.
 

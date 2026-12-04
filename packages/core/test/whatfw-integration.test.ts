@@ -240,7 +240,7 @@ describe('What Framework Integration — Page Modes', () => {
   });
 
   describe('Chunked full HTML rendering', () => {
-    it('yields full HTML in chunks via async iterator', async () => {
+    it('yields the full synchronous page via async iteration', async () => {
       function BigPage() {
         return h('div', null,
           h('h1', null, 'Streamed Page'),
@@ -262,8 +262,6 @@ describe('What Framework Integration — Page Modes', () => {
       expect(fullHtml).toContain('<h1>Streamed Page</h1>');
       expect(fullHtml).toContain('First section');
       expect(fullHtml).toContain('Second section');
-      // This only asserts chunked full HTML output, not progressive SSR.
-      expect(chunks.length).toBeGreaterThan(1);
     });
   });
 

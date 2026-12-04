@@ -525,7 +525,8 @@ export default function AboutPage() {
 }
 `,
 
-    'src/pages/dashboard.tsx': `import { useSignal, useFetch } from 'what-framework';
+    'src/pages/dashboard.tsx': `import { useSignal } from 'what-framework';
+import { useFetch } from 'what-framework/data';
 import { baseStyles } from '../styles.js';
 
 export const page = { mode: 'client', title: 'Dashboard — ${projectName}', styles: [baseStyles] };

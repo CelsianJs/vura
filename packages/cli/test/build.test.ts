@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { buildCommand } from '../src/commands/build.js';
 
@@ -17,18 +18,20 @@ describe('CLI build page-mode outputs', () => {
   it('emits deployable static HTML and browser modules for client and hybrid pages', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vura-cli-build-modes-'));
     tempRoots.add(root);
+    mkdirSync(join(root, 'node_modules'));
+    symlinkSync(fileURLToPath(new URL('../node_modules/what-framework', import.meta.url)), join(root, 'node_modules/what-framework'), 'junction');
     mkdirSync(join(root, 'src', 'pages'), { recursive: true });
     writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
-    writeFileSync(join(root, 'src', 'pages', 'dashboard.ts'), `
+    writeFileSync(join(root, 'src', 'pages', 'dashboard.tsx'), `
 export const page = { mode: 'client', title: 'Dashboard' };
 export default function Dashboard() {
-  return { tag: 'main', props: {}, children: ['Dashboard app'], key: null, _vnode: true };
+  return <main>Dashboard app</main>;
 }
 `);
-    writeFileSync(join(root, 'src', 'pages', 'blog.ts'), `
+    writeFileSync(join(root, 'src', 'pages', 'blog.tsx'), `
 export const page = { mode: 'hybrid', title: 'Blog' };
 export default function Blog() {
-  return { tag: 'article', props: {}, children: ['Hybrid blog'], key: null, _vnode: true };
+  return <article>Hybrid blog</article>;
 }
 `);
 
@@ -80,18 +83,20 @@ export default function Blog() {
     // artifacts while the build printed the full page table.
     const root = mkdtempSync(join(tmpdir(), 'vura-cli-build-order-'));
     tempRoots.add(root);
+    mkdirSync(join(root, 'node_modules'));
+    symlinkSync(fileURLToPath(new URL('../node_modules/what-framework', import.meta.url)), join(root, 'node_modules/what-framework'), 'junction');
     mkdirSync(join(root, 'src', 'pages'), { recursive: true });
     mkdirSync(join(root, 'public'), { recursive: true });
     writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
     writeFileSync(join(root, 'public', 'robots.txt'), 'User-agent: *\n');
-    writeFileSync(join(root, 'src', 'pages', 'index.ts'), `
+    writeFileSync(join(root, 'src', 'pages', 'index.tsx'), `
 export const page = { mode: 'static', title: 'Home' };
 export default function Home() {
-  return { tag: 'h1', props: {}, children: ['Home'], key: null, _vnode: true };
+  return <h1>Home</h1>;
 }
 `);
     writeFileSync(join(root, 'vura.config.js'), `
-import { writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync, symlinkSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 export default {

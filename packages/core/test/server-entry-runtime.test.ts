@@ -663,10 +663,10 @@ export default function CachedPage() {
 
     // Boot 1 — MISS then HIT populates the on-disk store.
     const first = await bootBuiltEntry(buildResult.serverEntry, root);
-    const r1 = await httpGet(first.port, '/cached');
+    const r1 = await httpGet(first.port, '/cached', { host: 'app.test' });
     expect(r1.statusCode).toBe(200);
     expect(r1.headers['x-what-cache']).toBe('MISS');
-    const r2 = await httpGet(first.port, '/cached');
+    const r2 = await httpGet(first.port, '/cached', { host: 'app.test' });
     // HIT here proves the entry was read back from the filesystem store
     // (the store's get() reads from disk on every call).
     expect(r2.headers['x-what-cache']).toBe('HIT');
@@ -676,7 +676,7 @@ export default function CachedPage() {
     // Boot 2 — a fresh process. A memory store starts empty and would MISS;
     // only on-disk persistence can serve HIT on the very first request.
     const second = await bootBuiltEntry(buildResult.serverEntry, root);
-    const r3 = await httpGet(second.port, '/cached');
+    const r3 = await httpGet(second.port, '/cached', { host: 'app.test' });
     expect(r3.headers['x-what-cache']).toBe('HIT');
     // Same body as boot 1 — the render (and its boot token) came from disk,
     // not from a re-render in the new process.

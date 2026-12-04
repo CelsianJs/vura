@@ -185,7 +185,7 @@ describe('create-vura templates', () => {
     // The dashboard uses What-FW's useFetch (declarative loading/error/data)
     // rather than hand-rolled onMount + fetch + signal wiring.
     expect(dashboard).toContain("useFetch('/api/hello')");
-    expect(dashboard).toContain('import { useSignal, useFetch }');
+    expect(dashboard).toContain("import { useFetch } from 'what-framework/data'");
     expect(dashboard).not.toContain('onMount');
     // useFetch is a client-side hook: keep the page in client mode so it does
     // not trip the useSWR/useQuery server-mode auto-detection heuristic.

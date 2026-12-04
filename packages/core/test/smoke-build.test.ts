@@ -277,31 +277,7 @@ console.log(JSON.stringify({ status: response.status, body: await response.json(
   // ── 2. Bundled entry is valid ESM ──
 
   it('bundled server entry is parseable JavaScript (ESM)', () => {
-    // The bundled entry is fully self-contained ESM.
-    // Strip ESM-only syntax and wrap in async function for new Function() parse check
-    // (new Function() does not support top-level await directly).
-    // `import.meta` in every form, not just `import.meta.<name>`. what-core's
-    // __DEV__ resolution reads `(import.meta && import.meta.env)`, and the bare
-    // occurrence is ESM-only syntax that `new Function()` rejects — so a check
-    // meant to catch real syntax errors was failing on legal, working code.
-    // Substituting an object expression keeps every member access downstream
-    // (`import.meta.env.DEV`) parseable.
-    const stripped = serverCode
-      .replace(/^import\s.*$/gm, '// [import stripped]')
-      .replace(/^export\s.*$/gm, '// [export stripped]')
-      .replace(/import\.meta/g, '({ env: {} })');
-    const wrapped = `return (async function _vuraEntryCheck() {\n${stripped}\n})`;
-
-    let parseError: Error | null = null;
-    try {
-      new Function(wrapped);
-    } catch (err) {
-      parseError = err as Error;
-    }
-    expect(
-      parseError,
-      `Bundled code has syntax error: ${parseError?.message}`,
-    ).toBeNull();
+    execFileSync(process.execPath, ['--check', buildResult.serverEntry]);
   });
 
   // ── 3. ESM format — no CommonJS ──

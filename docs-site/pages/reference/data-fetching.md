@@ -3,7 +3,7 @@
 Vura pages are What Framework components, so they get What's data-fetching hooks for free. These hooks run **in the browser** — they fetch after the page mounts or hydrates. They are the right tool for `client` and `hybrid` pages that talk to your `/api/*` routes or any HTTP endpoint.
 
 ```tsx
-import { useFetch } from 'what-framework';
+import { useFetch } from 'what-framework/data';
 
 export const page = { mode: 'client' };
 
@@ -45,7 +45,7 @@ All of the returned fields are **getters** — call them (`hello.data()`, `hello
 Give it a URL. It fetches on mount and exposes reactive `data`, `error`, and `isLoading`, plus a `refetch()` to run it again.
 
 ```tsx
-import { useFetch } from 'what-framework';
+import { useFetch } from 'what-framework/data';
 
 const user = useFetch('/api/users/me');
 
@@ -89,7 +89,7 @@ userId.set(2);
 Keyed caching: the first render fetches, subsequent renders serve the cached value and revalidate in the background. A `null`/`false` key skips the request (useful for dependent fetches).
 
 ```tsx
-import { useSWR } from 'what-framework';
+import { useSWR } from 'what-framework/data';
 
 const { data, error, isValidating, mutate, revalidate } = useSWR(
   '/api/profile',
@@ -105,7 +105,7 @@ mutate(optimisticValue);   // optimistic update; revalidates by default
 `useQuery` maintains a cache shared across components, with background refetching and imperative cache control. Reach for it when the same data is used in several places or needs to be invalidated after a mutation.
 
 ```tsx
-import { useQuery, invalidateQueries, setQueryData } from 'what-framework';
+import { useQuery, invalidateQueries, setQueryData } from 'what-framework/data';
 
 const posts = useQuery({
   queryKey: 'posts',
