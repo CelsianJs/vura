@@ -790,6 +790,7 @@ async function _scaffoldAndBuild(): Promise<{
   await mkdir(join(dir, 'src', 'pages', 'guarded'), { recursive: true });
   await writeFile(join(dir, 'src', 'middleware.ts'), MIDDLEWARE);
   await writeFile(join(dir, 'src', 'pages', 'guarded', 'index.tsx'), GUARDED_PAGE);
+  await writeFile(join(dir, 'src', 'pages', 'guarded', 'static.tsx'), INDEX_PAGE);
   await writeFile(join(dir, 'src', 'api', 'guarded.ts'), GUARDED_API);
 
   // Server actions, and the hybrid page that imports them.

@@ -88,6 +88,7 @@ export interface MiddlewareModule {
 
 /** Result of running middleware for one request. */
 export interface MiddlewareResult {
+  matched?: boolean;
   /** A response to send instead of routing the request. */
   response?: Response;
   /** Headers to merge onto whatever the route produces. */
@@ -274,8 +275,8 @@ export function createMiddlewareRunner(mod: MiddlewareModule | null | undefined)
       };
 
       const result = await handler(ctx);
-      if (result instanceof Response) return { response: result };
-      return [...headers.keys()].length > 0 ? { headers } : {};
+      if (result instanceof Response) return { matched: true, response: result };
+      return { matched: true, headers };
     },
   };
 }

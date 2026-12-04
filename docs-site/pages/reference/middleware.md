@@ -115,7 +115,11 @@ Use middleware to decide **whether** a request proceeds. Use hooks for what happ
 
 Middleware runs in `vura dev` and in the Node server `vura build` produces, which covers self-hosted Node, Docker, Fly and Railway.
 
-It does **not** yet run in the Cloudflare Workers or AWS Lambda adapters. Those adapters support API routes and server-rendered pages, but they do not execute this middleware before routing, so a guard written here would not be consulted. If you deploy to those targets today, enforce authorization in the API handler or page loader that accesses protected data.
+For production Node HTTP requests matched by middleware, Vura sends `Cache-Control: private, no-store` on the final response, including static files and redirects. Limit the matcher to protected paths to retain public asset caching elsewhere. Purge previously shared responses for protected paths when deploying this change.
+
+WebSocket upgrades follow the hot route's separate handshake path. Set the route's browser origin policy and authenticate the peer from its `HotRequest` before exposing application data or registering privileged message handlers.
+
+Cloudflare and Lambda builds reject projects with scanned middleware.
 
 ---
 

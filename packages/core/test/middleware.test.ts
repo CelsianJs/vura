@@ -88,7 +88,7 @@ describe('createMiddlewareRunner', () => {
 
   it('continues the request when it returns nothing', async () => {
     const runner = createMiddlewareRunner({ default: () => undefined });
-    expect(await runner.run(req('https://x.test/'))).toEqual({});
+    expect(await runner.run(req('https://x.test/'))).toMatchObject({ matched: true });
   });
 
   it('collects headers set on the context without short-circuiting', async () => {
