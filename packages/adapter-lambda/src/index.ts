@@ -223,7 +223,8 @@ export async function responseToResult(response: Response): Promise<APIGatewayPr
 
   // Read body — check if it's binary
   const contentType = response.headers.get('content-type') ?? '';
-  const isBinary = isBinaryContentType(contentType);
+  const encoded = response.headers.get('content-encoding')?.split(',').some(value => value.trim() && value.trim().toLowerCase() !== 'identity');
+  const isBinary = encoded || isBinaryContentType(contentType);
 
   let body: string | undefined;
   let isBase64Encoded = false;
@@ -601,7 +602,8 @@ async function responseToResult(response) {
   });
 
   const contentType = response.headers.get('content-type') || '';
-  const isBinary = isBinaryContentType(contentType);
+  const encoded = response.headers.get('content-encoding')?.split(',').some(value => value.trim() && value.trim().toLowerCase() !== 'identity');
+  const isBinary = encoded || isBinaryContentType(contentType);
   let body;
   let isBase64Encoded = false;
 
@@ -960,7 +962,8 @@ async function responseToResult(response) {
     if (key.toLowerCase() === 'set-cookie') cookies.push(value);
     else headers[key] = value;
   });
-  const isBinary = isBinaryContentType(response.headers.get('content-type') || '');
+  const encoded = response.headers.get('content-encoding')?.split(',').some(value => value.trim() && value.trim().toLowerCase() !== 'identity');
+  const isBinary = encoded || isBinaryContentType(response.headers.get('content-type') || '');
   let body;
   let isBase64Encoded = false;
   if (response.body) {

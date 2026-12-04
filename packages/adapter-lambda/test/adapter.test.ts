@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -215,6 +216,16 @@ describe('responseToResult', () => {
     expect(result.statusCode).toBe(200);
     expect(result.body).toBe('Hello!');
     expect(result.isBase64Encoded).toBe(false);
+  });
+
+  it('preserves gzip bytes on a text response', async () => {
+    const bytes = gzipSync('hello');
+    const result = await responseToResult(new Response(new Uint8Array(bytes), {
+      headers: { 'content-type': 'text/plain', 'content-encoding': 'gzip' },
+    }));
+    expect(result.headers?.['content-encoding']).toBe('gzip');
+    expect(result.isBase64Encoded).toBe(true);
+    expect(result.body).toBe(bytes.toString('base64'));
   });
 
   it('handles 404 status', async () => {
