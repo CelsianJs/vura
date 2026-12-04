@@ -572,10 +572,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       //      framework-generated assets don't shadow application handlers.
       //   4. SSR pages (what-fw pagesHandler).
 
-      // ── Convert to Web Request ──
-      // Hoisted above static serving because middleware runs first and needs
-      // the request: an auth guard on /dashboard has to see the request before
-      // a prerendered /dashboard/index.html is handed out.
+      // Authorize before serving even prerendered and static files.
       const webReq = nodeToWebRequest(nodeReq, url);
 
       // ── Middleware ──
@@ -596,14 +593,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
           await sendResponse(outcome.response);
           return;
         }
-        // Headers go onto the Node response, not onto the Response object the
-        // route will return. A Celsian `reply.json()` carries a snapshot of its
-        // headers on the Response under a symbol, and the Node writer uses that
-        // snapshot: anything set on `response.headers` afterwards is silently
-        // dropped. Setting them here also covers the static-file paths below,
-        // which never build a Response at all. Node merges these with whatever
-        // the eventual `writeHead()` passes, and gives `writeHead()` precedence,
-        // so a route that sets a header deliberately still wins.
+        // Set these on the Node response so static-file replies carry them too.
         if (outcome.headers) {
           for (const [key, value] of outcome.headers) {
             if (!nodeRes.hasHeader(key)) nodeRes.setHeader(key, value);
