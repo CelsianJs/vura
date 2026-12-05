@@ -34,7 +34,7 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "@celsian/core": "^0.6.6",
+    "@celsian/core": "^0.6.9",
     "@celsian/jwt": "^0.6.6",
     "@celsian/vura-compiler": "workspace:0.10.0",
     "@celsian/vura-contract": "workspace:0.10.0",
