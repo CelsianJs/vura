@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0 (release candidate)
+
+Upgrade all nine Vura JavaScript packages together. What Framework, core, compiler and ISR move to the 0.15 family. Rebuild your app and update moved imports such as `useFetch` from `what-framework/data`.
+
+- **Persistent ISR starts cold.** Drain older instances and purge shared CDN entries before routing traffic to the upgrade. Filesystem and Redis stores use a new `vura-isr-v2` namespace. For rollback, give the older runtime an empty, isolated directory, Redis logical database or dedicated instance and disable shared ISR on personalized routes. Before rolling forward again, empty or isolate any stale v2 store and purge affected CDN entries.
+- **Request-sensitive loaders render per request.** Reading `ctx.request` in a page or layout loader makes the render private, including for explicitly varied requests. Public loaders using keyed params and query data remain eligible for ISR hits.
+- **Node HTTP middleware makes matched responses private**, including static assets, API responses and redirects. Matcherless middleware covers all application HTTP paths, including public assets. Narrow the matcher where shared caching is intended. WebSocket upgrades follow the separate hot-route handshake and require application authorization.
+- **WebSocket consumers require ws 8.23.1 or later in the 8.x line.** The previous optional peer ranges admitted affected versions, and hot production artifacts pinned 8.18.0. Refresh app locks, rebuild and reinstall the emitted production dependencies. Apps without WebSocket routes can continue to omit the optional peer. [Upstream advisory](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
+- Generated Lambda handlers preserve content-encoded response bytes through API Gateway base64 serialization.
+
 ## 0.9.0 - 2026-10-13
 
 All nine JavaScript packages move to 0.9.0 together. This release fixes a

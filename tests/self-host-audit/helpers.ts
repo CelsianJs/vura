@@ -104,7 +104,7 @@ const ACCOUNT_PAGE = `import { useLoaderData } from '@celsian/vura-core';
 export const page = { mode: 'server', revalidate: 60, vary: ['cookie:session', 'accept-language'] };
 
 export function loader({ request, query }) {
-  return { session: request.headers.get('cookie'), language: request.headers.get('accept-language'), query };
+  return { session: request.headers.get('cookie'), language: request.headers.get('accept-language'), view: request.headers.get('x-demo-view'), query };
 }
 
 export default function Account() {
@@ -790,6 +790,7 @@ async function _scaffoldAndBuild(): Promise<{
   await mkdir(join(dir, 'src', 'pages', 'guarded'), { recursive: true });
   await writeFile(join(dir, 'src', 'middleware.ts'), MIDDLEWARE);
   await writeFile(join(dir, 'src', 'pages', 'guarded', 'index.tsx'), GUARDED_PAGE);
+  await writeFile(join(dir, 'src', 'pages', 'guarded', 'static.tsx'), INDEX_PAGE);
   await writeFile(join(dir, 'src', 'api', 'guarded.ts'), GUARDED_API);
 
   // Server actions, and the hybrid page that imports them.

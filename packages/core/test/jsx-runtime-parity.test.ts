@@ -8,7 +8,7 @@ import { jsx, jsxs, jsxDEV, Fragment } from '../src/jsx-runtime.js';
 // what a built page hands to `renderToString`.
 //
 // It used to produce `{ type, props, children, key }` while What's vnode is
-// `{ tag, props, children, key, _vnode }`, which meant pages rendered as
+// `{ tag, props, children, key }`, which meant pages rendered as
 // `<undefined>…</undefined>`: no error, no warning, and tests that asserted the
 // page *contained* its text passed anyway. These assert the shape directly,
 // against What's own runtime, so the two cannot drift apart again silently.
@@ -19,7 +19,6 @@ describe('vura-core/jsx-runtime is What\'s runtime', () => {
     const node = jsx('article', { children: 'Hybrid blog' }) as Record<string, unknown>;
     expect(node.tag).toBe('article');
     expect(node.type).toBeUndefined();
-    expect(node._vnode).toBe(true);
   });
 
   it('renders through what-server instead of emitting <undefined>', async () => {

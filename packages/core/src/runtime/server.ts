@@ -172,6 +172,7 @@ export async function serveStaticIfFound(
   method: string,
   res: import('node:http').ServerResponse,
   globalIndexOffset = 0,
+  privateResponse = false,
 ): Promise<boolean> {
   if (method !== 'GET' && method !== 'HEAD') return false;
 
@@ -190,7 +191,7 @@ export async function serveStaticIfFound(
 
     // Allow index.html fallback only for dirs beyond public/ (SSG-style dirs)
     const realFile = tryResolveStaticFile(dir, realDir, pathname, globalI > 0);
-    if (realFile && sendStaticFile(realFile, method, res, cacheControl)) return true;
+    if (realFile && sendStaticFile(realFile, method, res, privateResponse ? 'private, no-store' : cacheControl)) return true;
   }
 
   return false;
@@ -571,27 +572,28 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       //      framework-generated assets don't shadow application handlers.
       //   4. SSR pages (what-fw pagesHandler).
 
-      // ── Convert to Web Request ──
-      // Hoisted above static serving because middleware runs first and needs
-      // the request: an auth guard on /dashboard has to see the request before
-      // a prerendered /dashboard/index.html is handed out.
+      // Authorize before serving even prerendered and static files.
       const webReq = nodeToWebRequest(nodeReq, url);
 
       // ── Middleware ──
+      let privateResponse = false;
+      const sendResponse = (response: Response) => {
+        if (privateResponse) {
+          // Rebuild the response so the Node writer sees the final headers even
+          // when a Celsian reply carries its original fast-write snapshot.
+          response = new Response(response.body, response);
+          response.headers.set('cache-control', 'private, no-store');
+        }
+        return writeWebResponse(nodeRes, response);
+      };
       if (middleware.enabled) {
         const outcome = await middleware.run(webReq, url);
+        privateResponse = outcome.matched === true;
         if (outcome.response) {
-          await writeWebResponse(nodeRes, outcome.response);
+          await sendResponse(outcome.response);
           return;
         }
-        // Headers go onto the Node response, not onto the Response object the
-        // route will return. A Celsian `reply.json()` carries a snapshot of its
-        // headers on the Response under a symbol, and the Node writer uses that
-        // snapshot: anything set on `response.headers` afterwards is silently
-        // dropped. Setting them here also covers the static-file paths below,
-        // which never build a Response at all. Node merges these with whatever
-        // the eventual `writeHead()` passes, and gives `writeHead()` precedence,
-        // so a route that sets a header deliberately still wins.
+        // Set these on the Node response so static-file replies carry them too.
         if (outcome.headers) {
           for (const [key, value] of outcome.headers) {
             if (!nodeRes.hasHeader(key)) nodeRes.setHeader(key, value);
@@ -601,31 +603,31 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
 
       // ── Static files: public/ only (first dir, globalIndex 0) ──
       if (opts.staticDirs && opts.staticDirs.length > 0) {
-        if (await serveStaticIfFound([opts.staticDirs[0]!], url.pathname, nodeReq.method ?? 'GET', nodeRes, 0)) {
+        if (await serveStaticIfFound([opts.staticDirs[0]!], url.pathname, nodeReq.method ?? 'GET', nodeRes, 0, privateResponse)) {
           return;
         }
       }
 
       // ── API + ISR webhook routes ──
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__vura/')) {
-        await writeWebResponse(nodeRes, await app.handle(webReq));
+        await sendResponse(await app.handle(webReq));
         return;
       }
 
       // ── Static files: dist/static and beyond (remaining dirs, globalIndex 1+) ──
       if (opts.staticDirs && opts.staticDirs.length > 1) {
-        if (await serveStaticIfFound(opts.staticDirs.slice(1), url.pathname, nodeReq.method ?? 'GET', nodeRes, 1)) {
+        if (await serveStaticIfFound(opts.staticDirs.slice(1), url.pathname, nodeReq.method ?? 'GET', nodeRes, 1, privateResponse)) {
           return;
         }
       }
 
       // ── SSR pages ──
-      await writeWebResponse(nodeRes, await pagesHandler(webReq));
+      await sendResponse(await pagesHandler(webReq));
     } catch (err) {
       console.error('[vura] unhandled request error:', err);
       if (!nodeRes.writableEnded) {
         try {
-          nodeRes.writeHead(500, { 'content-type': 'application/json' });
+          nodeRes.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'private, no-store' });
           nodeRes.end(JSON.stringify({ error: 'Internal Server Error' }));
         } catch { /* headers already sent mid-stream — destroy */ nodeRes.destroy(); }
       }

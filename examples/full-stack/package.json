@@ -9,6 +9,6 @@
   "devDependencies": {
     "@celsian/vura-cli": "workspace:*",
     "@celsian/vura-core": "workspace:*",
-    "what-framework": "^0.14.0"
+    "what-framework": "^0.15.0"
   }
 }

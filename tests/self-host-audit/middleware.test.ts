@@ -59,6 +59,17 @@ describe('W2: middleware guards an API route', () => {
   });
 });
 
+it('keeps middleware decisions private on each Node response path', async () => {
+  for (const path of ['/guarded', '/guarded/static', '/api/guarded']) {
+    for (const headers of [{}, AUTHED]) {
+      const res = await fetch(base() + path, { redirect: 'manual', headers });
+      expect(res.status).toBe('cookie' in headers ? 200 : 302);
+      expect(res.headers.get('cache-control')).toBe('private, no-store');
+    }
+  }
+  expect((await fetch(base() + '/')).headers.get('cache-control')).toContain('public');
+});
+
 describe('W3: the matcher decides what runs', () => {
   it('leaves unmatched paths alone', async () => {
     // No cookie, and no redirect: this path is outside the matcher.

@@ -74,7 +74,7 @@ Headers you set before returning one of those come with it, so a request id is s
 
 ## The matcher
 
-Without `config.matcher`, middleware runs for every application request. With one, it runs only for the paths it names. Framework control endpoints remain excluded in either case.
+Without `config.matcher`, middleware runs for every application HTTP request handled by the Node request listener. With one, it runs only for the paths it names. Framework control endpoints remain excluded in either case.
 
 ```ts
 export const config = {
@@ -102,7 +102,7 @@ Vura has both, and they are for different things.
 | | **Middleware** | **[Hooks](/reference/hooks)** |
 |---|---|---|
 | File | `src/middleware.ts` | `src/api/_hooks.ts` |
-| Runs for | every request: pages, API routes, static files | API routes only |
+| Runs for | matched application HTTP requests for pages, API routes and static files | API routes only |
 | Runs when | before routing | around the handler |
 | Can stop the request | yes, by returning a `Response` | via `onRequest` |
 | Sees the response | no | yes, in `onResponse` |
@@ -115,7 +115,11 @@ Use middleware to decide **whether** a request proceeds. Use hooks for what happ
 
 Middleware runs in `vura dev` and in the Node server `vura build` produces, which covers self-hosted Node, Docker, Fly and Railway.
 
-It does **not** yet run in the Cloudflare Workers or AWS Lambda adapters. Those adapters support API routes and server-rendered pages, but they do not execute this middleware before routing, so a guard written here would not be consulted. If you deploy to those targets today, enforce authorization in the API handler or page loader that accesses protected data.
+For production Node HTTP requests matched by middleware, Vura sends `Cache-Control: private, no-store` on the final response, including static files and redirects. Omitting the matcher makes even public assets private when middleware runs. Limit the matcher to protected paths to retain shared caching elsewhere. Purge previously shared responses for protected paths when deploying this change.
+
+The Node upgrade listener handles WebSocket handshakes outside HTTP middleware. Set the route's browser origin policy and authenticate the peer from its `HotRequest` before exposing application data or registering privileged message handlers.
+
+Cloudflare and Lambda builds reject projects with scanned middleware.
 
 ---
 
