@@ -70,6 +70,28 @@ export interface CookieSessionOpts {
   cookie?: CookieOptions;
 }
 
+/**
+ * What the hook reads from a request, and the `session` it adds. A
+ * `CelsianRequest` is one, and so are the Lambda and Cloudflare request shims.
+ */
+export interface SessionRequest {
+  headers: HeadersLike;
+  session?: unknown;
+}
+
+/**
+ * The reply surface the hook commits the cookie through. A `CelsianReply` is
+ * one. `headers` and the three senders are optional because an adapter's reply
+ * shim may lack them; see the seams below.
+ */
+export interface SessionReply {
+  headers?: Record<string, string>;
+  header(name: string, value: string): unknown;
+  json?(body: unknown): unknown;
+  html?(content: string): unknown;
+  send?(body: unknown): unknown;
+}
+
 // ─── Constants ──────────────────────────────────────────────────────────────
 
 const DEFAULT_COOKIE_NAME = 'vura_session';
@@ -140,14 +162,14 @@ export function readSession(
  * ```ts
  * app.addHook('onRequest', cookieSession({ secret: process.env.SESSION_SECRET! }));
  *
- * app.post('/login', (req: any, reply) => {
- *   req.session.user = 'kirby';
+ * app.post('/login', (req, reply) => {
+ *   (req.session as SessionData).user = 'kirby';
  *   return reply.json({ ok: true });  // Set-Cookie emitted automatically
  * });
  *
  * // Plain-object return also works:
- * app.get('/status', (req: any) => {
- *   req.session.visited = true;
+ * app.get('/status', (req) => {
+ *   (req.session as SessionData).visited = true;
  *   return { ok: true };  // Set-Cookie emitted automatically
  * });
  * ```
@@ -162,13 +184,13 @@ export function readSession(
  * No expiry by default — valid until secret rotation. Pass `cookie.maxAge` for expiry.
  * Keep session data small (< 4 KB total).
  */
-export function cookieSession(opts: CookieSessionOpts): (req: any, reply: any) => void {
+export function cookieSession(opts: CookieSessionOpts): (req: SessionRequest, reply: SessionReply) => void {
   const { secret, cookieName = DEFAULT_COOKIE_NAME } = opts;
   assertSecret('cookieSession', secret);
 
   const cookieOpts: CookieOptions = { httpOnly: true, sameSite: 'lax', path: '/', ...opts.cookie };
 
-  return function cookieSessionHook(req: any, reply: any): void {
+  return function cookieSessionHook(req: SessionRequest, reply: SessionReply): void {
     // ── Parse incoming session cookie ─────────────────────────────────────
     // A missing, forged or tampered cookie is a fresh session, never an error.
     const cookies = parseCookieHeader(readCookieFromHeaders(req.headers));
@@ -176,7 +198,7 @@ export function cookieSession(opts: CookieSessionOpts): (req: any, reply: any) =
     const data: SessionData = verified ?? Object.create(null);
     const originalJson = verified ? JSON.stringify(verified) : '{}';
 
-    (req as any).session = data;
+    req.session = data;
 
     // ── Synchronous commit helper ─────────────────────────────────────────
     // Computes the serialized Set-Cookie value iff session changed vs snapshot.
@@ -217,8 +239,7 @@ export function cookieSession(opts: CookieSessionOpts): (req: any, reply: any) =
     // hand-rolled reply from outside Vura: losing the plain-object commit path
     // is bad, and taking down every request in the app's authorization hook is
     // worse.
-    const innerHeaders: Record<string, string> | undefined =
-      reply.headers && typeof reply.headers === 'object' ? reply.headers : undefined;
+    const innerHeaders = reply.headers && typeof reply.headers === 'object' ? reply.headers : undefined;
 
     if (innerHeaders) installHeaderProxy(innerHeaders);
 

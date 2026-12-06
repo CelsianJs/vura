@@ -176,6 +176,7 @@ export type {
   ValidatedData,
   ValidationError,
   ValidationResult,
+  ValidatableRequest,
   TaskInputSchema,
   TaskInputValidation,
 } from './validation.js';
@@ -401,6 +402,8 @@ export {
 export type {
   CookieSessionOpts,
   ReadSessionOpts,
+  SessionRequest,
+  SessionReply,
 } from './auth.js';
 export type { SessionData } from './signed-cookie.js';
 
