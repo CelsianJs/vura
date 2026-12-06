@@ -27,8 +27,11 @@ import {
   bundlePagesModule,
   collectPageAssets,
   copyPageAssets,
+  writeAssetSecurityHeaders,
+  resolveSecurityHeaders,
+  securityHeadersSource,
 } from '@celsian/vura-core';
-import type { ThenAdapter, AdapterBuildContext } from '@celsian/vura-core';
+import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { RouteManifest, ApiRoute, PageRoute } from '@celsian/vura-core';
 
 
@@ -269,6 +272,8 @@ export function generateWorkerEntry(
    * under dist/static or dist/public. It decides the 404 shape, not routing.
    */
   hasPages = false,
+  /** vura.config `security`: the default response headers. */
+  security?: SecurityConfig,
 ): string {
   const imports: string[] = [];
   const routeTable: string[] = [];
@@ -317,6 +322,7 @@ export function generateWorkerEntry(
   return `${allImports}
 ${hooksImport}
 ${pagesImport}
+${securityHeadersSource(resolveSecurityHeaders(security))}
 
 const routes = [
 ${routeTable.join('\n')}
@@ -455,8 +461,7 @@ async function runOnError(err, req, reply, lifecycleHooks) {
 const globalHooks = normalizeHooks(globalHooksMod);
 
 ${taskTable.length > 0 ? `const taskRoutes = [\n${taskTable.join('\n')}\n];\n` : ''}
-export default {
-  async fetch(request, env, ctx) {
+async function handleFetch(request, env, ctx) {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
 
@@ -560,6 +565,11 @@ export default {
     if (responseBody !== null) return new Response(responseBody, { status: statusCode, headers: reply.headers });
     if (result && typeof result === 'object') return new Response(JSON.stringify(result), { status: statusCode, headers: reply.headers });
     return new Response(null, { status: 204 });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    return withSecurityHeaders(await handleFetch(request, env, ctx));
   },
 ${taskTable.length > 0 ? `
   async scheduled(event, env, ctx) {
@@ -712,6 +722,10 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapte
         let assetsWritten = new Set<string>();
         if (assets.length > 0) {
           assetsWritten = await copyPageAssets(assets, assetsDir);
+          // Workers Static Assets answers these files before the Worker runs,
+          // so the default security headers reach them through _headers.
+          const headersFile = await writeAssetSecurityHeaders(assetsDir, resolveSecurityHeaders(ctx.security));
+          if (headersFile) assetsWritten.add(headersFile);
         }
 
         // Generate wrangler.toml
@@ -741,6 +755,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapte
         const entry = generateWorkerEntry(
           routes, projectRoot, workerDir, taskRoutes, groupHooksFile,
           groupServerPages.length > 0, isDefault && (manifest.pages.length > 0 || assets.length > 0),
+          ctx.security,
         );
         await writeFile(join(workerDir, 'entry.js'), entry);
         const routesDir = join(workerDir, 'routes');

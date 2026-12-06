@@ -275,7 +275,15 @@ describe('A1.4 success metric', () => {
     //   11360, ceiling 11420.
     // Both together on candidate/vura-round2 (2026-12-06): measured actual
     //   11420, ceiling 11480.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11480);
+    // Default security headers (2026-12-06): security-headers.ts (+141) holds
+    //   the defaults, the vura.config `security` check and merge, and the one
+    //   implementation every server applies (Node response, Web Response, and
+    //   the source the self-contained generated entries inline). build.ts
+    //   (+19) threads it into the server, function and task entries,
+    //   adapter-pages.ts (+26) writes Cloudflare's `_headers`, and server.ts,
+    //   config.ts and index.ts (+40) wire, document and export it. Measured:
+    //   actual 11680, ceiling 11740.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11740);
 
   });
 });

@@ -46,6 +46,9 @@ import {
   createVuraRenderRoute,
   createVuraStreamRoute,
   isStreamingPage,
+  resolveSecurityHeaders,
+  setSecurityHeaders,
+  isSecurityHeader,
 } from '@celsian/vura-core';
 import type {
   PageRoute,
@@ -56,6 +59,7 @@ import type {
   LocalChildDispatch,
   StepRecord,
   MiddlewareModule,
+  SecurityConfig,
 } from '@celsian/vura-core';
 
 interface DevOptions {
@@ -64,6 +68,8 @@ interface DevOptions {
   projectRoot: string;
   /** vura.config `api.bodyLimit`. */
   bodyLimit?: number;
+  /** vura.config `security`. */
+  security?: SecurityConfig;
 }
 
 export function parseDevOptions(args: string[], projectRoot: string = process.cwd()): DevOptions {
@@ -152,7 +158,9 @@ export async function devCommand(args: string[]): Promise<void> {
   // Load .env files (.env.local > .env.{NODE_ENV} > .env)
   await loadEnvFiles(opts.projectRoot);
 
-  opts.bodyLimit = (await loadConfig(opts.projectRoot)).api?.bodyLimit;
+  const config = await loadConfig(opts.projectRoot);
+  opts.bodyLimit = config.api?.bodyLimit;
+  opts.security = config.security;
 
   // Scan routes for initial info
   const manifest = await buildManifest(opts.projectRoot);
@@ -172,7 +180,7 @@ export async function devCommand(args: string[]): Promise<void> {
         host: opts.host,
       },
       plugins: [
-        thenPlugin({ root: opts.projectRoot, bodyLimit: opts.bodyLimit }),
+        thenPlugin({ root: opts.projectRoot, bodyLimit: opts.bodyLimit, security: opts.security }),
       ],
     });
 
@@ -487,7 +495,10 @@ export async function startStandaloneServer(
     return cache.text.get(page.filePath)!;
   }
 
+  const securityHeaders = resolveSecurityHeaders(opts.security);
   const server = createServer(async (req, res) => {
+    // The same defaults as the production server, so dev and prod agree.
+    setSecurityHeaders(res, securityHeaders);
     const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
     if (reload.handle(req, res, url)) return;
     // A request stays on one committed generation, even across async renders.
@@ -549,7 +560,7 @@ export async function startStandaloneServer(
         }
         if (middlewareHeaders) {
           for (const [k, v] of middlewareHeaders) {
-            if (!res.hasHeader(k)) res.setHeader(k, v);
+            if (!res.hasHeader(k) || isSecurityHeader(securityHeaders, k)) res.setHeader(k, v);
           }
         }
       } catch (err) {

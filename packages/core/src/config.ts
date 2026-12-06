@@ -23,6 +23,8 @@ export interface AdapterBuildContext {
   projectRoot: string;
   /** Output directory */
   outDir: string;
+  /** vura.config `security`, for the adapter's generated handlers. */
+  security?: import('./security-headers.js').SecurityConfig;
 }
 
 export interface ThenConfig {
@@ -50,6 +52,17 @@ export interface ThenConfig {
      */
     bodyLimit?: number;
   };
+
+  /**
+   * Response security headers. Every response gets
+   * `X-Content-Type-Options: nosniff`, `Referrer-Policy:
+   * strict-origin-when-cross-origin` and `X-Frame-Options: SAMEORIGIN` unless
+   * the app sets that header itself. `{ headers: false }` turns them all off;
+   * `{ headers: { 'x-frame-options': 'DENY', 'referrer-policy': false } }`
+   * changes or removes single ones, and can add others such as
+   * `Strict-Transport-Security`.
+   */
+  security?: import('./security-headers.js').SecurityConfig;
 
   /** Deployment adapter */
   adapter?: ThenAdapter;

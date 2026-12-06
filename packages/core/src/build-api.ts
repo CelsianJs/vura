@@ -9,6 +9,7 @@
 
 export { buildManifest } from './manifest.js';
 export { checkBodyLimit } from './config.js';
+export { checkSecurityConfig } from './security-headers.js';
 export { build, pruneStaleOutputs } from './build.js';
 export { precompressStaticAssets } from './precompress.js';
 export { vuraBrowserResolvePlugin } from './runtime-shim.js';

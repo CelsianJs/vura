@@ -32,6 +32,7 @@ import { checkBodyLimit, type ThenConfig, type AdapterBuildContext } from './con
 import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
+import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 
 
 const CORE_PACKAGE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -116,7 +117,7 @@ function findGlobalHooksFile(projectRoot: string): string | null {
  * env at runtime (VURA_REVALIDATE_SECRET / VURA_CDN_API_TOKEN); `redis` is a
  * build error (live client not serializable — use createVuraCache instead).
  */
-export function generateServerEntry(manifest: RouteManifest, projectRoot: string, globalHooksFile?: string | null, cacheConfig?: VuraCacheConfig, bodyLimit?: number): string {
+export function generateServerEntry(manifest: RouteManifest, projectRoot: string, globalHooksFile?: string | null, cacheConfig?: VuraCacheConfig, bodyLimit?: number, security?: SecurityConfig): string {
   manifest = readNodeManifest(manifest);
   // Reset used var names for each server entry generation
   _usedVarNames.clear();
@@ -206,6 +207,7 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
   lines.push('await startVuraServer({');
   lines.push('  port: parseInt(process.env.PORT || \'3000\', 10),');
   if (bodyLimit !== undefined) lines.push(`  bodyLimit: ${checkBodyLimit(bodyLimit, 'vura.config api.bodyLimit')},`);
+  if (security !== undefined) lines.push(`  security: ${JSON.stringify(checkSecurityConfig(security, 'vura.config security'))},`);
 
   // apiRoutes — all routes (task routes wired to cron + /__tasks admin by startVuraServer)
   lines.push('  apiRoutes: [');
@@ -347,10 +349,11 @@ async function bundleServerEntry(
  * Generate a self-contained serverless function entry for a single API route.
  * No external dependencies — includes inline req/reply shim.
  */
-export function generateFunctionEntry(route: ApiRoute, projectRoot: string, globalHooksFile?: string | null): string {
+export function generateFunctionEntry(route: ApiRoute, projectRoot: string, globalHooksFile?: string | null, security?: SecurityConfig): string {
   const varName = routeToVarName(route);
   return `import * as ${varName} from './route.js';
 ${globalHooksFile ? "import * as globalHooksMod from './hooks.js';" : 'const globalHooksMod = {};'}
+${securityHeadersSource(resolveSecurityHeaders(checkSecurityConfig(security, 'vura.config security')))}
 const handlers = { ${route.methods.map(m => `${m}: ${varName}.${m}`).join(', ')} };
 function parseBody(request) {
   const ct = request.headers.get('content-type') || '';
@@ -456,9 +459,7 @@ const routeHooks = normalizeHooks(${varName}.hooks || {
 const lifecycleHooks = mergeHooks(globalHooks, routeHooks);
 const routeSchema = ${varName}.schema;
 
-// Worker-compatible fetch handler (Cloudflare Workers, Deno Deploy, etc.)
-export default {
-  async fetch(request) {
+async function handle(request) {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
     const handlerFn = handlers[method];
@@ -537,6 +538,12 @@ export default {
     if (responseBody !== null) return new Response(responseBody, { status: statusCode, headers: reply.headers });
     if (result && typeof result === 'object') return new Response(JSON.stringify(result), { status: statusCode, headers: reply.headers });
     return new Response(null, { status: 204 });
+}
+
+// Worker-compatible fetch handler (Cloudflare Workers, Deno Deploy, etc.)
+export default {
+  async fetch(request) {
+    return withSecurityHeaders(await handle(request));
   },
 };
 `;
@@ -555,7 +562,7 @@ export default {
  * `step` on the handler ctx, suspend envelopes). build() esbuild-bundles this
  * source into a self-contained index.js (Workers have no node_modules).
  */
-export function generateTaskEntry(route: ApiRoute, projectRoot: string): string {
+export function generateTaskEntry(route: ApiRoute, projectRoot: string, security?: SecurityConfig): string {
   const varName = routeToVarName(route);
   const timeoutMs = (route.config.timeout as number) || 30000;
   const retries = typeof route.config.retries === 'number' ? route.config.retries : 0;
@@ -567,9 +574,10 @@ import { runTaskOnce, buildTaskEnvelope } from '@celsian/vura-core';
 
 const TASK_NAME = ${JSON.stringify(taskName)};
 const MAX_BODY_BYTES = 64 * 1024;
+${securityHeadersSource(resolveSecurityHeaders(checkSecurityConfig(security, 'vura.config security')))}
 
 function json(status, body) {
-  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  return new Response(JSON.stringify(body), { status, headers: withSecurityHeaderRecord({ 'content-type': 'application/json' }) });
 }
 
 // Worker-compatible fetch handler for task execution
@@ -773,7 +781,7 @@ export async function build(
   if (globalHooksFile) {
     console.log(`  [then] Global hooks file found: ${globalHooksFile}`);
   }
-  const serverEntryCode = generateServerEntry(manifest, projectRoot, globalHooksFile, config.cache, config.api?.bodyLimit);
+  const serverEntryCode = generateServerEntry(manifest, projectRoot, globalHooksFile, config.cache, config.api?.bodyLimit, config.security);
   // Write thin source for inspection, then esbuild-bundle it into entry.js
   const thinSourcePath = join(serverDir, 'entry.source.mjs');
   await writeFile(thinSourcePath, serverEntryCode);
@@ -801,7 +809,7 @@ export async function build(
     const funcDir = join(functionsDir, funcName);
     await mkdir(funcDir, { recursive: true });
 
-    const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile);
+    const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile, config.security);
     const entryPath = join(funcDir, 'index.js');
     await writeFile(entryPath, entryCode);
     routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
@@ -827,7 +835,7 @@ export async function build(
 
     // Thin source delegating to core runTaskOnce (written for inspection, like
     // entry.source.mjs), then esbuild-bundled self-contained for Workers.
-    const entryCode = generateTaskEntry(route, projectRoot);
+    const entryCode = generateTaskEntry(route, projectRoot, config.security);
     const sourcePath = join(funcDir, 'index.source.mjs');
     await writeFile(sourcePath, entryCode);
     const entryPath = join(funcDir, 'index.js');
@@ -865,6 +873,7 @@ export async function build(
       manifest,
       projectRoot,
       outDir,
+      security: config.security,
     };
     await config.adapter.buildEnd(ctx);
   }

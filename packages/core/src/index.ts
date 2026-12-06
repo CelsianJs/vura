@@ -76,6 +76,7 @@ export {
   bundlePagesModule,
   collectPageAssets,
   copyPageAssets,
+  writeAssetSecurityHeaders,
 } from './adapter-pages.js';
 
 export type { PageAsset } from './adapter-pages.js';
@@ -295,6 +296,22 @@ export {
   startVuraServer,
   serveStaticIfFound,
 } from './runtime/server.js';
+
+export {
+  DEFAULT_SECURITY_HEADERS,
+  checkSecurityConfig,
+  resolveSecurityHeaders,
+  setSecurityHeaders,
+  isSecurityHeader,
+  withSecurityHeaders,
+  securityHeadersSource,
+} from './security-headers.js';
+
+export type {
+  SecurityConfig,
+  SecurityHeadersConfig,
+  SecurityHeaderList,
+} from './security-headers.js';
 
 export type {
   VuraServerOptions,

@@ -42,6 +42,13 @@ import {
 import type { LocalChildDispatch, StepRecord } from './steps.js';
 import { validateTaskInput } from '../validation.js';
 import { COMPRESSIBLE_EXTENSIONS, PRECOMPRESSED_ENCODINGS } from '../precompress.js';
+import {
+  checkSecurityConfig,
+  isSecurityHeader,
+  resolveSecurityHeaders,
+  setSecurityHeaders,
+  type SecurityConfig,
+} from '../security-headers.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html',
@@ -283,6 +290,11 @@ export interface VuraServerOptions {
   /** Largest API request body in bytes; see `ApiAppOptions.bodyLimit`. */
   bodyLimit?: number;
   /**
+   * Default response security headers; see vura.config `security`. Unset
+   * means the defaults.
+   */
+  security?: SecurityConfig;
+  /**
    * Directories to serve static assets from (tried in order).
    * Typically: [path/to/public, path/to/dist/static]
    * If omitted, no static files are served.
@@ -367,6 +379,8 @@ export interface VuraServer {
  * ```
  */
 export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServer> {
+  const securityHeaders = resolveSecurityHeaders(checkSecurityConfig(opts.security, 'startVuraServer security'));
+
   // ── ISR cache + revalidation webhook ──
   const { engine, webhook } = createVuraCache(opts.cache ?? {});
 
@@ -449,6 +463,9 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
 
   // ── HTTP server ──
   const server = createHttpServer(async (nodeReq, nodeRes) => {
+    // First, so every reply below carries them, and anything the app or a
+    // route writes later replaces them.
+    setSecurityHeaders(nodeRes, securityHeaders);
     if (shuttingDown) {
       nodeRes.writeHead(503, {
         'content-type': 'application/json',
@@ -672,9 +689,10 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
           return;
         }
         // Set these on the Node response so static-file replies carry them too.
+        // Middleware's own value for a security header replaces the default.
         if (outcome.headers) {
           for (const [key, value] of outcome.headers) {
-            if (!nodeRes.hasHeader(key)) nodeRes.setHeader(key, value);
+            if (!nodeRes.hasHeader(key) || isSecurityHeader(securityHeaders, key)) nodeRes.setHeader(key, value);
           }
         }
       }

@@ -21,8 +21,10 @@ import {
   bundlePagesModule,
   collectPageAssets,
   copyPageAssets,
+  resolveSecurityHeaders,
+  securityHeadersSource,
 } from '@celsian/vura-core';
-import type { ThenAdapter, AdapterBuildContext } from '@celsian/vura-core';
+import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { ApiRoute, HttpMethod, PageRoute } from '@celsian/vura-core';
 
 
@@ -528,13 +530,14 @@ confirm_changeset = true
  * server and the generated dist/functions/ entry both use. Passing null emits
  * an empty stand-in so no import is left dangling.
  */
-function generateHandlerFile(route: ApiRoute, globalHooksFile?: string | null): string {
+function generateHandlerFile(route: ApiRoute, globalHooksFile?: string | null, security?: SecurityConfig): string {
   const hooksImport = globalHooksFile
     ? "import * as globalHooksMod from './hooks.js';"
     : 'const globalHooksMod = {};';
   return `// Auto-generated — self-contained Lambda handler
 import * as routeMod from './route.js';
 ${hooksImport}
+${securityHeadersSource(resolveSecurityHeaders(security))}
 
 function eventToRequest(event) {
   const { rawPath, rawQueryString, headers, body, isBase64Encoded, requestContext } = event;
@@ -714,6 +717,11 @@ const lifecycleHooks = mergeHooks(normalizeHooks(globalHooksMod), routeHooks);
 const routeSchema = routeMod.schema;
 
 export async function handler(event, context) {
+  const result = await handleEvent(event, context);
+  return { ...result, headers: withSecurityHeaderRecord(result.headers) };
+}
+
+async function handleEvent(event, context) {
   // Detect EventBridge scheduled event (cron trigger)
   if (event.source === 'aws.events' || event['detail-type'] === 'Scheduled Event') {
     const taskHandler = handlers.POST;
@@ -845,7 +853,7 @@ const PAGES_LOGICAL_ID = 'VuraPages';
  * The 404 body is byte-identical to what-fw's unmatched-route 404, which is
  * what the Node server answers with, so a missing page reads the same on both.
  */
-function generatePagesHandlerFile(hasServerPages: boolean): string {
+function generatePagesHandlerFile(hasServerPages: boolean, security?: SecurityConfig): string {
   const pagesImport = hasServerPages
     ? "import { matchesPage, handlePage } from './pages.js';"
     : 'const matchesPage = () => false;\nconst handlePage = null;';
@@ -855,6 +863,7 @@ import { join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 ${pagesImport}
+${securityHeadersSource(resolveSecurityHeaders(security))}
 
 const ASSET_ROOT = join(dirname(fileURLToPath(import.meta.url)), 'assets');
 
@@ -980,6 +989,11 @@ async function responseToResult(response) {
 }
 
 export async function handler(event) {
+  const result = await handleEvent(event);
+  return { ...result, headers: withSecurityHeaderRecord(result.headers) };
+}
+
+async function handleEvent(event) {
   const pathname = event.rawPath || '/';
   const method = (event.requestContext?.http?.method || 'GET').toUpperCase();
 
@@ -1103,7 +1117,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
           // Write the handler file and bundled route module.
           // The package.json marks the directory as an ES module so that
           // Lambda's Node.js runtime accepts the 'import' syntax in index.js.
-          const handlerCode = generateHandlerFile(route, globalHooksFile);
+          const handlerCode = generateHandlerFile(route, globalHooksFile, ctx.security);
           await writeFile(join(funcDir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
           await writeFile(join(funcDir, 'index.js'), handlerCode);
           await bundleRouteModule(route, ctx.projectRoot, join(funcDir, 'route.js'));
@@ -1147,7 +1161,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
         // A task function is invoked by EventBridge, never through the HTTP
         // lifecycle, so it gets no global hooks — the same rule core applies
         // when it emits dist/functions/ (hooks.js goes to serverless routes only).
-        const handlerCode = generateHandlerFile(route, null);
+        const handlerCode = generateHandlerFile(route, null, ctx.security);
         await writeFile(join(funcDir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
         await writeFile(join(funcDir, 'index.js'), handlerCode);
         await bundleRouteModule(route, ctx.projectRoot, join(funcDir, 'route.js'));
@@ -1259,7 +1273,7 @@ async function emitPagesFunction(
   await mkdir(funcDir, { recursive: true });
 
   await writeFile(join(funcDir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
-  await writeFile(join(funcDir, 'index.js'), generatePagesHandlerFile(serverPages.length > 0));
+  await writeFile(join(funcDir, 'index.js'), generatePagesHandlerFile(serverPages.length > 0, ctx.security));
   emitted.add(join(funcDir, 'package.json'));
   emitted.add(join(funcDir, 'index.js'));
 
