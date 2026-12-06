@@ -1,6 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { getFiles } from '../src/index.js';
 import { buildManifest } from '../../core/src/manifest.js';
@@ -208,15 +210,21 @@ describe('create-vura templates', () => {
     expect(cleanupTs).toContain('vura tasks run cleanup');
   });
 
-  it('scaffold template files build without TypeScript errors', () => {
-    // Structural check: all template files with .ts/.tsx extension are present
-    // and contain parseable content (not empty, not placeholder-only).
-    const files = getFiles('demo-app', { hot: true, tasks: true });
-    const tsFiles = Object.entries(files).filter(([k]) => k.endsWith('.ts') || k.endsWith('.tsx'));
-
-    for (const [path, content] of tsFiles) {
-      expect(content.length, `${path} should have content`).toBeGreaterThan(0);
-      expect(content, `${path} should not be a bare placeholder`).not.toMatch(/^TODO$/m);
+  it('typechecks with its own tsconfig against the workspace packages', () => {
+    // `tsc --noEmit` on the full scaffold (--hot --tasks), with what-framework
+    // and @celsian/vura-core resolved the way an installed app resolves them.
+    const root = mkdtempSync(join(tmpdir(), 'create-vura-tsc-'));
+    scaffoldRoots.push(root);
+    for (const [file, content] of Object.entries(getFiles('demo-app', { hot: true, tasks: true }))) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), content);
     }
-  });
+    mkdirSync(join(root, 'node_modules', '@celsian'), { recursive: true });
+    symlinkSync(fileURLToPath(new URL('../../../node_modules/what-framework', import.meta.url)), join(root, 'node_modules', 'what-framework'), 'junction');
+    symlinkSync(fileURLToPath(new URL('../../core', import.meta.url)), join(root, 'node_modules', '@celsian', 'vura-core'), 'junction');
+    const tsc = fileURLToPath(new URL('../../../node_modules/typescript/bin/tsc', import.meta.url));
+    const result = spawnSync(process.execPath, [tsc, '--noEmit', '-p', root], { encoding: 'utf8' });
+    expect(result.stdout + result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  }, 60_000);
 });

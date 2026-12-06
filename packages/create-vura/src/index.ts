@@ -360,8 +360,12 @@ export function GET(req: CelsianRequest, reply: CelsianReply) {
 // A plain request/response endpoint belongs on scale-to-zero Function compute.
 export const route = { compute: { class: 'function', memory: '1gb' } };
 
+// Seconds since this instance loaded the route. Date.now() works on every
+// runtime and needs no Node type definitions.
+const startedAt = Date.now();
+
 export function GET(req: CelsianRequest, reply: CelsianReply) {
-  return reply.json({ status: 'ok', uptime: process.uptime() });
+  return reply.json({ status: 'ok', uptime: Math.round((Date.now() - startedAt) / 1000) });
 }
 `,
 
