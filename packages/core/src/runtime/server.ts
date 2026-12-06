@@ -168,26 +168,28 @@ function tryResolveStaticFile(
 }
 
 /**
- * The precompressed encodings a request accepts, from `Accept-Encoding`. An
- * encoding counts when it is listed, or covered by `*`, with a q-value above
- * zero.
+ * The q-value a request gives each precompressed encoding, from
+ * `Accept-Encoding`. An encoding listed, or covered by `*`, with a q-value
+ * above zero is in the map; one refused (`q=0`) or not covered is not.
  */
-function acceptedPrecompressedEncodings(header: string | string[] | undefined): Set<string> {
-  const accepted = new Set<string>();
+function acceptedPrecompressedEncodings(header: string | string[] | undefined): Map<string, number> {
+  const accepted = new Map<string, number>();
   if (!header) return accepted;
-  const explicit = new Map<string, boolean>();
-  let wildcard: boolean | undefined;
+  const explicit = new Map<string, number>();
+  let wildcard: number | undefined;
   for (const part of (Array.isArray(header) ? header.join(',') : header).split(',')) {
     const [rawName, ...params] = part.split(';');
     const name = rawName!.trim().toLowerCase();
     if (!name) continue;
     const q = params.map(p => p.trim().toLowerCase()).find(p => p.startsWith('q='));
-    const ok = q === undefined || Number(q.slice(2)) > 0;
-    if (name === '*') wildcard = ok;
-    else explicit.set(name, ok);
+    const value = q === undefined ? 1 : Number(q.slice(2));
+    const weight = Number.isFinite(value) ? value : 0;
+    if (name === '*') wildcard = weight;
+    else explicit.set(name, weight);
   }
   for (const { encoding } of PRECOMPRESSED_ENCODINGS) {
-    if (explicit.get(encoding) ?? wildcard ?? false) accepted.add(encoding);
+    const weight = explicit.get(encoding) ?? wildcard ?? 0;
+    if (weight > 0) accepted.set(encoding, weight);
   }
   return accepted;
 }
@@ -266,19 +268,23 @@ function openCopy(copy: PrecompressedCopy, realBaseDir: string): number | null {
 }
 
 /**
- * The copy to send: the first accepted one in PRECOMPRESSED_ENCODINGS order,
- * opened. When a copy changed or went away since it was found, the copies are
- * looked up again once.
+ * The copy to send: the highest q-value among the copies that exist, br on a
+ * tie, opened. When a copy changed or went away since it was found, the copies
+ * are looked up again once.
  */
 function pickPrecompressed(
   realFilePath: string,
   realBaseDir: string,
   source: Stats,
-  accepted: Set<string>,
+  accepted: Map<string, number>,
 ): { copy: PrecompressedCopy; fd: number } | null {
   if (accepted.size === 0) return null;
   for (const fresh of [false, true]) {
-    const best = precompressedCopies(realFilePath, realBaseDir, source, fresh).find(copy => accepted.has(copy.encoding));
+    let best: PrecompressedCopy | undefined;
+    for (const copy of precompressedCopies(realFilePath, realBaseDir, source, fresh)) {
+      const q = accepted.get(copy.encoding);
+      if (q !== undefined && (!best || q > accepted.get(best.encoding)!)) best = copy;
+    }
     if (!best) return null;
     const fd = openCopy(best, realBaseDir);
     if (fd !== null) return { copy: best, fd };

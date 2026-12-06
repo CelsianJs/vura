@@ -288,6 +288,9 @@ describe('A1.4 success metric', () => {
     //   caches each file's precompressed copies per file version (bounded),
     //   re-checking a copy with open+fstat instead of realpath+stat. Measured:
     //   actual 11788, ceiling 11850.
+    // Encoding by q-value (2026-12-06): server.ts (+4) keeps each accepted
+    //   encoding's q-value and sends the highest among the copies that exist.
+    //   Measured: actual 11792, ceiling 11850 (unchanged).
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11850);
 
   });

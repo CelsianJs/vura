@@ -157,6 +157,20 @@ describe('precompressed static assets', () => {
   });
 });
 
+describe('choosing an encoding by q-value', () => {
+  it.each([
+    ['gzip;q=1, br;q=0.5', 'gzip'],
+    ['br;q=0.5, gzip', 'gzip'],
+    ['gzip, br;q=0.9', 'gzip'],
+    ['gzip;q=0.5, br;q=0.5', 'br'],
+    ['gzip, br', 'br'],
+    ['*;q=0.5, gzip;q=0.6', 'gzip'],
+  ])('Accept-Encoding: %s gets %s', async (accept, encoding) => {
+    const res = await get(BUNDLE, accept);
+    expect(res.headers['content-encoding']).toBe(encoding);
+  });
+});
+
 describe('precompressed copies changed after they were first served', () => {
   const staticDir = () => join(root, 'dist', 'static');
   const source = (tag: string) => `export const v = ${JSON.stringify(tag.repeat(2000))};\n`;
