@@ -8,6 +8,7 @@
  * browser bundle against the HTML the server sent.
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -44,10 +45,13 @@ export default function Item() {
 
 let root: string | undefined;
 let server: Awaited<ReturnType<typeof startStandaloneServer>> | undefined;
+let production: ChildProcess | undefined;
 
 afterEach(async () => {
   await server?.close();
   server = undefined;
+  production?.kill();
+  production = undefined;
   if (root) await rm(root, { recursive: true, force: true });
   root = undefined;
 });
@@ -80,6 +84,34 @@ async function mount(html: string, js: string): Promise<Window> {
   return window;
 }
 
+/** Build the app in `dir`, as `vura build` run there does. */
+async function buildIn(dir: string): Promise<void> {
+  const cwd = process.cwd();
+  const log = console.log;
+  process.chdir(dir);
+  console.log = () => {};
+  try {
+    await buildCommand([]);
+  } finally {
+    console.log = log;
+    process.chdir(cwd);
+  }
+}
+
+/** Boot `node dist/server/entry.js` on a random port and return its base URL. */
+async function bootProduction(dir: string): Promise<string> {
+  const port = 20000 + Math.floor(Math.random() * 30000);
+  production = spawn(process.execPath, ['dist/server/entry.js'], { cwd: dir, env: { ...process.env, NODE_ENV: 'production', PORT: String(port) }, stdio: 'ignore' });
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 300; i++) {
+    try {
+      if ((await fetch(`${base}/account/item`)).ok) return base;
+    } catch { /* not listening yet */ }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('dist/server/entry.js did not start');
+}
+
 async function expectLayoutData(window: Window): Promise<void> {
   const doc = window.document;
   expect(doc.querySelector('[role="alert"]')).toBeNull();
@@ -96,16 +128,7 @@ async function expectLayoutData(window: Window): Promise<void> {
 describe('client page under a layout with a loader', () => {
   it('gets the layout data embedded by vura build', async () => {
     root = await writeApp();
-    const cwd = process.cwd();
-    const log = console.log;
-    process.chdir(root);
-    console.log = () => {};
-    try {
-      await buildCommand([]);
-    } finally {
-      console.log = log;
-      process.chdir(cwd);
-    }
+    await buildIn(root);
 
     const html = await readFile(join(root, 'dist', 'static', 'account', 'item', 'index.html'), 'utf8');
     // Only the layout with a loader has data; the page's own segment is absent.
@@ -135,20 +158,46 @@ describe('client page under a layout with a loader', () => {
     }
   }, 60_000);
 
+  it('mounts with the layout data from the production server, with build.splitting on', async () => {
+    root = await writeApp();
+    await writeFile(join(root, 'vura.config.js'), 'export default { build: { splitting: true } };\n');
+    // A second client page, so What Framework is shared and splitting has a chunk to make.
+    await writeFile(join(root, 'src/pages/account/other.tsx'), `import { useSignal } from 'what-framework';
+export const page = { mode: 'client', title: 'Other' };
+export default function Other() { const on = useSignal(false); return <button onClick={() => on(!on())}>{() => (on() ? 'on' : 'off')}</button>; }
+`);
+    await buildIn(root);
+    const base = await bootProduction(root);
+
+    const html = await (await fetch(`${base}/account/item`)).text();
+    expect(html).toContain('<script id="__VURA_LOADER__" type="application/json">{"layout:1":{"crumb":"Account home"');
+    // Every module the page lists is served, shared chunks included.
+    const modules = [...html.matchAll(/<(?:script type="module" src|link rel="modulepreload" href)="([^"]+)"/g)].map((m) => m[1]!);
+    for (const path of modules) expect((await fetch(base + path)).status, path).toBe(200);
+
+    // The browser loads the entry from the server, and it imports its chunks from there.
+    const window = new Window({ url: `${base}/account/item`, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } });
+    const errors: unknown[] = [];
+    window.console.error = (...args: unknown[]) => { errors.push(args); };
+    try {
+      window.document.body.innerHTML = html.match(/<body[^>]*>([\s\S]*)<\/body>/)![1].replace(/<script type="module"[^>]*><\/script>/g, '');
+      const script = window.document.createElement('script');
+      script.type = 'module';
+      script.src = html.match(/<script type="module" src="([^"]+)"/)![1]!;
+      window.document.body.appendChild(script);
+      await window.happyDOM.waitUntilComplete();
+      expect(errors).toEqual([]);
+      await expectLayoutData(window);
+    } finally {
+      await window.happyDOM.close();
+    }
+  }, 60_000);
+
   it('fails the build naming the page when a layout loader throws', async () => {
     root = await writeApp();
     await writeFile(join(root, 'src/pages/account/_layout.tsx'), `export async function loader() { throw new Error('account service down'); }
 export default function AccountLayout({ children }) { return <section>{children}</section>; }
 `);
-    const cwd = process.cwd();
-    const log = console.log;
-    process.chdir(root);
-    console.log = () => {};
-    try {
-      await expect(buildCommand([])).rejects.toThrow(/src\/pages\/account\/item\.tsx \(\/account\/item\) failed to render at build time: account service down/);
-    } finally {
-      console.log = log;
-      process.chdir(cwd);
-    }
+    await expect(buildIn(root)).rejects.toThrow(/src\/pages\/account\/item\.tsx \(\/account\/item\) failed to render at build time: account service down/);
   }, 60_000);
 });
