@@ -16,7 +16,7 @@ import { runtimeCommand } from './commands/runtime.js';
 import { loginCommand } from './commands/login.js';
 import { teamsCommand } from './commands/teams.js';
 import { projectsCommand } from './commands/projects.js';
-import { commandHelp, globalHelp } from './usage.js';
+import { commandHelp, globalHelp, unknownFlag } from './usage.js';
 
 const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   build: buildCommand,
@@ -50,6 +50,12 @@ export async function run(args: string[]): Promise<void> {
   if (args.slice(1).some((arg) => arg === '--help' || arg === '-h')) {
     console.log(commandHelp(command));
     return;
+  }
+
+  const problem = unknownFlag(command, args.slice(1));
+  if (problem) {
+    console.error(`  ${problem}\n  Run \`vura ${command} --help\` for its flags.`);
+    process.exit(1);
   }
 
   await handler(args.slice(1));

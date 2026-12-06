@@ -69,3 +69,36 @@ describe('vura <command> --help', () => {
     }
   });
 });
+
+describe('unknown flags', () => {
+  function runExpectingExit(args: string[]) {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    return run(args).then(
+      () => ({ exited: null as string | null, stderr: error.mock.calls.flat().join('\n'), exit }),
+      (err: Error) => ({ exited: err.message, stderr: error.mock.calls.flat().join('\n'), exit }),
+    );
+  }
+
+  it('exits 1 with the flag named, and runs nothing, for a flag the command does not take', async () => {
+    const result = await runExpectingExit(['deploy', '--prodd']);
+    expect(result.exited).toBe('exit 1');
+    expect(result.stderr).toContain('Unknown flag for vura deploy: --prodd');
+    expect(result.stderr).toContain('vura deploy --help');
+    expect(deployCommand).not.toHaveBeenCalled();
+  });
+
+  it('says how to pass a value given with =, which no command parses', async () => {
+    const result = await runExpectingExit(['deploy', '--token=abc']);
+    expect(result.exited).toBe('exit 1');
+    expect(result.stderr).toContain('--token abc');
+    expect(deployCommand).not.toHaveBeenCalled();
+  });
+
+  it('accepts every documented flag, and skips the value after one that takes a value', async () => {
+    await run(['deploy', '--prod', '--token', '--looks-like-a-flag', '--api-url', 'http://127.0.0.1:1', '--project-id', 'p1']);
+    expect(deployCommand).toHaveBeenCalledWith(['--prod', '--token', '--looks-like-a-flag', '--api-url', 'http://127.0.0.1:1', '--project-id', 'p1']);
+  });
+});

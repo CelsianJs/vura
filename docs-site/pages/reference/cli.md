@@ -2,7 +2,7 @@
 
 Vura ships two executables: `vura` (the project CLI) and `create-vura` (the scaffolder).
 
-`vura <command> --help` (or `-h`) prints that command's usage and flags and exits without running it. `vura --help` lists every command.
+`vura <command> --help` (or `-h`) prints that command's usage and flags and exits without running it. `vura --help` lists every command. A flag the command does not take, or `--flag=value` instead of `--flag value`, exits 1 and names it before anything runs.
 
 ---
 

@@ -124,3 +124,27 @@ ${lines.join('\n')}
     ${HELP_FLAG}  Show help. \`vura <command> --help\` shows that command's flags.
 `;
 }
+
+/**
+ * The first argument starting with `-` that `command` does not take, as an
+ * error message, or null. The value after a flag that takes one is skipped,
+ * whatever it looks like.
+ */
+export function unknownFlag(command: string, args: string[]): string | null {
+  const flags = USAGE[command]!.flags;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!arg.startsWith('-') || arg === '-') continue;
+    const flag = flags.find((f) => f.name === arg);
+    if (flag) {
+      if (flag.value) i++;
+      continue;
+    }
+    const [name, value] = [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)];
+    if (arg.includes('=') && flags.some((f) => f.name === name && f.value)) {
+      return `vura ${command} takes ${name} and its value as two arguments: ${name} ${value}`;
+    }
+    return `Unknown flag for vura ${command}: ${arg}`;
+  }
+  return null;
+}
