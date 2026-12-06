@@ -7,7 +7,7 @@ import { deriveRequiredFeatures, ManifestValidationError, type ParsedManifest } 
 import { build, generateServerEntry } from '../src/build.js';
 import { buildManifest, type RouteManifest } from '../src/manifest.js';
 import { readNodeManifest } from '../src/node-manifest.js';
-import { reservePort } from './reserve-port.js';
+import { listeningPort } from './listening-port.js';
 
 const roots: string[] = [];
 function project(files: Record<string, string> = {}): string {
@@ -129,19 +129,11 @@ describe('Node manifest reader admission', () => {
     expect(JSON.stringify(input)).toBe(before);
     expect(JSON.parse(readFileSync(join(root, 'dist/manifest.json'), 'utf8'))).toEqual(input);
     expect(readFileSync(result.serverEntry, 'utf8')).toContain('startVuraServer');
-    const port = await reservePort();
     const child = fork(result.serverEntry, [], {
-      cwd: root, stdio: 'pipe', env: { ...process.env, PORT: String(port), NODE_ENV: 'test' },
+      cwd: root, stdio: 'pipe', env: { ...process.env, PORT: '0', NODE_ENV: 'test' },
     });
     try {
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Node entry did not start')), 5000);
-        child.once('error', error => { clearTimeout(timer); reject(error); });
-        child.once('exit', code => { clearTimeout(timer); reject(new Error(`Node entry exited: ${code}`)); });
-        child.stdout?.on('data', data => {
-          if (String(data).includes('listening')) { clearTimeout(timer); resolve(); }
-        });
-      });
+      const port = await listeningPort(child);
       const response = await fetch(`http://127.0.0.1:${port}/api/hello`);
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ hello: true });

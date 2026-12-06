@@ -17,6 +17,7 @@ import { Window } from 'happy-dom';
 import { buildManifest } from '@celsian/vura-core';
 import { buildCommand } from '../src/commands/build.js';
 import { startStandaloneServer } from '../src/commands/dev.js';
+import { listeningPort } from '../../core/test/listening-port.js';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -98,18 +99,10 @@ async function buildIn(dir: string): Promise<void> {
   }
 }
 
-/** Boot `node dist/server/entry.js` on a random port and return its base URL. */
+/** Boot `node dist/server/entry.js` on a port the OS picks and return its base URL. */
 async function bootProduction(dir: string): Promise<string> {
-  const port = 20000 + Math.floor(Math.random() * 30000);
-  production = spawn(process.execPath, ['dist/server/entry.js'], { cwd: dir, env: { ...process.env, NODE_ENV: 'production', PORT: String(port) }, stdio: 'ignore' });
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 300; i++) {
-    try {
-      if ((await fetch(`${base}/account/item`)).ok) return base;
-    } catch { /* not listening yet */ }
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error('dist/server/entry.js did not start');
+  production = spawn(process.execPath, ['dist/server/entry.js'], { cwd: dir, env: { ...process.env, NODE_ENV: 'production', PORT: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  return `http://127.0.0.1:${await listeningPort(production)}`;
 }
 
 async function expectLayoutData(window: Window): Promise<void> {

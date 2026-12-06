@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildCommand } from '../../cli/src/commands/build.js';
 import { getFiles, type ScaffoldOptions } from '../src/index.js';
+import { listeningPort } from '../../core/test/listening-port.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const TSC = join(REPO_ROOT, 'node_modules/.bin/tsc');
@@ -151,15 +152,8 @@ describe('AGENTS.md examples against the real packages', () => {
     expect(existsSync(join(root, 'dist/server/entry.js'))).toBe(true);
     expect(readFileSync(join(root, 'dist/static/todos/index.html'), 'utf8')).toContain('Add milk');
 
-    const port = 20_000 + Math.floor(Math.random() * 20_000);
-    server = spawn(process.execPath, ['dist/server/entry.js'], { cwd: root, env: { ...process.env, PORT: String(port), NODE_ENV: 'production' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    await new Promise<void>((resolveListening, reject) => {
-      const timer = setTimeout(() => reject(new Error('server did not start')), 20_000);
-      server!.stdout!.on('data', (chunk: Buffer) => {
-        if (chunk.toString().includes('listening')) { clearTimeout(timer); resolveListening(); }
-      });
-      server!.on('exit', (code) => reject(new Error(`server exited with ${code}`)));
-    });
+    server = spawn(process.execPath, ['dist/server/entry.js'], { cwd: root, env: { ...process.env, PORT: '0', NODE_ENV: 'production' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const port = await listeningPort(server);
     const get = (path: string) => fetch(`http://127.0.0.1:${port}${path}`);
 
     const post = await get('/posts/1');
