@@ -193,3 +193,58 @@ describe('getLogger / setDefaultLogger', () => {
     }
   });
 });
+
+describe('credential redaction', () => {
+  const secretData = {
+    password: 'hunter2',
+    token: 'tok_live_1',
+    apiKey: 'key_live_2',
+    'x-api-key': 'key_live_3',
+    accessToken: 'tok_live_4',
+    session_token: 'tok_live_5',
+    headers: { authorization: 'Bearer tok_live_6', cookie: 'sid=tok_live_7', accept: 'text/html' },
+    user: { email: 'a@example.com', secret: 'tok_live_8' },
+    tokenCount: 42,
+    cookieName: 'sid',
+  };
+
+  for (const format of ['json', 'pretty'] as const) {
+    it(`masks credential fields at any depth in ${format} output and keeps the rest`, () => {
+      const output: string[] = [];
+      const logger = createLogger({ format, write: (s) => output.push(s) });
+      logger.info('login', secretData);
+      logger.child('req-1').warn('retry', { password: 'hunter2' });
+
+      const text = output.join('');
+      expect(text).not.toMatch(/hunter2|tok_live|key_live/);
+      expect(text).toContain('[REDACTED]');
+      expect(text).toContain('a@example.com');
+      expect(text).toContain('text/html');
+      expect(text).toContain('42');
+      expect(text).toContain('req-1');
+      if (format === 'json') {
+        const entry = JSON.parse(output[0]!);
+        expect(entry.password).toBe('[REDACTED]');
+        expect(entry.headers).toEqual({ authorization: '[REDACTED]', cookie: '[REDACTED]', accept: 'text/html' });
+        expect(entry.tokenCount).toBe(42);
+        expect(entry.cookieName).toBe('sid');
+        expect(entry.msg).toBe('login');
+      }
+    });
+  }
+
+  it('masks the default logger the docs show, in production JSON', () => {
+    const original = getLogger();
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('THEN_LOG_FORMAT', undefined);
+    const output: string[] = [];
+    try {
+      setDefaultLogger(createLogger({ write: (s) => output.push(s) }));
+      getLogger().info('x', { password: 'hunter2' });
+      expect(JSON.parse(output[0]!)).toMatchObject({ msg: 'x', password: '[REDACTED]' });
+    } finally {
+      setDefaultLogger(original);
+      vi.unstubAllEnvs();
+    }
+  });
+});
