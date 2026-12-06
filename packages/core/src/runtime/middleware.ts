@@ -13,7 +13,7 @@
  *   src/middleware.ts
  *     export const config = { matcher: ['/dashboard/:path*'] };  // optional
  *     export default function middleware(ctx) {
- *       if (!ctx.cookies.get('session')) return ctx.redirect('/login');
+ *       if (!readSession(ctx.request, session)?.userId) return ctx.redirect('/login');
  *       ctx.headers.set('x-request-id', crypto.randomUUID());
  *     }
  *

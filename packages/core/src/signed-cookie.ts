@@ -197,6 +197,55 @@ export function decodePayload(text: string): string {
   return utf8Decoder.decode(fromBase64Url(text));
 }
 
+// ─── Signed session values ─────────────────────────────────────────────────
+
+/** The data a signed session cookie carries. */
+export type SessionData = Record<string, unknown>;
+
+/**
+ * The largest cookie value a session is read from. Browsers cap a cookie's
+ * name and value at 4096 bytes, so anything longer did not come from one, and
+ * an attacker-sized value would otherwise be hashed in full on every request.
+ */
+export const MAX_SESSION_COOKIE_BYTES = 4096;
+
+/** Keys stripped from session data on read and on write. */
+const SESSION_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** A null-prototype copy of `source` without prototype-poisoning keys. */
+export function copySessionData(source: object): SessionData {
+  const data: SessionData = Object.create(null);
+  for (const [key, value] of Object.entries(source)) {
+    if (!SESSION_PROTO_KEYS.has(key)) data[key] = value;
+  }
+  return data;
+}
+
+/**
+ * Verify a signed session cookie value (`<base64url JSON>.<signature>`) and
+ * return its data, or `null` when it is missing, oversized, unsigned, signed
+ * under another secret, tampered with, or not a JSON object.
+ *
+ * This is the only place a session cookie is trusted. `cookieSession` reads
+ * the incoming cookie through it and `readSession` does too, so a page and an
+ * API route cannot disagree about whether a visitor is signed in.
+ */
+export function verifySessionCookie(secret: string, raw: string | undefined): SessionData | null {
+  if (!raw || raw.length > MAX_SESSION_COOKIE_BYTES) return null;
+  const dot = raw.lastIndexOf('.');
+  if (dot === -1) return null;
+  const payload = raw.slice(0, dot);
+  if (!verifyPayload(secret, payload, raw.slice(dot + 1))) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decodePayload(payload));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  return copySessionData(parsed);
+}
+
 // ─── Cookies ────────────────────────────────────────────────────────────────
 
 /** Keys a cookie jar must never carry onto an object. */
@@ -249,6 +298,27 @@ export function parseCookieHeader(header: string | null | undefined): Record<str
     }
   }
   return cookies;
+}
+
+/**
+ * Request headers as the runtimes hand them over: a WinterCG `Headers` (Node
+ * server, Workers, Celsian), or a plain lower-cased record (the Lambda event
+ * shim and Node's `IncomingHttpHeaders`).
+ */
+export type HeadersLike =
+  | { get(name: string): string | null }
+  | Record<string, string | string[] | undefined>;
+
+function isHeadersObject(headers: HeadersLike): headers is { get(name: string): string | null } {
+  return typeof headers.get === 'function';
+}
+
+/** The `cookie` header from either header shape, or `''` when there is none. */
+export function readCookieFromHeaders(headers: HeadersLike | null | undefined): string {
+  if (!headers) return '';
+  if (isHeadersObject(headers)) return headers.get('cookie') ?? '';
+  const value = headers['cookie'];
+  return Array.isArray(value) ? value.join('; ') : (value ?? '');
 }
 
 /**

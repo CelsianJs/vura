@@ -517,13 +517,20 @@ export default function PrebuiltPage() {
  * everything else alone. The matcher covers both a page path and an API path
  * so the audit can prove middleware reaches both.
  */
-const MIDDLEWARE = `import type { MiddlewareContext } from '@celsian/vura-core';
+const MIDDLEWARE = `import { readSession, type MiddlewareContext } from '@celsian/vura-core';
+import { session } from './session.js';
 
 export const config = {
-  matcher: ['/guarded/:path*', '/api/guarded'],
+  matcher: ['/guarded/:path*', '/api/guarded', '/members/:path*'],
 };
 
 export default function middleware(ctx: MiddlewareContext) {
+  if (ctx.pathname.startsWith('/members')) {
+    // The documented guard: a verified session, not a cookie that is present.
+    const user = readSession(ctx.request, session)?.user;
+    if (typeof user !== 'string') return ctx.redirect('/login', 302);
+    return;
+  }
   ctx.headers.set('x-vura-middleware', 'ran');
   // Replaces the default Referrer-Policy: the app's own value wins.
   ctx.headers.set('referrer-policy', 'no-referrer');
@@ -532,6 +539,55 @@ export default function middleware(ctx: MiddlewareContext) {
   }
 }
 `;
+
+/** src/session.ts — one options object for cookieSession and readSession. */
+const SESSION_OPTIONS = `export const session = {
+  secret: 'audit-session-secret-that-is-long-enough',
+  cookie: { secure: false },
+};
+`;
+
+/** src/api/session/login.ts — signs the visitor in as ?user=. */
+const SESSION_LOGIN_API = `import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
+
+export const route = { kind: 'serverless' };
+
+export function POST(req: CelsianRequest, reply: CelsianReply) {
+  const user = new URL(req.url).searchParams.get('user') ?? 'anonymous';
+  (req.session as Record<string, unknown>).user = user;
+  return reply.json({ ok: true });
+}
+`;
+
+/** src/api/session/logout.ts — clears the user from the session. */
+const SESSION_LOGOUT_API = `import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
+
+export const route = { kind: 'serverless' };
+
+export function POST(req: CelsianRequest, reply: CelsianReply) {
+  delete (req.session as Record<string, unknown>).user;
+  return reply.json({ ok: true });
+}
+`;
+
+/** src/pages/members/index.tsx — a server page whose loader reads the session. */
+const MEMBERS_PAGE = `import { readSession, useLoaderData, type LoaderContext } from '@celsian/vura-core';
+import { session } from '../../session.js';
+
+export const page = { mode: 'server', title: 'Members' };
+
+export function loader(ctx: LoaderContext) {
+  return { user: String(readSession(ctx.request, session)?.user ?? 'nobody') };
+}
+
+export default function MembersPage() {
+  const { user } = useLoaderData<typeof loader>();
+  return <h1 id="member">MEMBER:{user}</h1>;
+}
+`;
+
+/** src/pages/members/isr.tsx — the same, on a page that asks for ISR caching. */
+const MEMBERS_ISR_PAGE = MEMBERS_PAGE.replace("{ mode: 'server', title: 'Members' }", "{ mode: 'server', revalidate: 60, title: 'Members ISR' }");
 
 /** src/api/framed.ts — a route that sets its own X-Frame-Options. */
 const FRAMED_API = `import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
@@ -663,8 +719,11 @@ export function GET(_req: CelsianRequest, _reply: CelsianReply) {
  * route-side `revalidateTag()` printed a "this is a no-op" warning over a purge
  * that worked.
  */
-const GLOBAL_HOOKS = `import { setGlobalErrorHandler, reportError } from '@celsian/vura-core';
+const GLOBAL_HOOKS = `import { setGlobalErrorHandler, reportError, cookieSession } from '@celsian/vura-core';
 import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
+import { session } from '../session.js';
+
+export const onRequest = [cookieSession(session)];
 
 setGlobalErrorHandler((error: Error) => {
   console.log('AUDIT-GLOBAL-HANDLER ' + error.message);
@@ -834,6 +893,13 @@ async function _scaffoldAndBuild(): Promise<{
   // Project middleware, and the page and API route it guards.
   await mkdir(join(dir, 'src', 'pages', 'guarded'), { recursive: true });
   await writeFile(join(dir, 'src', 'middleware.ts'), MIDDLEWARE);
+  await writeFile(join(dir, 'src', 'session.ts'), SESSION_OPTIONS);
+  await mkdir(join(dir, 'src', 'api', 'session'), { recursive: true });
+  await writeFile(join(dir, 'src', 'api', 'session', 'login.ts'), SESSION_LOGIN_API);
+  await writeFile(join(dir, 'src', 'api', 'session', 'logout.ts'), SESSION_LOGOUT_API);
+  await mkdir(join(dir, 'src', 'pages', 'members'), { recursive: true });
+  await writeFile(join(dir, 'src', 'pages', 'members', 'index.tsx'), MEMBERS_PAGE);
+  await writeFile(join(dir, 'src', 'pages', 'members', 'isr.tsx'), MEMBERS_ISR_PAGE);
   await writeFile(join(dir, 'src', 'pages', 'guarded', 'index.tsx'), GUARDED_PAGE);
   await writeFile(join(dir, 'src', 'pages', 'guarded', 'static.tsx'), INDEX_PAGE);
   await writeFile(join(dir, 'src', 'api', 'guarded.ts'), GUARDED_API);

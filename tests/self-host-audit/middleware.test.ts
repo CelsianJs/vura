@@ -109,3 +109,68 @@ describe('W5: the build emits it', () => {
     expect(app.readManifest().middleware).toBe('src/middleware.ts');
   });
 });
+
+/**
+ * The verified session, read where pages are decided. A middleware that only
+ * tests whether `vura_session` is present lets `vura_session=forged` straight
+ * through to the page; `readSession` verifies the signature `cookieSession`
+ * wrote with the same secret, so only a real login gets in.
+ */
+describe('W6: readSession guards pages with the cookieSession signature', () => {
+  async function login(user: string): Promise<string> {
+    const res = await fetch(`${base()}/api/session/login?user=${user}`, { method: 'POST' });
+    expect(res.status).toBe(200);
+    const setCookie = res.headers.get('set-cookie');
+    expect(setCookie).toContain('vura_session=');
+    return setCookie!.split(';')[0]!;
+  }
+
+  it('redirects a forged, tampered or absent session cookie before the page renders', async () => {
+    const real = await login('alice');
+    const [, value] = real.split('=');
+    const dot = value!.lastIndexOf('.');
+    const forgedPayload = Buffer.from(JSON.stringify({ user: 'mallory' })).toString('base64url');
+    for (const cookie of [
+      undefined,
+      'vura_session=forged',
+      `vura_session=${forgedPayload}.${value!.slice(dot + 1)}`,
+      `vura_session=${value!.slice(0, dot)}.AAAA${value!.slice(dot + 5)}`,
+    ]) {
+      const res = await fetch(`${base()}/members`, {
+        redirect: 'manual',
+        headers: { accept: 'text/html', ...(cookie ? { cookie } : {}) },
+      });
+      expect(res.status, String(cookie)).toBe(302);
+      expect(res.headers.get('location')).toBe('/login');
+      expect(await res.text()).not.toContain('MEMBER:');
+    }
+  });
+
+  it('lets a real login cookie through, and the loader reads the same session', async () => {
+    const cookie = await login('alice');
+    const res = await fetch(`${base()}/members`, { headers: { accept: 'text/html', cookie } });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toMatch(/MEMBER:(<!--.*?-->)?alice/);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+  });
+
+  it('never serves one visitor the session-derived HTML of another on an ISR page', async () => {
+    const alice = await login('alice');
+    const bob = await login('bob');
+    for (const [cookie, user, other] of [[alice, 'alice', 'bob'], [bob, 'bob', 'alice'], [alice, 'alice', 'bob']]) {
+      const res = await fetch(`${base()}/members/isr`, { headers: { accept: 'text/html', cookie: cookie! } });
+      const html = await res.text();
+      expect(html).toMatch(new RegExp(`MEMBER:(<!--.*?-->)?${user}`));
+      expect(html).not.toContain(other);
+      expect(res.headers.get('cache-control')).toBe('private, no-store');
+    }
+  });
+
+  it('signs out: the cleared session no longer passes the guard', async () => {
+    const cookie = await login('alice');
+    const out = await fetch(`${base()}/api/session/logout`, { method: 'POST', headers: { cookie } });
+    const cleared = out.headers.get('set-cookie')!.split(';')[0]!;
+    const res = await fetch(`${base()}/members`, { redirect: 'manual', headers: { cookie: cleared } });
+    expect(res.status).toBe(302);
+  });
+});

@@ -101,7 +101,7 @@ export function vuraCoreRuntimeShimContents(options: RuntimeShimOptions = {}): s
     // jwt and createJWTGuard are NOT here. They are Celsian's, and
     // @celsian/jwt imports @celsian/core, so they carry that same package root
     // with them wherever they go. See auth-jwt.ts.
-    `export { cookieSession } from './auth.${ext('auth')}';`,
+    `export { cookieSession, readSession } from './auth.${ext('auth')}';`,
     // Two of the five streaming helpers are pure string functions: a content
     // type from an extension, and the byte offsets in a Range header. A Worker
     // serving an R2 object needs both. They were excluded only because they

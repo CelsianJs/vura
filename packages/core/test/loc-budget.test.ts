@@ -302,7 +302,12 @@ describe('A1.4 success metric', () => {
     //   errors.ts, streaming.ts, hot.ts, steps.ts, server.ts and manifest.ts
     //   log or rethrow what they used to drop. Measured: actual 11913, ceiling
     //   11950 (unchanged).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11950);
+    // Verified sessions for pages (2026-12-06): +88. auth.ts adds
+    //   readSession; signed-cookie.ts holds the one session verify path
+    //   (verifySessionCookie, copySessionData) and the header reader both
+    //   cookieSession and readSession use. Measured: actual 12001, ceiling
+    //   12050.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12050);
 
   });
 });
