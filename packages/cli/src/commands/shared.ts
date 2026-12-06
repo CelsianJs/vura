@@ -17,6 +17,38 @@ import { pathToFileURL } from 'node:url';
 const DEV_CACHE_SUBPATH = join('node_modules', '.then-dev-cache');
 
 /**
+ * The framework stays external from dev server bundles, for the same reason it
+ * does in a production build: the module is imported into the dev server's own
+ * process and rendered by the dev server's `renderToString`. Inlining
+ * what-framework gives the page a second copy with its own "currently
+ * rendering component" and its own context registry, so every hook it
+ * calls reads a registry the renderer never wrote to. That is what made
+ * `useLoaderData()` fail in `vura dev` while working in a built app: the
+ * page reported "found no loader data" and What warned that useContext had
+ * been called outside a render.
+ *
+ * Safe to mark external here because the output is written to a real file
+ * inside the project, so Node resolves these specifiers from the project's
+ * own node_modules.
+ */
+export const SERVER_EXTERNALS = [
+  'what-framework',
+  'what-framework/*',
+  '@celsian/vura-core',
+  '@celsian/vura-core/*',
+];
+
+let jsxSource: Promise<string> | undefined;
+
+/** `what-framework` when it is installed, else Vura's own JSX runtime. */
+export function devJsxImportSource(): Promise<string> {
+  return jsxSource ??= import(
+    // @ts-ignore — optional peer dep
+    'what-framework/jsx-runtime'
+  ).then(() => 'what-framework', () => '@celsian/vura-core');
+}
+
+/**
  * Transpile a TypeScript/JSX route file via esbuild and import it as an ES
  * module. Each call writes a uniquely-named `.mjs` file (keyed by wall-clock
  * time) so repeated loads within the same process never collide.
@@ -34,15 +66,7 @@ export async function importRouteModule(
   const absPath = resolve(projectRoot, filePath);
   const isPage = filePath.endsWith('.tsx') || filePath.endsWith('.jsx');
 
-  // Determine JSX import source (mirrors dev.ts heuristic)
-  let jsxImportSource = '@celsian/vura-core';
-  try {
-    // @ts-ignore — optional peer dep
-    await import('what-framework/jsx-runtime');
-    jsxImportSource = 'what-framework';
-  } catch {
-    // not installed — keep default
-  }
+  const jsxImportSource = await devJsxImportSource();
 
   const result = await esbuild({
     entryPoints: [absPath],
@@ -52,35 +76,33 @@ export async function importRouteModule(
     platform: 'node',
     write: false,
     outfile: 'handler.mjs',
-    // The framework stays external, for the same reason it does in a
-    // production build: this module is imported into the dev server's own
-    // process and rendered by the dev server's `renderToString`. Inlining
-    // what-framework gives the page a second copy with its own "currently
-    // rendering component" and its own context registry, so every hook it
-    // calls reads a registry the renderer never wrote to. That is what made
-    // `useLoaderData()` fail in `vura dev` while working in a built app: the
-    // page reported "found no loader data" and What warned that useContext had
-    // been called outside a render.
-    //
-    // Safe to mark external here because the output is written to a real file
-    // inside the project, so Node resolves these specifiers from the project's
-    // own node_modules.
-    external: [
-      'what-framework',
-      'what-framework/*',
-      '@celsian/vura-core',
-      '@celsian/vura-core/*',
-    ],
+    external: SERVER_EXTERNALS,
     ...(isPage ? { jsx: 'automatic', jsxImportSource } : {}),
   });
 
+  return importBundle(projectRoot, filePath, result.outputFiles[0]!.text);
+}
+
+let bundleSeq = 0;
+
+/**
+ * Write a server bundle of `filePath` to a uniquely named `.mjs` file under the
+ * project's node_modules and import it. A new file per call means a fresh
+ * module instance, and Node resolves the bundle's external specifiers from the
+ * project's own node_modules.
+ */
+export async function importBundle(
+  projectRoot: string,
+  filePath: string,
+  text: string,
+): Promise<Record<string, unknown>> {
   const tmpDir = join(projectRoot, DEV_CACHE_SUBPATH);
   await mkdir(tmpDir, { recursive: true });
 
-  const hash = Date.now().toString(36);
+  const hash = Date.now().toString(36) + (bundleSeq++).toString(36);
   const safeName = filePath.replace(/[/\\:]/g, '_');
   const outPath = join(tmpDir, `${safeName}_${hash}.mjs`);
-  await writeFile(outPath, result.outputFiles[0]!.text);
+  await writeFile(outPath, text);
 
   return import(pathToFileURL(outPath).href) as Promise<Record<string, unknown>>;
 }

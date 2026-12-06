@@ -20,6 +20,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join as pathJoin, resolve as pathResolve, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from '../config-loader.js';
+import { clientEntriesPlugin, clientEntryPoint, clientEntryText } from './client-entries.js';
 
 /**
  * Remove hashed page bundles that this build did not emit.
@@ -95,9 +96,6 @@ kill_timeout = "30s"
 `;
 
 const nativeImport = (specifier: string): Promise<any> => import(/* @vite-ignore */ specifier);
-
-/** The module name of a generated browser entry, as esbuild prints it into the bundle. */
-const CLIENT_ENTRY_FILENAME = '__vura-client-entry__.js';
 
 /**
  * Write dist/package.json.
@@ -415,18 +413,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
     // nothing references it any more.
     const emittedBundles = new Set<string>();
 
-    // All entries go through one esbuild call. Each entry is a generated
-    // wrapper with no file of its own, so a plugin serves it. Without
-    // `splitting` every entry still becomes its own self-contained bundle with
-    // its own copy of what-framework, as one call per page produced.
-    //
-    // The wrapper's module path is `<page dir>/__vura-client-entry__.js`, which
-    // is what the stdin entry of a per-page call was called, so esbuild prints
-    // the same path comment into the bundle. Two pages in one directory would
-    // share that path, so each carries a `?<n>` suffix to stay a distinct
-    // module; the suffix is removed from the comment again before hashing, so
-    // the bundle bytes and their content-hashed names do not depend on how the
-    // build was batched.
+    // One esbuild call for every entry; see client-entries.ts.
     const { dirname, basename } = await import('node:path');
     const entries = browserPages.map((page) => {
       const absPath = resolve(root, page.filePath);
@@ -444,28 +431,9 @@ export async function buildCommand(_args: string[]): Promise<void> {
         ),
       };
     });
-    const clientEntryPlugin = {
-      name: 'vura-client-entries',
-      setup(build: any) {
-        build.onResolve({ filter: /^vura-client-entry:\d+$/ }, (args: any) => {
-          const index = Number(args.path.slice('vura-client-entry:'.length));
-          return {
-            path: join(entries[index].resolveDir, CLIENT_ENTRY_FILENAME),
-            suffix: `?${index}`,
-            pluginData: { vuraClientEntry: index },
-          };
-        });
-        build.onLoad({ filter: /__vura-client-entry__\.js$/ }, (args: any) => {
-          const index = args.pluginData?.vuraClientEntry;
-          if (typeof index !== 'number') return undefined;
-          return { contents: entries[index].contents, resolveDir: entries[index].resolveDir, loader: 'js' };
-        });
-      },
-    };
-
     const result = await esbuild({
       entryPoints: entries.map((entry, index) => ({
-        in: `vura-client-entry:${index}`,
+        in: clientEntryPoint(index),
         out: entry.outFile.replace(/\.js$/, ''),
       })),
       outdir: clientPagesDir,
@@ -492,7 +460,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
       // it answers onResolve, so esbuild never opens an action file for this
       // bundle and nothing inside one can reach the browser.
       plugins: [
-        clientEntryPlugin,
+        clientEntriesPlugin(entries),
         vuraBrowserResolvePlugin(),
         vuraActionsStubPlugin({ projectRoot: root }),
         browserEsmResolvePlugin,
@@ -504,7 +472,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
     for (const [index, entry] of entries.entries()) {
       const text = outputs.get(join(clientPagesDir, entry.outFile));
       if (text === undefined) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
-      const bundle = Buffer.from(text.replace(`${CLIENT_ENTRY_FILENAME}?${index}\n`, `${CLIENT_ENTRY_FILENAME}\n`), 'utf8');
+      const bundle = Buffer.from(clientEntryText(text, index), 'utf8');
       const bundleHash = createHash('sha256').update(bundle).digest('hex').slice(0, 12);
       const hashedOutFile = entry.outFile.replace(/\.js$/, `.${bundleHash}.js`);
       const hashedPath = join(clientPagesDir, hashedOutFile);

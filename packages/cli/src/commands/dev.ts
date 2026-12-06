@@ -14,9 +14,9 @@
  */
 
 import { renderToString as builtinRenderToString } from 'what-framework/server';
-import { importRouteModule } from './shared.js';
+import { importBundle } from './shared.js';
+import { createDevBundler, type DevBundle } from './dev-bundles.js';
 import { createStandaloneReload, sourceFingerprint, watchStandaloneSource } from './standalone-reload.js';
-import { resolve as nodeResolve, relative as nodeRelative } from 'node:path';
 import {
   buildManifest,
   compilePageRoutes,
@@ -37,9 +37,6 @@ import {
   GLOBAL_HOOKS_FILENAMES,
   nodeToWebRequest,
   writeWebResponse,
-  generateClientPageEntry,
-  vuraBrowserResolvePlugin,
-  vuraActionsStubPlugin,
   registerActionModules,
   ACTION_ENDPOINT,
   createMiddlewareRunner,
@@ -234,32 +231,51 @@ export async function startStandaloneServer(
   const { createServer } = await import('node:http');
   const { join } = await import('node:path');
 
-  // Thin wrapper so call-sites inside this function keep the same shape
-  async function loadHandler(filePath: string): Promise<any> {
-    return importRouteModule(opts.projectRoot, filePath);
-  }
+  const bundler = createDevBundler(opts.projectRoot);
 
   // One module instance per route file, shared by the HTTP app AND every ws
   // connection. Module-level state (rooms Maps, Sets, counters — the hot-route
   // wedge) must survive across connections/requests, matching prod (one
-  // bundled instance) and Vite dev (ssrLoadModule's cache). importRouteModule
+  // bundled instance) and Vite dev (ssrLoadModule's cache). importBundle
   // imports a unique URL per call, so without this cache every connection got
   // a fresh instance. Cleared on fs-watcher rescan: edits still apply on the
   // next connection/request — the documented dev contract.
-  type ModuleCache = Map<string, Promise<Record<string, unknown>>>;
-  let moduleCache: ModuleCache = new Map();
-  function loadHandlerCached(filePath: string, cache: ModuleCache = moduleCache): Promise<Record<string, unknown>> {
-    let mod = cache.get(filePath);
-    if (!mod) {
-      mod = loadHandler(filePath);
-      // Never cache failures (e.g. a syntax error mid-edit): the next
-      // connection retries the load instead of replaying the rejection.
-      mod.catch(() => {
-        if (cache.get(filePath) === mod) cache.delete(filePath);
-      });
-      cache.set(filePath, mod);
-    }
+  interface ModuleCache {
+    modules: Map<string, Promise<Record<string, unknown>>>;
+    /** The source files each loaded bundle was built from. */
+    inputs: Map<string, ReadonlySet<string>>;
+  }
+  const newModuleCache = (): ModuleCache => ({ modules: new Map(), inputs: new Map() });
+  let moduleCache = newModuleCache();
+  function cacheImport(filePath: string, cache: ModuleCache, bundle: Promise<DevBundle>): Promise<Record<string, unknown>> {
+    const mod = bundle.then(async ({ text, inputs }) => {
+      const loaded = await importBundle(opts.projectRoot, filePath, text);
+      cache.inputs.set(filePath, inputs);
+      return loaded;
+    });
+    // Never cache failures (e.g. a syntax error mid-edit): the next
+    // connection retries the load instead of replaying the rejection.
+    mod.catch(() => {
+      if (cache.modules.get(filePath) === mod) cache.modules.delete(filePath);
+    });
+    cache.modules.set(filePath, mod);
     return mod;
+  }
+  function loadHandlerCached(filePath: string, cache: ModuleCache = moduleCache): Promise<Record<string, unknown>> {
+    return cache.modules.get(filePath)
+      ?? cacheImport(filePath, cache, bundler.server([filePath]).then((built) => built.get(filePath)!));
+  }
+  /**
+   * Bundle every module not yet in `cache` in one batch, then import them in
+   * the order given, so module side effects run in the order they always did.
+   */
+  async function preloadModules(filePaths: readonly string[], cache: ModuleCache): Promise<void> {
+    const missing = [...new Set(filePaths)].filter((filePath) => !cache.modules.has(filePath));
+    if (missing.length === 0) return;
+    const built = await bundler.server(missing);
+    for (const filePath of missing) {
+      await (cache.modules.get(filePath) ?? cacheImport(filePath, cache, Promise.resolve(built.get(filePath)!)));
+    }
   }
 
   const logger = getLogger();
@@ -355,6 +371,12 @@ export async function startStandaloneServer(
     actionModules: Record<string, Record<string, unknown>>;
     actionIds: Set<string>;
   }> {
+    const hooksFile = findGlobalHooksFile();
+    await preloadModules([
+      ...forManifest.api.map((route) => route.filePath),
+      ...(hooksFile ? [hooksFile] : []),
+      ...(forManifest.actions ?? []).map((mod) => mod.filePath),
+    ], cache);
     const routes: RuntimeApiRoute[] = [];
     for (const route of forManifest.api) {
       // Cached: HTTP handlers and websocket() must observe the SAME module
@@ -367,7 +389,6 @@ export async function startStandaloneServer(
     }
 
     let globalHooks: GlobalHooks | undefined;
-    const hooksFile = findGlobalHooksFile();
     if (hooksFile) {
       const hooksMod = await loadHandlerCached(hooksFile, cache);
       const normalize = (v: unknown) =>
@@ -437,69 +458,25 @@ export async function startStandaloneServer(
   const browserScriptPath = (page: PageRoute): string =>
     '/_then/pages/' + page.filePath.replace(/^src\/pages\//, '').replace(/\.(tsx|jsx|ts|js)$/, '.js');
 
-  let browserBundleCache = new Map<string, string>();
+  interface BrowserBundles {
+    text: Map<string, string>;
+    /** The source files each bundle was built from. */
+    inputs: Map<string, ReadonlySet<string>>;
+  }
+  const newBrowserBundles = (): BrowserBundles => ({ text: new Map(), inputs: new Map() });
+  let browserBundleCache = newBrowserBundles();
 
-  async function bundleBrowserPage(page: PageRoute, cache = browserBundleCache): Promise<string> {
-    const cached = cache.get(page.filePath);
-    if (cached !== undefined) return cached;
-
-    const { build: esbuild } = await import('esbuild');
-    const { dirname, basename, resolve } = await import('node:path');
-    const absPath = resolve(opts.projectRoot, page.filePath);
-
-    let jsxImportSource = '@celsian/vura-core';
-    try {
-      // @ts-ignore — optional peer dep
-      await import('what-framework/jsx-runtime');
-      jsxImportSource = 'what-framework';
-    } catch { /* not installed — keep default */ }
-
-    const result = await esbuild({
-      stdin: {
-        contents: generateClientPageEntry(
-          `./${basename(absPath)}`,
-          page.mode as 'client' | 'hybrid',
-          // Same layout chain the dev renderer wraps the page in, so hydration
-          // walks the tree that is actually in the document.
-          { dev: true, layoutImportSpecifiers: devLayoutSpecifiers(page) },
-        ),
-        resolveDir: dirname(absPath),
-        sourcefile: '__vura-client-entry__.js',
-        loader: 'js',
-      },
-      bundle: true,
-      format: 'esm',
-      target: 'es2022',
-      platform: 'browser',
-      write: false,
-      outfile: 'page.js',
-      jsx: 'automatic',
-      jsxImportSource,
-      // Same redirect the production build applies: `@celsian/vura-core` in a
-      // browser bundle resolves to the pure client module.
-      // The actions stub plugin is what keeps `src/actions/` source out of a
-      // browser bundle in dev as well as in a build. Without it `vura dev`
-      // would happily bundle a database client into the page and only the
-      // production build would catch it.
-      plugins: [vuraBrowserResolvePlugin(), vuraActionsStubPlugin({ projectRoot: opts.projectRoot })],
-      nodePaths: [join(opts.projectRoot, 'node_modules')],
-    });
-
-    const text = result.outputFiles[0]!.text;
-    cache.set(page.filePath, text);
-    return text;
+  async function bundleBrowserPages(pages: readonly PageRoute[], cache: BrowserBundles): Promise<void> {
+    const built = await bundler.browser(pages.filter((page) => !cache.text.has(page.filePath)));
+    for (const [filePath, bundle] of built) {
+      cache.text.set(filePath, bundle.text);
+      cache.inputs.set(filePath, bundle.inputs);
+    }
   }
 
-  /**
-   * Import specifiers for a page's layouts, relative to the page's directory,
-   * which is the resolveDir the browser entry is bundled with.
-   */
-  function devLayoutSpecifiers(page: PageRoute): string[] {
-    const pageDir = nodeResolve(opts.projectRoot, page.filePath, '..');
-    return (page.layouts ?? []).map((layoutPath) => {
-      const rel = nodeRelative(pageDir, nodeResolve(opts.projectRoot, layoutPath)).replace(/\\/g, '/');
-      return rel.startsWith('.') ? rel : `./${rel}`;
-    });
+  async function bundleBrowserPage(page: PageRoute, cache = browserBundleCache): Promise<string> {
+    await bundleBrowserPages([page], cache);
+    return cache.text.get(page.filePath)!;
   }
 
   const server = createServer(async (req, res) => {
@@ -970,18 +947,22 @@ export async function startStandaloneServer(
       if (fingerprint === committedFingerprint || closed) return;
       const nextManifest = await buildManifest(opts.projectRoot);
       const nextPages = compilePageRoutes(nextManifest.pages);
-      const nextModules: ModuleCache = new Map();
-      const nextBundles = new Map<string, string>();
-      const next = await buildStandaloneApiApp(nextManifest, nextModules);
+      const nextModules = newModuleCache();
+      const nextBundles = newBrowserBundles();
       // Validate every server entry and browser bundle before telling a page
       // to reload. A failed page/middleware/task import is a failed generation,
       // not a success event followed by an unusable browser refresh.
+      const hooksFile = findGlobalHooksFile();
+      await preloadModules([
+        ...nextManifest.api.map((route) => route.filePath),
+        ...(hooksFile ? [hooksFile] : []),
+        ...(nextManifest.actions ?? []).map((mod) => mod.filePath),
+        ...(nextManifest.middleware ? [nextManifest.middleware] : []),
+        ...nextManifest.pages.flatMap((page) => [page.filePath, ...(page.layouts ?? [])]),
+      ], nextModules);
+      const next = await buildStandaloneApiApp(nextManifest, nextModules);
       if (nextManifest.middleware) await currentMiddlewareRunner(nextManifest, nextModules);
-      for (const page of nextManifest.pages) {
-        await loadHandlerCached(page.filePath, nextModules);
-        for (const layout of page.layouts ?? []) await loadHandlerCached(layout, nextModules);
-        if (page.mode === 'hybrid' || page.mode === 'client') await bundleBrowserPage(page, nextBundles);
-      }
+      await bundleBrowserPages(nextManifest.pages.filter((page) => page.mode === 'hybrid' || page.mode === 'client'), nextBundles);
       if (closed) return;
       // Saves arriving while esbuild ran invalidate the entire candidate.
       if (await sourceFingerprint(opts.projectRoot, GLOBAL_HOOKS_FILENAMES) !== fingerprint) {
