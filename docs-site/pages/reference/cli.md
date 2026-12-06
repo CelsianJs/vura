@@ -24,12 +24,21 @@ vura dev [--port <n>] [--host <addr>]
 ```
   vura dev
 
-  Root: /home/user/my-app
-  Scanning routes...
-  Found 3 API routes (2 serverless, 1 hot, 0 task)
-  Found 4 pages
-  Ready on http://localhost:3000
+  Found 2 API routes, 3 pages
+  Vite not found, starting standalone dev server...
+
+  Server listening on http://127.0.0.1:3000
+
+  API Routes:
+    λ GET                /api/health
+    λ GET                /api/hello
+  Pages:
+    ◆ static             /about
+    ◇ client             /dashboard
+    ◆ static             /
 ```
+
+That is the default scaffold. With `vite` installed in the project, `vura dev` runs through the Vite plugin instead of the standalone server.
 
 File changes to `src/api/` and `src/pages/` are picked up without restart. Type changes to route config (e.g. changing `kind`) require a page reload.
 
@@ -56,27 +65,34 @@ No flags. Reads `vura.config.ts` (or `.js`) from the current directory.
 
   Root: /home/user/my-app
   Scanning routes...
-  Found 3 API routes (2 serverless, 1 hot, 0 task)
+  Found 3 API routes (2 serverless, 0 hot, 1 task)
   Found 4 pages
-  Bundling server entry...
-  Bundling serverless functions...
-  Bundling browser entries...
-  Rendering static pages...
-  Running adapter buildEnd...
-  Writing manifest.json
-  Emitting hot deploy templates (Dockerfile, fly.toml)...
+  Using What Framework JSX runtime
+  Bundling 1 browser page entries...
+    ◇ /dashboard → dist/static/_then/pages/dashboard.3a69b88315a5.js
+  Rendering 3 build-time pages...
+    ◆ /about → dist/static/about/index.html
+    ◆ /dashboard → dist/static/dashboard/index.html
+    ◆ / → dist/static/index.html
+  Building...
+  Precompressed static assets (8 brotli and gzip files)
+  Server entry: /home/user/my-app/dist/server/entry.js
+  Functions: 2 serverless bundles
+  Tasks: 1 task entries
 
-  Route summary:
-  λ /api/hello                  serverless
-  λ /api/orders                 serverless
-  ● /api/live/room               hot
-  ◆ /                            static
-  ◆ /about                       static
-  ◈ /blog/:slug                  server
-  ◇ /dashboard                   client
+  Build complete in 181ms
 
-  built in 1.4s → dist/
+  Routes:
+    ⏳ POST               /api/cleanup                   task
+    λ GET                /api/health                    serverless
+    λ GET                /api/hello                     serverless
+    ◆ PAGE               /about                         static
+    ◈ PAGE               /blog/:slug                    server
+    ◇ PAGE               /dashboard                     client
+    ◆ PAGE               /                              static
 ```
+
+That is the default scaffold plus a task route and a `server` page. Function routes are counted as `serverless`, the manifest's name for them. The client page `/dashboard` is also rendered at build time: its HTML shell is static and its bundle hydrates it.
 
 `dist/Dockerfile` and `dist/fly.toml` are emitted only when hot routes are present in the project.
 
@@ -120,9 +136,19 @@ vura tasks run <name> [--input <json>]
 
 ```json
 {
-  "status": "completed",
-  "result": { "deletedCount": 42 },
-  "attempts": 1
+  "ok": true,
+  "taskName": "cleanup",
+  "attempts": [
+    {
+      "index": 1,
+      "startedAt": "2026-12-06T23:02:30.088Z",
+      "durationMs": 0
+    }
+  ],
+  "result": {
+    "deletedCount": 0
+  },
+  "status": "completed"
 }
 ```
 
@@ -130,7 +156,7 @@ vura tasks run <name> [--input <json>]
 
 ```
   Unknown task: "typo"
-  Available tasks: cleanup, jobs.notify
+  Available tasks: cleanup
 ```
 
 Exits with code `1` on failure (unknown task, handler throws, exhausted retries).
@@ -161,11 +187,11 @@ The dashboard scans your project with `buildManifest`, shows API routes and page
   │                                         │
   │   vura admin                            │
   │                                         │
-  │   Dashboard: http://localhost:4000      │
-  │   Token:     a1b2c3d4                    │
-  │   Project:   my-app                      │
+  │   Dashboard:  http://localhost:4000     │
+  │   Token:      WiaMVIcJ...               │
+  │   Project:    my-app                    │
   │                                         │
-  │   3 API routes · 4 pages                 │
+  │   3 API routes · 4 pages                │
   │                                         │
   └─────────────────────────────────────────┘
 ```
@@ -187,6 +213,26 @@ vura manifest [--json]
 | `--json` | Also print the whole route manifest as JSON, after the table. |
 
 Reads the source files, like `vura routes inspect`; nothing is built.
+
+**Expected output:**
+
+```
+  Scanning routes...
+
+  API Routes:
+    task         POST                 /api/cleanup
+    serverless   GET                  /api/health
+    serverless   GET                  /api/hello
+
+  Pages:
+    static       /about
+    server       /blog/:slug
+    client       /dashboard
+    static       /
+
+  Total: 3 API routes, 4 pages
+  Timestamp: 2026-12-06T23:02:38.965Z
+```
 
 ---
 
@@ -265,6 +311,13 @@ vura projects list [--team <id-or-slug>]
 vura projects create <name> [--team <id-or-slug>]
 ```
 
+| Flag | Effect |
+|---|---|
+| `--slug <slug>` | `teams create` only: URL slug for the new team. |
+| `--team <id-or-slug>` | `projects` only: the team to work in. |
+| `--token <token>` | API token (else `VURA_TOKEN`, else the one `vura login` saved). |
+| `--api-url <url>` | API base URL (else `VURA_API_URL`, else `https://api.vura.io`). |
+
 - `--team` accepts either a team id or a team slug. If omitted, the CLI uses your only team — every account gets one automatically at signup. With multiple teams, `--team` is required and the error lists your team slugs to choose from.
 - `vura projects create` derives a slug from `<name>` automatically (mirroring how the API itself derives slugs) — an explicit slug flag isn't needed.
 - If the current directory looks like a Vura project (a `vura.config.*` is present) and isn't already linked, `vura projects create` writes `.vura/project.json` for you, so `vura deploy` picks up the new project immediately. It never overwrites an existing link.
@@ -274,8 +327,15 @@ vura projects create <name> [--team <id-or-slug>]
 ## `vura deploy`
 
 ```sh
-vura deploy [--prod] [--token <t>] [--api-url <u>] [--project-id <id>]
+vura deploy [--prod] [--token <token>] [--api-url <url>] [--project-id <id>]
 ```
+
+| Flag | Effect |
+|---|---|
+| `--prod` (or `--production`) | Deploy to production instead of a preview. |
+| `--token <token>` | API token (else `VURA_TOKEN`, else the one `vura login` saved). |
+| `--api-url <url>` | API base URL (else `VURA_API_URL`, else `https://api.vura.io`). |
+| `--project-id <id>` | Project id (else `VURA_PROJECT_ID`, else `.vura/project.json`). |
 
 Deploys the `dist/` build output to the Vura Platform. The command ships in the open-source CLI and runs through these checks —
 

@@ -68,17 +68,19 @@ export const page = {
   tags: ['posts'],         // array of cache tags; revalidateTag('posts') purges
 };
 
-export async function getServerData({ params, url, query }) {
-  const data = await fetchSomething(params.id);
-  return { data };
+export async function loader({ params }: LoaderContext) {
+  return { data: await fetchSomething(params.id) };
 }
 
-export default function Post({ data }) {
+export default function Post() {
+  const { data } = useLoaderData<typeof loader>();
   return <article>{data.title}</article>;
 }
 ```
 
-**`getServerData` contract:** exported async function called before rendering on each request (or on cache miss for ISR). Receives `{ params, url, query }`. Its return value is spread as props into the page component. Absent on static/client pages — they have no server context.
+(`useLoaderData` and the `LoaderContext` type import from `@celsian/vura-core`.)
+
+**`loader` contract:** an exported async function called before rendering on each request (or on a cache miss for ISR). It receives a `LoaderContext` with `params`, `url`, `query` and the `request`, and can throw `ctx.notFound()` or `ctx.redirect()`. The component reads its return value with `useLoaderData()`. [Data fetching](/reference/data-fetching/#loader-server-side-data-fetching) has the full contract, including how loaders run for `static`, `hybrid` and `client` pages. The older `getServerData` export, which passes its result as props, still works as an alias.
 
 **`revalidate` and `tags`:**
 - `revalidate: 60` — cache the rendered HTML for 60 seconds, then revalidate in the background (stale-while-revalidate)
