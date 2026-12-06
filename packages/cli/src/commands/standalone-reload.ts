@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { watch, type FSWatcher } from 'node:fs';
+import { lstatSync, readdirSync, watch, type FSWatcher } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 const CLIENT_PATH = '/__vura/dev/reload.js';
 const EVENTS_PATH = '/__vura/dev/events';
@@ -143,12 +143,54 @@ export function changedFiles(before: SourceSnapshot, after: SourceSnapshot): Set
   return changed;
 }
 
+/**
+ * One watcher per directory under `dir`, symlinks not followed. Outside macOS
+ * and Windows, Node 20 and 22 emulate recursive fs.watch with one watcher per
+ * file, and that watcher stays on the old file when an editor's atomic save
+ * renames a new one over it: later saves of the file report nothing. A
+ * directory watcher reports its entries by name, so a replaced file stays seen.
+ */
+function watchDirectories(dir: string, changed: () => void): { close(): void } {
+  const watchers = new Map<string, FSWatcher>();
+  const unwatch = (path: string) => {
+    for (const [watched, watcher] of watchers) {
+      if (watched === path || watched.startsWith(path + sep)) { watcher.close(); watchers.delete(watched); }
+    }
+  };
+  const add = (path: string) => {
+    if (watchers.has(path)) return;
+    try {
+      watchers.set(path, watch(path, (event, name) => {
+        if (event === 'rename' && name) {
+          // An entry appeared or went away: watch a new folder, drop a gone one.
+          const entry = join(path, name.toString());
+          let folder = false;
+          try { folder = lstatSync(entry).isDirectory(); } catch { /* removed */ }
+          if (folder) add(entry);
+          else if (watchers.has(entry)) unwatch(entry);
+        }
+        changed();
+      }).on('error', () => unwatch(path)));
+      for (const entry of readdirSync(path, { withFileTypes: true })) {
+        if (entry.isDirectory()) add(join(path, entry.name));
+      }
+    } catch { /* removed while being watched; its parent reports that */ }
+  };
+  add(dir);
+  return { close: () => unwatch(dir) };
+}
+
 /** Watch all src imports, including folders created after the server starts. */
 export function watchStandaloneSource(root: string, hooksFiles: readonly string[], changed: () => void): () => void {
-  let sourceWatcher: FSWatcher | undefined;
+  let sourceWatcher: { close(): void } | undefined;
   const watchSource = () => {
     sourceWatcher?.close();
-    try { sourceWatcher = watch(join(root, 'src'), { recursive: true }, changed); }
+    const src = join(root, 'src');
+    if (process.platform !== 'darwin' && process.platform !== 'win32') {
+      sourceWatcher = watchDirectories(src, changed);
+      return;
+    }
+    try { sourceWatcher = watch(src, { recursive: true }, changed); }
     catch { sourceWatcher = undefined; /* src can be added later */ }
   };
   watchSource();

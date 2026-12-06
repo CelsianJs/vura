@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renameSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, open, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -51,9 +52,7 @@ async function boot(extra: Record<string, string> = {}) {
  * it commits that generation. For middleware an empty file is valid and means
  * "no middleware", so the request after that reload event got 200 instead of
  * the saved middleware's 403. Writing over the old bytes and then trimming the
- * length means a reader sees the old contents or the new ones. (Not a rename:
- * on Node 20 and 22, recursive fs.watch on Linux stops reporting a file once a
- * rename has replaced it.)
+ * length means a reader sees the old contents or the new ones.
  */
 async function overwrite(file: string, content: string) {
   const handle = await open(join(root, file), 'r+');
@@ -63,6 +62,18 @@ async function overwrite(file: string, content: string) {
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * Save the way editors with atomic save do: write a temporary file next to the
+ * original, then rename it over the original. Both calls run in one tick, so
+ * the watcher never sees the temporary file, just as with an editor running in
+ * another process.
+ */
+function atomicSave(file: string, content: string) {
+  const temporary = join(root, `${file}.tmp`);
+  writeFileSync(temporary, content);
+  renameSync(temporary, join(root, file));
 }
 
 function clientPath(html: string) {
@@ -202,6 +213,36 @@ export default function Counter() { const count = useSignal(0); return h('output
     expect(await (await fetch(`${base}/api/value`)).json()).toEqual({ label: 'heading-two' });
     expect(await (await fetch(base)).text()).toContain('heading-two');
     expect(await (await fetch(`${base}/_then/pages/index.js`)).text()).toContain('heading-two');
+  });
+
+  it('reloads on every atomic save of a file and on plain saves after it, in folders old and new', async () => {
+    const base = await boot();
+    const generation = new URL(clientPath(await (await fetch(base)).text()), base).searchParams.get('generation')!;
+    const events = await openEvents(base, generation);
+    await events.next();
+    // Node 20 and 22 on Linux emulate recursive fs.watch with one watcher per
+    // file, which stays on the replaced file: only the first save was seen.
+    for (const save of [1, 2, 3]) {
+      atomicSave('src/api/value.ts', `export function GET() { return { save: ${save} }; }`);
+      await events.next();
+      expect(await (await fetch(`${base}/api/value`)).json()).toEqual({ save });
+    }
+    await overwrite('src/api/value.ts', `export function GET() { return { save: 'plain' }; }`);
+    await events.next();
+    expect(await (await fetch(`${base}/api/value`)).json()).toEqual({ save: 'plain' });
+    // A folder created after start is watched too, including its later saves.
+    await mkdir(join(root, 'src/api/late/deeper'), { recursive: true });
+    await writeFile(join(root, 'src/api/late/deeper/index.ts'), `export function GET() { return { late: 0 }; }`);
+    await events.next();
+    expect(await (await fetch(`${base}/api/late/deeper`)).json()).toEqual({ late: 0 });
+    for (const late of [1, 2]) {
+      atomicSave('src/api/late/deeper/index.ts', `export function GET() { return { late: ${late} }; }`);
+      await events.next();
+      expect(await (await fetch(`${base}/api/late/deeper`)).json()).toEqual({ late });
+    }
+    await overwrite('src/api/late/deeper/index.ts', `export function GET() { return { late: 'plain' }; }`);
+    await events.next();
+    expect(await (await fetch(`${base}/api/late/deeper`)).json()).toEqual({ late: 'plain' });
   });
 
   it('catches edits between HTML load and SSE connect, with a one-shot client reload', async () => {
