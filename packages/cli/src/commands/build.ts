@@ -521,29 +521,46 @@ export async function buildCommand(_args: string[]): Promise<void> {
       '@celsian/vura-core',
       '@celsian/vura-core/*',
     ];
-    let pageModuleSeq = 0;
-    const loadModule = async (filePath: string) => {
-      const absPath = resolve(root, filePath);
-      const tmpFile = join(tmpDir, `page-${pageModuleSeq++}.mjs`);
-      await esbuild({
-        entryPoints: [absPath],
-        bundle: true,
-        format: 'esm',
-        target: 'es2022',
-        platform: 'node',
-        outfile: tmpFile,
-        jsx: 'automatic',
-        jsxImportSource,
-        // esbuild anchors resolution to the working directory its service
-        // captured, which is not necessarily the cwd at call time. Core's
-        // bundlers pass this for the same reason; this one did not, and a
-        // second build in one process resolved against the first build's
-        // directory — which fails outright once that directory is gone.
-        absWorkingDir: root,
-        plugins: [serverEsmResolvePlugin],
-        external: sharedRuntimeExternals,
-      });
-      return nativeImport(pathToFileURL(tmpFile).href);
+    //
+    // Every module the render needs (each page, and the layouts of the pages
+    // it prerenders) is bundled in one esbuild call and imported once. A
+    // layout shared by fifty pages is one module instance at build time, as it
+    // is in the production server, instead of fifty bundles and fifty imports.
+    // Client pages render only a shell, so their layouts are not loaded.
+    const prerenderModules = [...new Set(staticPages.flatMap((page) => [
+      page.filePath,
+      ...(page.mode === 'client' ? [] : page.layouts ?? []),
+    ]))];
+    const prerenderOutputs = new Map(prerenderModules.map((filePath, index) => [filePath, join(tmpDir, `page-${index}.mjs`)]));
+    await esbuild({
+      entryPoints: prerenderModules.map((filePath, index) => ({ in: resolve(root, filePath), out: `page-${index}` })),
+      outdir: tmpDir,
+      outExtension: { '.js': '.mjs' },
+      bundle: true,
+      format: 'esm',
+      target: 'es2022',
+      platform: 'node',
+      jsx: 'automatic',
+      jsxImportSource,
+      // esbuild anchors resolution to the working directory its service
+      // captured, which is not necessarily the cwd at call time. Core's
+      // bundlers pass this for the same reason; this one did not, and a
+      // second build in one process resolved against the first build's
+      // directory — which fails outright once that directory is gone.
+      absWorkingDir: root,
+      plugins: [serverEsmResolvePlugin],
+      external: sharedRuntimeExternals,
+    });
+    const loadedModules = new Map<string, Promise<any>>();
+    const loadModule = (filePath: string): Promise<any> => {
+      const outFile = prerenderOutputs.get(filePath);
+      if (!outFile) throw new Error(`No build-time bundle for ${filePath}`);
+      let mod = loadedModules.get(filePath);
+      if (!mod) {
+        mod = nativeImport(pathToFileURL(outFile).href);
+        loadedModules.set(filePath, mod);
+      }
+      return mod;
     };
 
     const outDir = join(root, 'dist');

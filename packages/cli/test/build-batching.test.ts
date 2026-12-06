@@ -92,16 +92,44 @@ async function buildApp(root: string): Promise<any[]> {
   return [...esbuildCalls];
 }
 
+/** Absolute source paths of every entry point a call bundled. */
+function entryPathsOf(call: any): string[] {
+  if (call.stdin) return [`stdin:${call.stdin.resolveDir}`];
+  if (Array.isArray(call.entryPoints)) return call.entryPoints.map((e: any) => (typeof e === 'string' ? e : e.in));
+  return Object.values(call.entryPoints ?? {}) as string[];
+}
+
 describe('vura build esbuild batching', () => {
   it('makes the same number of esbuild calls however many pages and routes the app has', async () => {
-    // Build-time rendering still bundles one module per call.
-    const notPrerender = (call: any) => !String(call.outdir ?? call.outfile ?? '').includes('.page-tmp');
-    const small = (await buildApp(writeApp(1))).filter(notPrerender);
-    const large = (await buildApp(writeApp(5))).filter(notPrerender);
+    const small = await buildApp(writeApp(1));
+    const large = await buildApp(writeApp(5));
 
     expect(large.length).toBe(small.length);
-    // One call each: browser entries, server modules, route modules, task
-    // entries, server entry.
-    expect(large.length).toBeLessThanOrEqual(5);
+    // One call each: browser entries, build-time modules, server modules,
+    // route modules, task entries, server entry.
+    expect(large.length).toBeLessThanOrEqual(6);
+  }, 60_000);
+
+  it('bundles each build-time page and layout once and renders every page inside the layout', async () => {
+    const root = writeApp(3);
+    const calls = await buildApp(root);
+
+    const prerenderCalls = calls.filter(c => String(c.outdir ?? c.outfile ?? '').includes('.page-tmp'));
+    const bundled = prerenderCalls.flatMap(entryPathsOf);
+    const layout = join(root, 'src/pages/_layout.tsx');
+    expect(bundled.filter(p => p === layout)).toHaveLength(1);
+    expect(new Set(bundled).size).toBe(bundled.length);
+
+    // One layout module instance served all six static and hybrid pages, as in
+    // the production server; every page still rendered inside it.
+    const renders: number[] = [];
+    for (const mode of ['static', 'hybrid']) {
+      for (let i = 0; i < 3; i++) {
+        const html = readFileSync(join(root, 'dist/static', mode, `p${i}`, 'index.html'), 'utf8');
+        expect(html).toContain(`<main>${mode} page ${i}</main>`);
+        renders.push(Number(html.match(/data-renders="(\d+)"/)?.[1]));
+      }
+    }
+    expect(renders.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6]);
   }, 60_000);
 });
