@@ -60,6 +60,23 @@ const log = createLogger({
 
 ---
 
+## Redaction
+
+The logger masks credential fields before a line is written. A field whose whole name is one of these, at any depth and in either format, prints as `"[REDACTED]"`:
+
+`password`, `passwd`, `secret`, `token`, `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `apiKey` and `x-api-key`, `clientSecret`, `jwtSecret`, `sessionSecret`, `privateKey`, and `accessToken`, `refreshToken`, `idToken`, `sessionToken`, `csrfToken`.
+
+Matching ignores case and accepts `-` or `_` between the words, so `api_key` and `Access-Token` are masked too. A name that only contains one of these words is kept, so `tokenCount` and `cookieName` print as they are.
+
+```ts
+log.info('login', { email: 'a@example.com', password: 'hunter2', headers: { authorization: 'Bearer abc' } });
+// {"level":"info","msg":"login",...,"email":"a@example.com","password":"[REDACTED]","headers":{"authorization":"[REDACTED]"}}
+```
+
+Redaction works on field names, not on values. A secret inside a message string or under another field name is written as it is, so pass secrets as named fields or leave them out.
+
+---
+
 ## Request tracing
 
 Attach a request ID to a group of related log lines with a **child logger**. Everything logged through it carries the same `requestId`:
