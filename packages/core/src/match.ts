@@ -81,10 +81,49 @@ function compilePattern(pattern: string): { regex: RegExp; paramNames: string[] 
   };
 }
 
+// ─── Rank ───
+
+/**
+ * A route's rank, lower first, computed the way what-router's `specificity`
+ * (what-router/src/match.js) ranks the production server's page routes:
+ * fewer params first, and a catch-all after every other route. Of two
+ * catch-alls, the one whose segments before its rest say more comes first,
+ * a static segment counting 10 and a param 3. Routes of equal rank keep the
+ * order they are listed in (Array#sort is stable).
+ *
+ * Without it a first match in directory order lets `[id].tsx` shadow a
+ * concrete sibling such as `item-03.tsx`, because `[` sorts before letters.
+ */
+function rank(pattern: string): number {
+  let params = 0;
+  let statics = 0;
+  let catchAll = false;
+  for (const segment of pattern.split('/')) {
+    if (!segment) continue;
+    if (segment[0] === '*') {
+      catchAll = true;
+      params++;
+    } else if (segment[0] === ':') {
+      params++;
+    } else {
+      statics++;
+    }
+  }
+  return catchAll ? 1e6 - 10 * statics - 3 * (params - 1) : params;
+}
+
+function byRank<T>(items: T[], pattern: (item: T) => string): T[] {
+  return items
+    .map((item) => ({ item, rank: rank(pattern(item)) }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ item }) => item);
+}
+
 // ─── Compile all routes at once ───
 
+/** Compiled most specific first, so a first match is the best match. */
 export function compileRoutes(routes: ApiRoute[]): CompiledRoute[] {
-  return routes.map((route) => {
+  return byRank(routes, (route) => route.urlPattern).map((route) => {
     const { regex, paramNames } = compilePattern(route.urlPattern);
     return { route, regex, paramNames };
   });
@@ -116,11 +155,13 @@ export function matchApiPath(
 // ─── Page Route Matching ───
 
 /**
- * Compile page routes into regex-based matchers.
- * Shared by dev.ts and vite-plugin — single source of truth.
+ * Compile page routes into regex-based matchers, most specific first.
+ * Shared by dev.ts, the vite plugin, the adapters' page lookup and the
+ * production streaming path, so all of them pick the page the production
+ * server picks.
  */
 export function compilePageRoutes(pages: PageRoute[]): CompiledPageRoute[] {
-  return pages.map((page) => {
+  return byRank(pages, (page) => page.urlPattern).map((page) => {
     const { regex, paramNames } = compilePattern(page.urlPattern);
     return { page, regex, paramNames };
   });

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { matchRoute } from 'what-framework/router';
 import { compileRoutes, matchApiPath, compilePageRoutes, matchPageRoute } from '../src/match.js';
 import type { ApiRoute, PageRoute } from '../src/manifest.js';
 import { fileToUrlPattern } from '../src/manifest.js';
@@ -149,5 +150,39 @@ describe('matchPageRoute', () => {
     const result = matchPageRoute(compiled, '/blog/test-slug');
     expect(result).not.toBeNull();
     expect(result!.params.slug).toBe('test-slug');
+  });
+});
+
+describe('route ranking', () => {
+  // Listed least specific first, the way readdir lists `[...rest]`, `[id]`
+  // and then letters, so a first match in list order is wrong for most URLs.
+  const patterns = [
+    '/*all', '/:lang/*rest', '/docs/*rest', '/items/*rest', '/items/:id', '/items/item-03',
+    '/users/:id/*rest', '/users/:id/:tab', '/users/:id/edit', '/users/me/:tab', '/about', '/',
+  ];
+  const urls = [
+    '/', '/about', '/zzz', '/en/x/y', '/docs/a', '/items/item-03', '/items/x', '/items/a/b',
+    '/users/1/edit', '/users/1/settings', '/users/me/settings', '/users/1/a/b',
+  ];
+  const pages: PageRoute[] = patterns.map((urlPattern) => ({ filePath: urlPattern, urlPattern, mode: 'server', config: {} }));
+  // The production server's page routes, as buildWhatRoutes hands them to what-router.
+  const whatRoutes = patterns.map((urlPattern) => ({ path: urlPattern.replace(/\*([A-Za-z0-9_]+)/g, '*:$1'), urlPattern }));
+
+  it.each(urls)('picks the page what-router picks for %s', (url) => {
+    const production = (matchRoute(url, whatRoutes) as { route: { urlPattern: string } } | null)?.route.urlPattern;
+    expect(production).toBeDefined();
+    expect(matchPageRoute(compilePageRoutes(pages), url)?.page.urlPattern).toBe(production);
+  });
+
+  it('ranks a concrete page before its dynamic and catch-all siblings', () => {
+    expect(matchPageRoute(pages, '/items/item-03')?.page.urlPattern).toBe('/items/item-03');
+    expect(matchPageRoute(pages, '/items/item-04')?.params).toEqual({ id: 'item-04' });
+  });
+
+  it('compiles API routes most specific first', () => {
+    const routes: ApiRoute[] = ['/api/things/*rest', '/api/things/:id', '/api/things/special'].map(
+      (urlPattern) => ({ filePath: urlPattern, urlPattern, methods: ['GET'], kind: 'serverless', config: {} }),
+    );
+    expect(compileRoutes(routes).map((r) => r.route.urlPattern)).toEqual(['/api/things/special', '/api/things/:id', '/api/things/*rest']);
   });
 });

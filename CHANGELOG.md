@@ -13,6 +13,7 @@ Upgrade all nine Vura JavaScript packages together. What Framework, core, compil
 - **Browser bundles from `vura build` are minified and built in What production mode** (`__WHAT_DEV__` defined as `false`), as What documents for production builds. Set `build.minify: false` in `vura.config` to keep them readable. `vura dev` is unchanged.
 - Browser bundles resolve What Framework through its `production` export condition, which leaves What's development error catalogue out. The starter's `/dashboard` bundle drops from 235 KB to 56 KB (20 KB gzip).
 - The Node production server sends static files compressed. `vura build` writes brotli and gzip copies of compressible files of 1 KiB or more in `dist/static` and `dist/public` (turn off with `build.precompress: false`; skipped when an adapter is set), and the server picks one by `Accept-Encoding`. Content-hashed client bundles are now cached as `immutable` instead of revalidating on every load.
+- `vura dev` picks the same page as the production server when several match a URL. It used to take the first in directory order, so `src/pages/items/[id].tsx` answered `/items/item-03` even when `item-03.tsx` exists. Routes now rank concrete first, then dynamic, then catch-all, as What's router ranks production pages. The production server also no longer lets a streaming `[id]` page take a URL that a concrete page owns.
 
 ## 0.9.0 - 2026-10-13
 

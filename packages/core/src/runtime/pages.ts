@@ -546,9 +546,11 @@ export function createPagesHandler(
   // HTML string. A streamed page has no such string, and it deliberately skips
   // the ISR cache: a response the server is still producing is not one the
   // cache can store or a revalidation can replace.
+  // Every route is ranked, not only the streaming ones: a streaming `[id]`
+  // page must not take a URL that a concrete non-streaming sibling owns.
   const streamingRoutes = opts.routes.filter(r => isStreamingPage(r.vura));
   const compiledStreaming = streamingRoutes.length > 0
-    ? compilePageRoutes(streamingRoutes.map(r => r.vura))
+    ? compilePageRoutes(opts.routes.map(r => r.vura))
     : [];
   const streamRoute = createVuraStreamRoute(
     opts.extraScripts ? { extraScripts: opts.extraScripts } : {},
@@ -560,8 +562,8 @@ export function createPagesHandler(
     if (compiledStreaming.length > 0 && (req.method === 'GET' || req.method === 'HEAD')) {
       const url = new URL(req.url);
       const match = matchPageRoute(compiledStreaming, url.pathname);
-      if (match) {
-        const route = streamingRoutes.find(r => r.vura.urlPattern === match.page.urlPattern)!;
+      const route = match && streamingRoutes.find(r => r.vura.urlPattern === match.page.urlPattern);
+      if (match && route) {
         const query: Record<string, string | string[]> = Object.create(null);
         url.searchParams.forEach((v, k) => {
           const previous = query[k];
