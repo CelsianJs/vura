@@ -8,6 +8,21 @@ export const page = { mode: 'static' };
 
 If no `page` export is present, `mode` defaults to `'static'` (or whatever `pages.defaultMode` is set to in `vura.config.ts`).
 
+## File names and URLs
+
+A page's path under `src/pages/` is its URL. An API route's path under `src/api/` is its URL under `/api/`.
+
+| File | URL |
+|---|---|
+| `src/pages/index.tsx` | `/` |
+| `src/pages/blog/index.tsx` | `/blog` |
+| `src/pages/blog/[slug].tsx` | `/blog/:slug`, read as `ctx.params.slug` in a loader |
+| `src/pages/docs/[...rest].tsx` | `/docs/*rest`, any number of segments |
+| `src/pages/(marketing)/pricing.tsx` | `/pricing`: a folder in parentheses groups files without adding a segment |
+| `src/api/orders/[id].ts` | `/api/orders/:id`, read as `req.params.id` |
+
+When several files match a URL, the one with fewer dynamic segments wins and a catch-all comes after every other route. So `src/pages/items/item-03.tsx` answers `/items/item-03` even though `src/pages/items/[id].tsx` matches it too. `vura dev` and the production server rank routes the same way.
+
 ---
 
 ## `static`

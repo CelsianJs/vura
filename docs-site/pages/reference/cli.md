@@ -174,6 +174,22 @@ The server runs until interrupted (`Ctrl-C`).
 
 ---
 
+## `vura manifest`
+
+Print the API routes and pages a build would find, with each route's kind and methods and each page's mode.
+
+```sh
+vura manifest [--json]
+```
+
+| Flag | Effect |
+|---|---|
+| `--json` | Also print the whole route manifest as JSON, after the table. |
+
+Reads the source files, like `vura routes inspect`; nothing is built.
+
+---
+
 ## `vura routes inspect`
 
 Inspect source routes as user-facing runtime profiles without deploying or
