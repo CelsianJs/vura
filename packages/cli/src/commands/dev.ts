@@ -15,6 +15,7 @@
 
 import { renderToString as builtinRenderToString } from 'what-framework/server';
 import { importBundle } from './shared.js';
+import { loadConfig } from '../config-loader.js';
 import { createDevBundler, type DevBuildOptions, type DevBundle } from './dev-bundles.js';
 import { changedFiles, createStandaloneReload, sourceSnapshot, watchStandaloneSource } from './standalone-reload.js';
 import {
@@ -61,6 +62,8 @@ interface DevOptions {
   port: number;
   host: string;
   projectRoot: string;
+  /** vura.config `api.bodyLimit`. */
+  bodyLimit?: number;
 }
 
 export function parseDevOptions(args: string[], projectRoot: string = process.cwd()): DevOptions {
@@ -149,6 +152,8 @@ export async function devCommand(args: string[]): Promise<void> {
   // Load .env files (.env.local > .env.{NODE_ENV} > .env)
   await loadEnvFiles(opts.projectRoot);
 
+  opts.bodyLimit = (await loadConfig(opts.projectRoot)).api?.bodyLimit;
+
   // Scan routes for initial info
   const manifest = await buildManifest(opts.projectRoot);
   console.log(`  Found ${manifest.api.length} API routes, ${manifest.pages.length} pages`);
@@ -167,7 +172,7 @@ export async function devCommand(args: string[]): Promise<void> {
         host: opts.host,
       },
       plugins: [
-        thenPlugin({ root: opts.projectRoot }),
+        thenPlugin({ root: opts.projectRoot, bodyLimit: opts.bodyLimit }),
       ],
     });
 
@@ -439,7 +444,7 @@ export async function startStandaloneServer(
     const compiledApiRoutes = compileRoutes(routes);
 
     return {
-      app: createApiApp({ routes, globalHooks: mergedHooks, enableActions: hasActions }),
+      app: createApiApp({ routes, globalHooks: mergedHooks, enableActions: hasActions, bodyLimit: opts.bodyLimit }),
       compiledApiRoutes,
       internalPaths: hasActions ? [ACTION_ENDPOINT] : [],
       actionModules,

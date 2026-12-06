@@ -20,6 +20,7 @@ export default defineConfig({
 | `pages.defaultMode` | `'static' \| 'server' \| 'client' \| 'hybrid'` | `'static'` | Rendering mode used when a page file does not export a `page` config. |
 | `api.dir` | `string` | `src/api` | Directory scanned for API route files. |
 | `api.defaultKind` | `'serverless' \| 'hot' \| 'task'` | `'serverless'` | Route kind used when a file does not export `kind` or `route`. |
+| `api.bodyLimit` | `number` (bytes) | `1048576` (1 MiB) | Largest request body an API route accepts on the built-in Node server and in `vura dev`. A larger body gets Celsian's `413 Payload Too Large`. `0` turns the limit off. Anything other than a whole number of bytes, 0 or more, stops the build or dev server when the config loads. Server action arguments keep their own 1 MiB cap. Cloudflare and Lambda builds ignore it and keep their platform's request limits. |
 | `adapter` | `ThenAdapter` | `undefined` (Node built-in) | Deployment adapter. Omit for Node/VPS/Docker/Fly; set to one of the adapter packages for Cloudflare Workers or Lambda. |
 | `vite` | `Record<string, unknown>` | `{}` | Vite config overrides merged into the dev and build Vite config. Same keys as `vite.config.ts`; Vura's own settings take precedence over conflicting keys. |
 | `cache` | `VuraCacheConfig` | `undefined` | ISR/on-demand revalidation cache. See the cache sub-keys below. |
@@ -68,6 +69,7 @@ export default defineConfig({
   },
   api: {
     defaultKind: 'serverless',
+    bodyLimit: 5 * 1024 * 1024, // accept uploads up to 5 MiB
   },
   cache: {
     store: 'filesystem',

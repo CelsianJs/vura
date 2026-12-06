@@ -65,6 +65,8 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 export interface ThenPluginOptions {
   /** Project root (default: process.cwd()) */
   root?: string;
+  /** Largest API request body in bytes (vura.config `api.bodyLimit`). */
+  bodyLimit?: number;
 }
 
 type TaskAdminHeaders = {
@@ -111,6 +113,7 @@ async function buildApiApp(
   projectRoot: string,
   server: ViteDevServer,
   actionNamespace: string,
+  bodyLimit?: number,
 ): Promise<{ app: CelsianApp; actionModules: Record<string, Record<string, unknown>> }> {
   // Load each non-task route module
   const routes: RuntimeApiRoute[] = [];
@@ -175,7 +178,7 @@ async function buildApiApp(
     if (!id) return;
     req.headers.set('x-vura-action', actionIds.has(id) ? `${actionNamespace}/${id}` : `${actionNamespace}/unregistered`);
   });
-  return { app: createApiApp({ routes, globalHooks: mergedHooks, enableActions }), actionModules };
+  return { app: createApiApp({ routes, globalHooks: mergedHooks, enableActions, bodyLimit }), actionModules };
 }
 
 function realPath(path: string): string {
@@ -227,7 +230,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
 
       // Build the initial CelsianApp and compile route regexes for 404 pre-check
       const actionServerId = `vite:${crypto.randomUUID()}`;
-      const initialApp = await buildApiApp(manifest, projectRoot, server, `${actionServerId}:0`);
+      const initialApp = await buildApiApp(manifest, projectRoot, server, `${actionServerId}:0`, options.bodyLimit);
       commitActions(initialApp.actionModules);
       apiApp = initialApp.app;
       compiledApiRoutes = compileRoutes(manifest.api.filter(r => r.kind !== 'task'));
@@ -307,7 +310,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           revision = sourceRevision;
           try {
             const nextManifest = await buildManifest(projectRoot);
-            const nextApp = await buildApiApp(nextManifest, projectRoot, server, `${actionServerId}:${revision}`);
+            const nextApp = await buildApiApp(nextManifest, projectRoot, server, `${actionServerId}:${revision}`, options.bodyLimit);
             const nextApiRoutes = compileRoutes(nextManifest.api.filter(r => r.kind !== 'task'));
             if (closed) return;
             if (revision !== sourceRevision) continue;

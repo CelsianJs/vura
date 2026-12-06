@@ -276,6 +276,8 @@ export interface VuraServerOptions {
   pages: RuntimePage[];
   cache?: VuraCacheConfig;
   globalHooks?: GlobalHooks;
+  /** Largest API request body in bytes; see `ApiAppOptions.bodyLimit`. */
+  bodyLimit?: number;
   /**
    * Directories to serve static assets from (tried in order).
    * Typically: [path/to/public, path/to/dist/static]
@@ -377,6 +379,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
     globalHooks: opts.globalHooks,
     revalidateWebhook: webhook,
     enableActions: hasActions,
+    bodyLimit: opts.bodyLimit,
   });
 
   // ── Task cron + admin store ──

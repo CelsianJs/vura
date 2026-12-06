@@ -25,6 +25,7 @@ export type {
 
 export {
   defineConfig,
+  checkBodyLimit,
 } from './config.js';
 
 export type {

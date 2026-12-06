@@ -12,7 +12,7 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ThenConfig } from '@celsian/vura-core';
+import { checkBodyLimit, type ThenConfig } from '@celsian/vura-core';
 
 const CONFIG_FILES = ['vura.config.js', 'vura.config.mjs', 'vura.config.ts'];
 
@@ -48,5 +48,7 @@ export async function loadConfig(projectRoot: string): Promise<ThenConfig> {
 
 function normalizeConfig(raw: unknown): Partial<ThenConfig> {
   if (!raw || typeof raw !== 'object') return {};
-  return raw as Partial<ThenConfig>;
+  const config = raw as Partial<ThenConfig>;
+  checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit');
+  return config;
 }

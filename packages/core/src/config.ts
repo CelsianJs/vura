@@ -43,6 +43,12 @@ export interface ThenConfig {
     dir?: string;
     /** Default deployment kind for API routes (default: serverless) */
     defaultKind?: RouteKind;
+    /**
+     * Largest request body, in bytes, that API routes accept on the Node
+     * server and in `vura dev` (default: Celsian's 1 MiB). A larger body gets
+     * a 413. `0` turns the limit off.
+     */
+    bodyLimit?: number;
   };
 
   /** Deployment adapter */
@@ -64,6 +70,20 @@ export interface ThenConfig {
      */
     precompress?: boolean;
   };
+}
+
+/**
+ * Check a request body limit: a whole number of bytes, 0 or more. Returns it
+ * unchanged, or undefined when unset; throws naming `name` otherwise.
+ */
+export function checkBodyLimit(value: unknown, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(
+      `[vura] ${name} must be a whole number of bytes, 0 or more (0 turns the limit off); got ${typeof value === 'string' ? JSON.stringify(value) : String(value)}.`,
+    );
+  }
+  return value;
 }
 
 /**
