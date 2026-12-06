@@ -52,6 +52,7 @@ import type { LocalChildDispatch, StepRecord } from './steps.js';
 import { validateTaskInput } from '../validation.js';
 import { COMPRESSIBLE_EXTENSIONS, PRECOMPRESSED_ENCODINGS } from '../precompress.js';
 import { checkPublicCacheControl, DEFAULT_PUBLIC_CACHE_CONTROL } from '../config.js';
+import { getLogger } from '../logger.js';
 import {
   checkSecurityConfig,
   isSecurityHeader,
@@ -96,6 +97,34 @@ function getMimeType(filePath: string): string {
 
 export function shouldStartInProcessTaskCron(registeredTasks: Array<{ schedule?: string }>, env: { VURA_DISABLE_IN_PROCESS_CRON?: string } = process.env): boolean {
   return !/^(1|true|yes)$/i.test((env.VURA_DISABLE_IN_PROCESS_CRON ?? '').trim()) && registeredTasks.some((task) => task.schedule);
+}
+
+/** Whether `VURA_ACCESS_LOG` asks for the access log (`1`, `true` or `yes`). */
+export function accessLogFromEnv(env: { VURA_ACCESS_LOG?: string } = process.env): boolean {
+  return /^(1|true|yes)$/i.test((env.VURA_ACCESS_LOG ?? '').trim());
+}
+
+/** A client-sent `x-request-id` worth keeping in a log line: short and plain. */
+const REQUEST_ID = /^[\w.:-]{1,128}$/;
+
+/**
+ * One access-log line for a finished or aborted request, through `getLogger()`
+ * (so `THEN_LOG_FORMAT`, `THEN_LOG_LEVEL` and the credential redaction apply):
+ * info below 400, warn for 4xx, error for 5xx. The path is logged without its
+ * query string, which can carry tokens.
+ */
+function logAccess(
+  req: import('node:http').IncomingMessage,
+  res: import('node:http').ServerResponse,
+  startTime: number,
+): void {
+  const sent = req.headers['x-request-id'];
+  getLogger().requestEnd({
+    requestId: typeof sent === 'string' && REQUEST_ID.test(sent) ? sent : getLogger().generateRequestId(),
+    method: req.method ?? 'GET',
+    path: (req.url ?? '/').split('?')[0]!,
+    startTime,
+  }, res.writableFinished ? res.statusCode : 499);
 }
 
 /** A static directory with its real path, resolved once. */
@@ -464,6 +493,12 @@ export interface VuraServerOptions {
    */
   publicCacheControl?: string;
   /**
+   * Log one line per request (method, path without the query string, status,
+   * duration) through `getLogger()`. Default: the `VURA_ACCESS_LOG`
+   * environment variable (`1`, `true` or `yes`), otherwise off.
+   */
+  accessLog?: boolean;
+  /**
    * Graceful-shutdown drain timeout (ms).  Default: 30 000.
    */
   shutdownTimeoutMs?: number;
@@ -543,6 +578,7 @@ export interface VuraServer {
  */
 export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServer> {
   const securityHeaders = resolveSecurityHeaders(checkSecurityConfig(opts.security, 'startVuraServer security'));
+  const accessLog = opts.accessLog ?? accessLogFromEnv();
   const publicCacheControl = checkPublicCacheControl(opts.publicCacheControl, 'startVuraServer publicCacheControl')
     ?? DEFAULT_PUBLIC_CACHE_CONTROL;
   // Real paths resolved once: public/ first, the rest after the API routes.
@@ -635,6 +671,12 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
     // First, so every reply below carries them, and anything the app or a
     // route writes later replaces them.
     setSecurityHeaders(nodeRes, securityHeaders);
+    if (accessLog) {
+      const startTime = performance.now();
+      // 'close' fires for a finished reply and for one the client abandoned
+      // (logged as 499), so every request gets exactly one line.
+      nodeRes.once('close', () => logAccess(nodeReq, nodeRes, startTime));
+    }
     if (shuttingDown) {
       nodeRes.writeHead(503, {
         'content-type': 'application/json',

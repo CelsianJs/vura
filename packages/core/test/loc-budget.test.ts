@@ -302,7 +302,11 @@ describe('A1.4 success metric', () => {
     //   errors.ts, streaming.ts, hot.ts, steps.ts, server.ts and manifest.ts
     //   log or rethrow what they used to drop. Measured: actual 11913, ceiling
     //   11950 (unchanged).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11950);
+    // Access log (2026-12-06): +42. server.ts reads `accessLog` or
+    //   VURA_ACCESS_LOG once at start and writes one getLogger() line per
+    //   request on the response's close, without the query string, keeping a
+    //   plain client x-request-id. Measured: actual 11955, ceiling 12010.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12010);
 
   });
 });
