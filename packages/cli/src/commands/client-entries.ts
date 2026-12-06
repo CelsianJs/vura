@@ -14,7 +14,7 @@
  * `clientEntryText` removes it from the comment again, so the bundle bytes do
  * not depend on how the call was batched.
  */
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 /** The module name of a generated browser entry, as esbuild prints it into the bundle. */
 export const CLIENT_ENTRY_FILENAME = '__vura-client-entry__.js';
@@ -23,6 +23,18 @@ export interface ClientEntry {
   /** The page's directory: the wrapper's imports are relative to it. */
   resolveDir: string;
   contents: string;
+}
+
+/**
+ * Import specifiers for a page's layout chain, relative to the page's own
+ * directory (the resolveDir the generated browser entry is bundled with).
+ */
+export function layoutSpecifiers(page: { filePath: string; layouts?: string[] }, projectRoot: string): string[] {
+  const pageDir = resolve(projectRoot, page.filePath, '..');
+  return (page.layouts ?? []).map((layoutPath) => {
+    const rel = relative(pageDir, resolve(projectRoot, layoutPath)).replace(/\\/g, '/');
+    return rel.startsWith('.') ? rel : `./${rel}`;
+  });
 }
 
 /** The esbuild entry point for `entries[index]`. */

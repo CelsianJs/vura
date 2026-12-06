@@ -20,7 +20,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join as pathJoin, resolve as pathResolve, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from '../config-loader.js';
-import { clientEntriesPlugin, clientEntryPoint, clientEntryText } from './client-entries.js';
+import { clientEntriesPlugin, clientEntryPoint, clientEntryText, layoutSpecifiers } from './client-entries.js';
 
 /**
  * Remove hashed page bundles that this build did not emit.
@@ -161,21 +161,6 @@ async function emitDeployPackageJson(
 }
 
 /** The exact what-framework version installed in the project, or null. */
-/**
- * Import specifiers for a page's layout chain, relative to the page's own
- * directory (the resolveDir the generated browser entry is bundled with).
- */
-function layoutSpecifiersFor(
-  page: { filePath: string; layouts?: string[] },
-  projectRoot: string,
-): string[] {
-  const pageDir = pathResolve(projectRoot, page.filePath, '..');
-  return (page.layouts ?? []).map((layoutPath) => {
-    const rel = relative(pageDir, pathResolve(projectRoot, layoutPath)).replace(/\\/g, '/');
-    return rel.startsWith('.') ? rel : `./${rel}`;
-  });
-}
-
 function resolveWhatFrameworkVersion(projectRoot: string): string | null {
   // Read the installed package.json off disk instead of resolving the
   // specifier. `require('what-framework/package.json')` looks like the obvious
@@ -438,7 +423,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
           // The server rendered this page inside its layouts, so the browser
           // has to hydrate the same tree. Specifiers are relative to the
           // page's own directory, which is the entry's resolveDir.
-          { layoutImportSpecifiers: layoutSpecifiersFor(page, root) },
+          { layoutImportSpecifiers: layoutSpecifiers(page, root) },
         ),
       };
     });

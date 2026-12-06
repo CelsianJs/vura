@@ -128,7 +128,7 @@ function tryResolveStaticFile(
  * encoding counts when it is listed, or covered by `*`, with a q-value above
  * zero.
  */
-export function acceptedPrecompressedEncodings(header: string | string[] | undefined): Set<string> {
+function acceptedPrecompressedEncodings(header: string | string[] | undefined): Set<string> {
   const accepted = new Set<string>();
   if (!header) return accepted;
   const explicit = new Map<string, boolean>();

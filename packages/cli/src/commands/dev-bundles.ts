@@ -13,7 +13,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { generateClientPageEntry, vuraActionsStubPlugin, vuraBrowserResolvePlugin } from '@celsian/vura-core';
 import type { PageRoute } from '@celsian/vura-core';
 import type { BuildContext, BuildResult } from 'esbuild';
-import { clientEntriesPlugin, clientEntryPoint, clientEntryText } from './client-entries.js';
+import { clientEntriesPlugin, clientEntryPoint, clientEntryText, layoutSpecifiers } from './client-entries.js';
 import { SERVER_EXTERNALS, devJsxImportSource } from './shared.js';
 
 export interface DevBundle {
@@ -123,7 +123,7 @@ export function createDevBundler(projectRoot: string) {
         resolveDir: dirname(absPath),
         contents: generateClientPageEntry(`./${basename(absPath)}`, page.mode as 'client' | 'hybrid', {
           dev: true,
-          layoutImportSpecifiers: layoutSpecifiers(page),
+          layoutImportSpecifiers: layoutSpecifiers(page, projectRoot),
         }),
       };
     });
@@ -155,15 +155,6 @@ export function createDevBundler(projectRoot: string) {
     ]));
   }
 
-  /** Import specifiers for a page's layouts, relative to the page's directory. */
-  function layoutSpecifiers(page: PageRoute): string[] {
-    const pageDir = resolve(projectRoot, page.filePath, '..');
-    return (page.layouts ?? []).map((layoutPath) => {
-      const rel = relative(pageDir, resolve(projectRoot, layoutPath)).replace(/\\/g, '/');
-      return rel.startsWith('.') ? rel : `./${rel}`;
-    });
-  }
-
   /** Dispose every kept esbuild context. */
   async function dispose(): Promise<void> {
     const kept = [...contexts.values()];
@@ -173,5 +164,3 @@ export function createDevBundler(projectRoot: string) {
 
   return { server, browser, dispose };
 }
-
-export type DevBundler = ReturnType<typeof createDevBundler>;
