@@ -73,7 +73,7 @@ function realpathOrSelf(path: string): string {
   try {
     return realpathSync(path);
   } catch {
-    return path;
+    return path; // does not exist (yet): compare it as written
   }
 }
 

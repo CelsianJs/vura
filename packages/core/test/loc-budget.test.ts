@@ -275,7 +275,34 @@ describe('A1.4 success metric', () => {
     //   11360, ceiling 11420.
     // Both together on candidate/vura-round2 (2026-12-06): measured actual
     //   11420, ceiling 11480.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11480);
+    // Default security headers (2026-12-06): security-headers.ts (+141) holds
+    //   the defaults, the vura.config `security` check and merge, and the one
+    //   implementation every server applies (Node response, Web Response, and
+    //   the source the self-contained generated entries inline). build.ts
+    //   (+19) threads it into the server, function and task entries,
+    //   adapter-pages.ts (+26) writes Cloudflare's `_headers`, and server.ts,
+    //   config.ts and index.ts (+40) wire, document and export it. Measured:
+    //   actual 11680, ceiling 11740.
+    // Static lookup cost (2026-12-06): server.ts (+108) resolves the static
+    //   dirs once at start, stats a candidate before the realpath walk, and
+    //   caches each file's precompressed copies per file version (bounded),
+    //   re-checking a copy with open+fstat instead of realpath+stat. Measured:
+    //   actual 11788, ceiling 11850.
+    // Encoding by q-value (2026-12-06): server.ts (+6) keeps each accepted
+    //   encoding's q-value and sends the highest among the copies that exist.
+    //   Measured: actual 11794, ceiling 11850 (unchanged).
+    // public/ caching (2026-12-06): +82. server.ts sends a weak ETag and
+    //   Last-Modified on static files, answers If-None-Match and
+    //   If-Modified-Since with a 304, and takes public/'s Cache-Control from
+    //   `static.publicCacheControl`; config.ts defines and checks that key,
+    //   build.ts and index.ts thread and export it. Measured: actual 11876,
+    //   ceiling 11950.
+    // Reported errors (2026-12-06): +37. hooks.ts holds the onResponse runner
+    //   the generated entries inline, build.ts reads hooks by name, and
+    //   errors.ts, streaming.ts, hot.ts, steps.ts, server.ts and manifest.ts
+    //   log or rethrow what they used to drop. Measured: actual 11913, ceiling
+    //   11950 (unchanged).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11950);
 
   });
 });

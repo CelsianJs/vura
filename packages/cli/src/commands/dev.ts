@@ -31,7 +31,7 @@ import {
   escapeHtml,
   parseNodeBody,
   reportError,
-  getMimeType,
+  serveStaticIfFound,
   runTaskOnce,
   buildTaskEnvelope,
   createApiApp,
@@ -46,6 +46,9 @@ import {
   createVuraRenderRoute,
   createVuraStreamRoute,
   isStreamingPage,
+  resolveSecurityHeaders,
+  setSecurityHeaders,
+  isSecurityHeader,
 } from '@celsian/vura-core';
 import type {
   PageRoute,
@@ -57,6 +60,7 @@ import type {
   StepRecord,
   MiddlewareModule,
   RuntimePage,
+  SecurityConfig,
 } from '@celsian/vura-core';
 import { plural } from '../plural.js';
 
@@ -66,6 +70,10 @@ interface DevOptions {
   projectRoot: string;
   /** vura.config `api.bodyLimit`. */
   bodyLimit?: number;
+  /** vura.config `security`. */
+  security?: SecurityConfig;
+  /** vura.config `static.publicCacheControl`. */
+  publicCacheControl?: string;
 }
 
 export function parseDevOptions(args: string[], projectRoot: string = process.cwd()): DevOptions {
@@ -154,7 +162,10 @@ export async function devCommand(args: string[]): Promise<void> {
   // Load .env files (.env.local > .env.{NODE_ENV} > .env)
   await loadEnvFiles(opts.projectRoot);
 
-  opts.bodyLimit = (await loadConfig(opts.projectRoot)).api?.bodyLimit;
+  const config = await loadConfig(opts.projectRoot);
+  opts.bodyLimit = config.api?.bodyLimit;
+  opts.security = config.security;
+  opts.publicCacheControl = config.static?.publicCacheControl;
 
   // Scan routes for initial info
   const manifest = await buildManifest(opts.projectRoot);
@@ -174,7 +185,7 @@ export async function devCommand(args: string[]): Promise<void> {
         host: opts.host,
       },
       plugins: [
-        thenPlugin({ root: opts.projectRoot, bodyLimit: opts.bodyLimit }),
+        thenPlugin({ root: opts.projectRoot, bodyLimit: opts.bodyLimit, security: opts.security }),
       ],
     });
 
@@ -490,7 +501,10 @@ export async function startStandaloneServer(
     return cache.text.get(page.filePath)!;
   }
 
+  const securityHeaders = resolveSecurityHeaders(opts.security);
   const server = createServer(async (req, res) => {
+    // The same defaults as the production server, so dev and prod agree.
+    setSecurityHeaders(res, securityHeaders);
     const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
     if (reload.handle(req, res, url)) return;
     // A request stays on one committed generation, even across async renders.
@@ -552,7 +566,7 @@ export async function startStandaloneServer(
         }
         if (middlewareHeaders) {
           for (const [k, v] of middlewareHeaders) {
-            if (!res.hasHeader(k)) res.setHeader(k, v);
+            if (!res.hasHeader(k) || isSecurityHeader(securityHeaders, k)) res.setHeader(k, v);
           }
         }
       } catch (err) {
@@ -565,38 +579,13 @@ export async function startStandaloneServer(
       }
     }
 
-    // Static file serving from public/ directory
-    if (method === 'GET' || method === 'HEAD') {
-      const publicDir = join(opts.projectRoot, 'public');
-      const safePath = url.pathname.replace(/\.\./g, ''); // basic traversal guard
-      const staticPath = join(publicDir, safePath);
-      // Only serve if path is within publicDir (prevent traversal)
-      const { normalize: normPath, resolve: resolvePath } = await import('node:path');
-      const normalizedStatic = normPath(resolvePath(staticPath));
-      const normalizedPublic = normPath(resolvePath(publicDir));
-      if (normalizedStatic.startsWith(normalizedPublic + '/') || normalizedStatic === normalizedPublic) {
-        try {
-          const { stat: statAsync } = await import('node:fs/promises');
-          const fileStat = await statAsync(normalizedStatic);
-          if (fileStat.isFile()) {
-            const { createReadStream } = await import('node:fs');
-            const contentType = getMimeType(normalizedStatic);
-            res.writeHead(200, {
-              'Content-Type': contentType,
-              'Content-Length': fileStat.size.toString(),
-              'Cache-Control': 'no-cache',
-            });
-            if (method === 'HEAD') { res.end(); return; }
-            const stream = createReadStream(normalizedStatic);
-            stream.pipe(res);
-            stream.on('error', () => { if (!res.writableEnded) res.end(); });
-            return;
-          }
-        } catch {
-          // File doesn't exist — fall through to route matching
-        }
-      }
-    }
+    // public/ files, served by the production server's code: the same
+    // symlink guard, Cache-Control (static.publicCacheControl), ETag,
+    // Last-Modified, 304 and precompressed copies.
+    if (await serveStaticIfFound([join(opts.projectRoot, 'public')], url.pathname, method, res, 0, false, undefined, {
+      requestHeaders: req.headers,
+      publicCacheControl: opts.publicCacheControl,
+    })) return;
 
     // Health check
     if (url.pathname === '/__health') {

@@ -23,6 +23,8 @@ export interface AdapterBuildContext {
   projectRoot: string;
   /** Output directory */
   outDir: string;
+  /** vura.config `security`, for the adapter's generated handlers. */
+  security?: import('./security-headers.js').SecurityConfig;
 }
 
 export interface ThenConfig {
@@ -49,6 +51,28 @@ export interface ThenConfig {
      * a 413. `0` turns the limit off.
      */
     bodyLimit?: number;
+  };
+
+  /**
+   * Response security headers. Every response gets
+   * `X-Content-Type-Options: nosniff`, `Referrer-Policy:
+   * strict-origin-when-cross-origin` and `X-Frame-Options: SAMEORIGIN` unless
+   * the app sets that header itself. `{ headers: false }` turns them all off;
+   * `{ headers: { 'x-frame-options': 'DENY', 'referrer-policy': false } }`
+   * changes or removes single ones, and can add others such as
+   * `Strict-Transport-Security`.
+   */
+  security?: import('./security-headers.js').SecurityConfig;
+
+  /** Static file serving on the built-in Node server */
+  static?: {
+    /**
+     * Cache-Control for unhashed files from `public/` (default
+     * `public, max-age=0, must-revalidate`, so an edited file is picked up
+     * after a redeploy; ETag and Last-Modified make the revalidation a 304).
+     * Content-hashed `/_then/` bundles are always `immutable`.
+     */
+    publicCacheControl?: string;
   };
 
   /** Deployment adapter */
@@ -89,6 +113,23 @@ export function checkBodyLimit(value: unknown, name: string): number | undefined
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     throw new Error(
       `[vura] ${name} must be a whole number of bytes, 0 or more (0 turns the limit off); got ${typeof value === 'string' ? JSON.stringify(value) : String(value)}.`,
+    );
+  }
+  return value;
+}
+
+/** Default `static.publicCacheControl`: browsers revalidate, and get a 304. */
+export const DEFAULT_PUBLIC_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
+
+/**
+ * Check `static.publicCacheControl`: a non-empty single-line Cache-Control
+ * value. Returns it unchanged, or undefined when unset; throws naming `name`.
+ */
+export function checkPublicCacheControl(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim() === '' || /[\r\n\0]/.test(value)) {
+    throw new Error(
+      `[vura] ${name} must be a non-empty single-line Cache-Control value such as 'public, max-age=3600'; got ${typeof value === 'string' ? JSON.stringify(value) : String(value)}.`,
     );
   }
   return value;

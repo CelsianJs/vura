@@ -26,6 +26,7 @@ export type {
 export {
   defineConfig,
   checkBodyLimit,
+  checkPublicCacheControl,
 } from './config.js';
 
 export type {
@@ -76,6 +77,7 @@ export {
   bundlePagesModule,
   collectPageAssets,
   copyPageAssets,
+  writeAssetSecurityHeaders,
 } from './adapter-pages.js';
 
 export type { PageAsset } from './adapter-pages.js';
@@ -191,6 +193,7 @@ export {
   getHookRegistry,
   setDefaultHookRegistry,
   executeWithHooks,
+  ON_RESPONSE_RUNNER_SOURCE,
 } from './hooks.js';
 
 export type {
@@ -294,7 +297,24 @@ export {
 export {
   startVuraServer,
   serveStaticIfFound,
+  HASHED_CLIENT_BUNDLE,
 } from './runtime/server.js';
+
+export {
+  DEFAULT_SECURITY_HEADERS,
+  checkSecurityConfig,
+  resolveSecurityHeaders,
+  setSecurityHeaders,
+  isSecurityHeader,
+  withSecurityHeaders,
+  securityHeadersSource,
+} from './security-headers.js';
+
+export type {
+  SecurityConfig,
+  SecurityHeadersConfig,
+  SecurityHeaderList,
+} from './security-headers.js';
 
 export type {
   VuraServerOptions,

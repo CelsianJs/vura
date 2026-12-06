@@ -12,7 +12,7 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkBodyLimit, type ThenConfig } from '@celsian/vura-core/build';
+import { checkBodyLimit, checkPublicCacheControl, checkSecurityConfig, type ThenConfig } from '@celsian/vura-core/build';
 
 const CONFIG_FILES = ['vura.config.js', 'vura.config.mjs', 'vura.config.ts'];
 
@@ -56,5 +56,7 @@ function normalizeConfig(raw: unknown): Partial<ThenConfig> {
   if (!raw || typeof raw !== 'object') return {};
   const config = raw as Partial<ThenConfig>;
   checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit');
+  checkSecurityConfig(config.security, 'vura.config security');
+  checkPublicCacheControl(config.static?.publicCacheControl, 'vura.config static.publicCacheControl');
   return config;
 }
