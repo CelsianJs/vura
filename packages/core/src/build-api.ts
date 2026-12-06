@@ -8,7 +8,7 @@
  */
 
 export { buildManifest } from './manifest.js';
-export { checkBodyLimit } from './config.js';
+export { checkBodyLimit, checkPublicCacheControl } from './config.js';
 export { checkSecurityConfig } from './security-headers.js';
 export { build, pruneStaleOutputs } from './build.js';
 export { precompressStaticAssets } from './precompress.js';

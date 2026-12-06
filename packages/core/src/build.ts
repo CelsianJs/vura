@@ -28,7 +28,7 @@ import { existsSync } from 'node:fs';
 import { join, dirname, extname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RouteManifest, ApiRoute, PageRoute } from './manifest.js';
-import { checkBodyLimit, type ThenConfig, type AdapterBuildContext } from './config.js';
+import { checkBodyLimit, checkPublicCacheControl, type ThenConfig, type AdapterBuildContext } from './config.js';
 import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
@@ -117,7 +117,7 @@ function findGlobalHooksFile(projectRoot: string): string | null {
  * env at runtime (VURA_REVALIDATE_SECRET / VURA_CDN_API_TOKEN); `redis` is a
  * build error (live client not serializable — use createVuraCache instead).
  */
-export function generateServerEntry(manifest: RouteManifest, projectRoot: string, globalHooksFile?: string | null, cacheConfig?: VuraCacheConfig, bodyLimit?: number, security?: SecurityConfig): string {
+export function generateServerEntry(manifest: RouteManifest, projectRoot: string, globalHooksFile?: string | null, cacheConfig?: VuraCacheConfig, bodyLimit?: number, security?: SecurityConfig, publicCacheControl?: string): string {
   manifest = readNodeManifest(manifest);
   // Reset used var names for each server entry generation
   _usedVarNames.clear();
@@ -208,6 +208,7 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
   lines.push('  port: parseInt(process.env.PORT || \'3000\', 10),');
   if (bodyLimit !== undefined) lines.push(`  bodyLimit: ${checkBodyLimit(bodyLimit, 'vura.config api.bodyLimit')},`);
   if (security !== undefined) lines.push(`  security: ${JSON.stringify(checkSecurityConfig(security, 'vura.config security'))},`);
+  if (publicCacheControl !== undefined) lines.push(`  publicCacheControl: ${JSON.stringify(checkPublicCacheControl(publicCacheControl, 'vura.config static.publicCacheControl'))},`);
 
   // apiRoutes — all routes (task routes wired to cron + /__tasks admin by startVuraServer)
   lines.push('  apiRoutes: [');
@@ -781,7 +782,7 @@ export async function build(
   if (globalHooksFile) {
     console.log(`  [then] Global hooks file found: ${globalHooksFile}`);
   }
-  const serverEntryCode = generateServerEntry(manifest, projectRoot, globalHooksFile, config.cache, config.api?.bodyLimit, config.security);
+  const serverEntryCode = generateServerEntry(manifest, projectRoot, globalHooksFile, config.cache, config.api?.bodyLimit, config.security, config.static?.publicCacheControl);
   // Write thin source for inspection, then esbuild-bundle it into entry.js
   const thinSourcePath = join(serverDir, 'entry.source.mjs');
   await writeFile(thinSourcePath, serverEntryCode);

@@ -26,6 +26,7 @@ export type {
 export {
   defineConfig,
   checkBodyLimit,
+  checkPublicCacheControl,
 } from './config.js';
 
 export type {
@@ -295,6 +296,7 @@ export {
 export {
   startVuraServer,
   serveStaticIfFound,
+  HASHED_CLIENT_BUNDLE,
 } from './runtime/server.js';
 
 export {

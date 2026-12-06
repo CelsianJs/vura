@@ -19,9 +19,10 @@ const CHUNK = '/_then/pages/_chunks/chunk.ZZ7Q2MXA.js';
 const bundleSource = `export const app = ${JSON.stringify('x'.repeat(4000))};\n`;
 const pageSource = `<!doctype html><html><body>${'<p>static page</p>'.repeat(200)}</body></html>`;
 
-function get(path: string, acceptEncoding?: string, method = 'GET'): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> {
+function get(path: string, acceptEncoding?: string, method = 'GET', extra: Record<string, string> = {}): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> {
   return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, path, method, headers: acceptEncoding === undefined ? {} : { 'accept-encoding': acceptEncoding } }, (res) => {
+    const headers = { ...(acceptEncoding === undefined ? {} : { 'accept-encoding': acceptEncoding }), ...extra };
+    const req = request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(chunks) }));
@@ -64,7 +65,8 @@ beforeAll(async () => {
 
   server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://localhost');
-    if (await serveStaticIfFound([publicDir, staticDir], url.pathname, req.method!, res, 0, false, req.headers['accept-encoding'])) return;
+    const publicCacheControl = url.searchParams.get('cc') ?? undefined;
+    if (await serveStaticIfFound([publicDir, staticDir], url.pathname, req.method!, res, 0, false, req.headers['accept-encoding'], { requestHeaders: req.headers, publicCacheControl })) return;
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -154,6 +156,60 @@ describe('precompressed static assets', () => {
     expect(linked.status).toBe(200);
     expect(linked.headers['content-encoding']).toBeUndefined();
     expect(linked.body.toString()).toBe(bundleSource);
+  });
+});
+
+describe('public/ caching and revalidation', () => {
+  it('makes an unhashed public/ file revalidate, so an edit is seen after a redeploy', async () => {
+    const res = await get('/logo.svg', 'br');
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('public, max-age=0, must-revalidate');
+  });
+
+  it('takes the public/ policy from the caller, and keeps hashed bundles immutable', async () => {
+    expect((await get('/logo.svg?cc=public%2C%20max-age%3D600')).headers['cache-control']).toBe('public, max-age=600');
+    expect((await get(`${BUNDLE}?cc=public%2C%20max-age%3D600`)).headers['cache-control']).toBe('public, max-age=31536000, immutable');
+  });
+
+  it('sends a weak ETag that differs per encoding, and Last-Modified', async () => {
+    const plain = await get('/logo.svg');
+    const br = await get('/logo.svg', 'br');
+    const gzip = await get('/logo.svg', 'gzip');
+    expect(plain.headers.etag).toMatch(/^W\/"[0-9a-f]+-[0-9a-f]+"$/);
+    expect(br.headers.etag).toBe(`${(plain.headers.etag as string).slice(0, -1)}-br"`);
+    expect(gzip.headers.etag).toBe(`${(plain.headers.etag as string).slice(0, -1)}-gzip"`);
+    expect(new Date(plain.headers['last-modified'] as string).toUTCString()).toBe(plain.headers['last-modified']);
+  });
+
+  it('answers a matching If-None-Match with a bodyless 304 that keeps the validators', async () => {
+    const first = await get('/logo.svg', 'br');
+    const etag = first.headers.etag as string;
+    const again = await get('/logo.svg', 'br', 'GET', { 'if-none-match': etag });
+    expect(again.status).toBe(304);
+    expect(again.body.length).toBe(0);
+    expect(again.headers.etag).toBe(etag);
+    expect(again.headers['cache-control']).toBe('public, max-age=0, must-revalidate');
+    expect(again.headers.vary).toBe('Accept-Encoding');
+    // A list, and the strong spelling of the same tag, match too.
+    expect((await get('/logo.svg', 'br', 'GET', { 'if-none-match': `"nope", ${etag.slice(2)}` })).status).toBe(304);
+    expect((await get('/logo.svg', 'br', 'GET', { 'if-none-match': '*' })).status).toBe(304);
+    expect((await get('/logo.svg', 'br', 'HEAD', { 'if-none-match': etag })).status).toBe(304);
+  });
+
+  it('sends the body when the tag is for another encoding or another version', async () => {
+    const brTag = (await get('/logo.svg', 'br')).headers.etag as string;
+    const gzip = await get('/logo.svg', 'gzip', 'GET', { 'if-none-match': brTag });
+    expect(gzip.status).toBe(200);
+    expect(gzip.headers['content-encoding']).toBe('gzip');
+    expect((await get('/logo.svg', 'br', 'GET', { 'if-none-match': 'W/"0-0-br"' })).status).toBe(200);
+  });
+
+  it('answers If-Modified-Since, unless If-None-Match is present', async () => {
+    const lastModified = (await get('/logo.svg')).headers['last-modified'] as string;
+    expect((await get('/logo.svg', undefined, 'GET', { 'if-modified-since': lastModified })).status).toBe(304);
+    expect((await get('/logo.svg', undefined, 'GET', { 'if-modified-since': new Date(Date.parse(lastModified) - 5000).toUTCString() })).status).toBe(200);
+    expect((await get('/logo.svg', undefined, 'GET', { 'if-modified-since': lastModified, 'if-none-match': 'W/"other"' })).status).toBe(200);
+    expect((await get('/logo.svg', undefined, 'GET', { 'if-modified-since': 'not a date' })).status).toBe(200);
   });
 });
 

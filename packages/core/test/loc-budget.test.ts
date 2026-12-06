@@ -288,10 +288,16 @@ describe('A1.4 success metric', () => {
     //   caches each file's precompressed copies per file version (bounded),
     //   re-checking a copy with open+fstat instead of realpath+stat. Measured:
     //   actual 11788, ceiling 11850.
-    // Encoding by q-value (2026-12-06): server.ts (+4) keeps each accepted
+    // Encoding by q-value (2026-12-06): server.ts (+6) keeps each accepted
     //   encoding's q-value and sends the highest among the copies that exist.
-    //   Measured: actual 11792, ceiling 11850 (unchanged).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11850);
+    //   Measured: actual 11794, ceiling 11850 (unchanged).
+    // public/ caching (2026-12-06): +82. server.ts sends a weak ETag and
+    //   Last-Modified on static files, answers If-None-Match and
+    //   If-Modified-Since with a 304, and takes public/'s Cache-Control from
+    //   `static.publicCacheControl`; config.ts defines and checks that key,
+    //   build.ts and index.ts thread and export it. Measured: actual 11876,
+    //   ceiling 11950.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11950);
 
   });
 });

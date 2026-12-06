@@ -15,7 +15,7 @@
  *   tests do) rather than relying on in-process signal delivery.
  */
 
-import { createServer as createHttpServer, type Server } from 'node:http';
+import { createServer as createHttpServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import {
   createMiddlewareRunner,
   type MiddlewareModule,
@@ -51,6 +51,7 @@ import {
 import type { LocalChildDispatch, StepRecord } from './steps.js';
 import { validateTaskInput } from '../validation.js';
 import { COMPRESSIBLE_EXTENSIONS, PRECOMPRESSED_ENCODINGS } from '../precompress.js';
+import { checkPublicCacheControl, DEFAULT_PUBLIC_CACHE_CONTROL } from '../config.js';
 import {
   checkSecurityConfig,
   isSecurityHeader,
@@ -292,31 +293,63 @@ function pickPrecompressed(
   return null;
 }
 
+/** A weak validator from the file's size and mtime, distinct per encoding. */
+function staticEtag(source: Stats, encoding: string | undefined): string {
+  return `W/"${source.size.toString(16)}-${Math.floor(source.mtimeMs).toString(16)}${encoding ? `-${encoding}` : ''}"`;
+}
+
+function opaqueTag(tag: string): string {
+  return tag.startsWith('W/') ? tag.slice(2) : tag;
+}
+
+/** Whether the request's validators match, so a 304 answers it. */
+function notModified(headers: IncomingHttpHeaders, etag: string, mtimeMs: number): boolean {
+  const ifNoneMatch = headers['if-none-match'];
+  if (ifNoneMatch !== undefined) {
+    if (ifNoneMatch.trim() === '*') return true;
+    const tag = opaqueTag(etag);
+    return ifNoneMatch.split(',').some(candidate => opaqueTag(candidate.trim()) === tag);
+  }
+  const ifModifiedSince = headers['if-modified-since'];
+  if (ifModifiedSince === undefined) return false;
+  const since = Date.parse(ifModifiedSince);
+  return !Number.isNaN(since) && Math.floor(mtimeMs / 1000) * 1000 <= since;
+}
+
 function sendStaticFile(
   file: { path: string; stats: Stats },
   realBaseDir: string,
   method: string,
   res: import('node:http').ServerResponse,
   cacheControl: string,
-  acceptEncoding: string | string[] | undefined,
+  requestHeaders: IncomingHttpHeaders,
 ): boolean {
   const { path: realFilePath, stats: st } = file;
   const compressible = COMPRESSIBLE_EXTENSIONS.has(extname(realFilePath).toLowerCase());
   const variant = compressible
-    ? pickPrecompressed(realFilePath, realBaseDir, st, acceptedPrecompressedEncodings(acceptEncoding))
+    ? pickPrecompressed(realFilePath, realBaseDir, st, acceptedPrecompressedEncodings(requestHeaders['accept-encoding']))
     : null;
+  const etag = staticEtag(st, variant?.copy.encoding);
   // Headers already set on `res` (middleware's, for one) are merged by Node,
   // with these taking precedence, so an existing Vary is extended rather
   // than replaced.
   const headers: Record<string, string> = {
-    'content-type': getMimeType(realFilePath),
-    'content-length': (variant ? variant.copy.size : st.size).toString(),
     'cache-control': cacheControl,
+    etag,
+    'last-modified': new Date(st.mtimeMs).toUTCString(),
   };
   if (compressible) {
     const vary = res.getHeader('vary');
     headers.vary = vary ? `${Array.isArray(vary) ? vary.join(', ') : String(vary)}, Accept-Encoding` : 'Accept-Encoding';
   }
+  if (notModified(requestHeaders, etag, st.mtimeMs)) {
+    if (variant) closeSync(variant.fd);
+    res.writeHead(304, headers);
+    res.end();
+    return true;
+  }
+  headers['content-type'] = getMimeType(realFilePath);
+  headers['content-length'] = (variant ? variant.copy.size : st.size).toString();
   if (variant) headers['content-encoding'] = variant.copy.encoding;
   res.writeHead(200, headers);
   if (method === 'HEAD') {
@@ -335,7 +368,7 @@ function sendStaticFile(
  * for a self-contained bundle, esbuild's 8-character hash for the entries and
  * shared chunks of a split build.
  */
-const HASHED_CLIENT_BUNDLE = /^\/_then\/pages\/.+\.(?:[a-f0-9]{12}|[A-Z2-7]{8})\.js$/;
+export const HASHED_CLIENT_BUNDLE = /^\/_then\/pages\/.+\.(?:[a-f0-9]{12}|[A-Z2-7]{8})\.js$/;
 
 const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const REVALIDATE_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
@@ -347,20 +380,22 @@ function serveFromRoots(
   method: string,
   res: import('node:http').ServerResponse,
   privateResponse: boolean,
-  acceptEncoding: string | string[] | undefined,
+  requestHeaders: IncomingHttpHeaders,
+  publicCacheControl: string,
 ): boolean {
   if (method !== 'GET' && method !== 'HEAD') return false;
   for (const root of roots) {
-    // First dir overall (index 0) = public/ → immutable (long-lived user assets)
-    // Others = dist/static → must-revalidate (SSG output, may redeploy),
-    // except the content-hashed client bundles, whose name changes with
-    // every change to their content.
+    // Content-hashed client bundles never change under their name. Other
+    // files revalidate: public/ by `static.publicCacheControl`, the rest
+    // (prerendered pages) always.
     const cacheControl = privateResponse
       ? 'private, no-store'
-      : root.index === 0 || HASHED_CLIENT_BUNDLE.test(pathname) ? IMMUTABLE_CACHE_CONTROL : REVALIDATE_CACHE_CONTROL;
+      : HASHED_CLIENT_BUNDLE.test(pathname)
+        ? IMMUTABLE_CACHE_CONTROL
+        : root.index === 0 ? publicCacheControl : REVALIDATE_CACHE_CONTROL;
     // Allow index.html fallback only for dirs beyond public/ (SSG-style dirs)
     const file = tryResolveStaticFile(root.dir, root.realDir, pathname, root.index > 0);
-    if (file && sendStaticFile(file, root.realDir, method, res, cacheControl, acceptEncoding)) return true;
+    if (file && sendStaticFile(file, root.realDir, method, res, cacheControl, requestHeaders)) return true;
   }
   return false;
 }
@@ -368,9 +403,12 @@ function serveFromRoots(
 /**
  * Attempt to serve a static file from one of `staticDirs`.
  *
- * Dirs are tried in order: first match wins.  The first dir (globalIndex 0,
- * i.e. public/) uses immutable caching; subsequent dirs use must-revalidate
- * (dist/static SSG output).
+ * Dirs are tried in order: first match wins. The first dir (globalIndex 0,
+ * i.e. public/) uses `options.publicCacheControl` (default
+ * `public, max-age=0, must-revalidate`); later dirs (dist/static SSG output)
+ * revalidate too. Content-hashed `/_then/` bundles are immutable. Every file
+ * gets a weak ETag and Last-Modified, and a matching If-None-Match or
+ * If-Modified-Since is answered with a 304.
  *
  * `globalIndexOffset` lets callers pass a subset of dirs (e.g. slice(1)) while
  * preserving the correct cache-control and allowIndexFallback semantics for
@@ -387,9 +425,14 @@ export async function serveStaticIfFound(
   globalIndexOffset = 0,
   privateResponse = false,
   acceptEncoding?: string | string[],
+  options: { requestHeaders?: IncomingHttpHeaders; publicCacheControl?: string } = {},
 ): Promise<boolean> {
   if (method !== 'GET' && method !== 'HEAD') return false;
-  return serveFromRoots(resolveStaticRoots(staticDirs, globalIndexOffset), pathname, method, res, privateResponse, acceptEncoding);
+  const requestHeaders = { ...options.requestHeaders, 'accept-encoding': acceptEncoding ?? options.requestHeaders?.['accept-encoding'] };
+  return serveFromRoots(
+    resolveStaticRoots(staticDirs, globalIndexOffset), pathname, method, res, privateResponse,
+    requestHeaders as IncomingHttpHeaders, options.publicCacheControl ?? DEFAULT_PUBLIC_CACHE_CONTROL,
+  );
 }
 
 export interface VuraServerOptions {
@@ -414,6 +457,12 @@ export interface VuraServerOptions {
    * resolved once, at start; one that does not exist then serves nothing.
    */
   staticDirs?: string[];
+  /**
+   * Cache-Control for unhashed files from the first static dir (`public/`);
+   * see vura.config `static.publicCacheControl`. Default
+   * `public, max-age=0, must-revalidate`.
+   */
+  publicCacheControl?: string;
   /**
    * Graceful-shutdown drain timeout (ms).  Default: 30 000.
    */
@@ -494,6 +543,8 @@ export interface VuraServer {
  */
 export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServer> {
   const securityHeaders = resolveSecurityHeaders(checkSecurityConfig(opts.security, 'startVuraServer security'));
+  const publicCacheControl = checkPublicCacheControl(opts.publicCacheControl, 'startVuraServer publicCacheControl')
+    ?? DEFAULT_PUBLIC_CACHE_CONTROL;
   // Real paths resolved once: public/ first, the rest after the API routes.
   const staticRoots = resolveStaticRoots(opts.staticDirs ?? []);
   const publicRoots = staticRoots.filter(root => root.index === 0);
@@ -816,7 +867,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       }
 
       // ── Static files: public/ only (first dir, globalIndex 0) ──
-      if (serveFromRoots(publicRoots, url.pathname, nodeReq.method ?? 'GET', nodeRes, privateResponse, nodeReq.headers['accept-encoding'])) {
+      if (serveFromRoots(publicRoots, url.pathname, nodeReq.method ?? 'GET', nodeRes, privateResponse, nodeReq.headers, publicCacheControl)) {
         return;
       }
 
@@ -827,7 +878,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       }
 
       // ── Static files: dist/static and beyond (remaining dirs, globalIndex 1+) ──
-      if (serveFromRoots(laterRoots, url.pathname, nodeReq.method ?? 'GET', nodeRes, privateResponse, nodeReq.headers['accept-encoding'])) {
+      if (serveFromRoots(laterRoots, url.pathname, nodeReq.method ?? 'GET', nodeRes, privateResponse, nodeReq.headers, publicCacheControl)) {
         return;
       }
 

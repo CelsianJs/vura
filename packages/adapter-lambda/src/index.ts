@@ -23,6 +23,7 @@ import {
   copyPageAssets,
   resolveSecurityHeaders,
   securityHeadersSource,
+  HASHED_CLIENT_BUNDLE,
 } from '@celsian/vura-core';
 import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { ApiRoute, HttpMethod, PageRoute } from '@celsian/vura-core';
@@ -866,6 +867,9 @@ ${pagesImport}
 ${securityHeadersSource(resolveSecurityHeaders(security))}
 
 const ASSET_ROOT = join(dirname(fileURLToPath(import.meta.url)), 'assets');
+// The Node server's policy: content-hashed client bundles never change under
+// their name; every other file, public/ included, revalidates.
+const HASHED_CLIENT_BUNDLE = ${HASHED_CLIENT_BUNDLE};
 
 const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>';
 
@@ -1008,7 +1012,10 @@ async function handleEvent(event) {
       const binary = isBinaryContentType(contentType);
       return {
         statusCode: 200,
-        headers: { 'content-type': contentType },
+        headers: {
+          'content-type': contentType,
+          'cache-control': HASHED_CLIENT_BUNDLE.test(pathname) ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate',
+        },
         body: method === 'HEAD' ? '' : (binary ? bytes.toString('base64') : bytes.toString('utf8')),
         isBase64Encoded: method !== 'HEAD' && binary,
       };
