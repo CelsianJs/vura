@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -58,6 +58,32 @@ describe('CLI teams command', () => {
     }
     expect(process.exitCode).toBe(1);
     expect(errSpy.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/vura login/);
+  });
+
+  it.each([
+    ['--token', ['list', '--token', 'tok_flag'], 'tok_flag'],
+    ['VURA_TOKEN', ['list'], 'tok_abc'],
+    ['~/.vura/credentials', ['list'], 'tok_saved'],
+  ])('says on stderr that it uses the token from %s, and where it sends it', async (source, args, token) => {
+    if (source === '~/.vura/credentials') {
+      delete process.env.VURA_TOKEN;
+      mkdirSync(join(fakeHome, '.vura'));
+      writeFileSync(join(fakeHome, '.vura', 'credentials'), JSON.stringify({ token: 'tok_saved' }));
+    }
+    const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      expect((init?.headers as Record<string, string>).Authorization).toBe(`Bearer ${token}`);
+      return jsonResponse(200, { data: [] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const restore = withSilencedConsole();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await teamsCommand(args);
+    } finally {
+      restore();
+    }
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(errSpy.mock.calls.map((c) => String(c[0]))).toContain(`  Using the token from ${source} with https://api.test`);
   });
 
   it('lists teams from GET /v1/teams', async () => {

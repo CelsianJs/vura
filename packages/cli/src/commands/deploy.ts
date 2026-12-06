@@ -17,7 +17,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { resolveApiUrl, resolveProjectId, resolveToken } from '../vura-client.js';
+import { announceAuth, resolveApiUrl, resolveProjectId, resolveToken } from '../vura-client.js';
 
 interface DeployFlags {
   production: boolean;
@@ -94,12 +94,13 @@ export async function deployCommand(args: string[]): Promise<void> {
   console.log('\n  vura deploy\n');
 
   // 1. Resolve authentication.
-  const token = await resolveToken(flags.token);
-  if (!token) {
+  const auth = await resolveToken(flags.token);
+  if (!auth) {
     console.error('  Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>.');
     process.exitCode = 1;
     return;
   }
+  const { token } = auth;
 
   // 2. Resolve project link.
   const projectId = await resolveProjectId(flags.projectId, projectRoot);
@@ -120,6 +121,7 @@ export async function deployCommand(args: string[]): Promise<void> {
   }
 
   const apiUrl = resolveApiUrl(flags.apiUrl);
+  announceAuth(auth.source, apiUrl);
 
   // 4. Refuse stale/corrupt build output before loading or calling the adapter.
   let manifest: unknown;

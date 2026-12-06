@@ -1,12 +1,17 @@
 import { describe, expect, it, beforeAll, afterAll } from 'vitest';
 import { request as httpRequest } from 'node:http';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   ADMIN_ENV_MAX_BODY_BYTES,
   adminApiHeaders,
   assertSafeAdminBindHost,
   isAllowedAdminRequest,
   isLocalAdminHost,
+  listIfPresent,
   parseAdminOptions,
+  readIfPresent,
   renderDashboardHtml,
   startAdminServer,
 } from '../src/commands/admin.js';
@@ -198,5 +203,64 @@ describe('CLI admin server on an OS-assigned port', () => {
       'x-then-admin-token': admin.token,
     });
     expect(res.status).toBe(403);
+  }, 30_000);
+});
+
+describe('vura admin with missing and broken project files', () => {
+  let root: string;
+  let admin: Awaited<ReturnType<typeof startAdminServer>>;
+
+  const get = (path: string): Promise<{ status: number; body: string }> =>
+    new Promise((resolve, reject) => {
+      const req = httpRequest(
+        { host: '127.0.0.1', port: admin.port, path, method: 'GET', headers: { host: `localhost:${admin.port}`, 'x-then-admin-token': admin.token } },
+        (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (c) => { body += c; });
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'vura-admin-files-'));
+    mkdirSync(join(root, 'src', 'pages'), { recursive: true });
+    admin = await startAdminServer({ port: 0, host: '127.0.0.1', projectRoot: root });
+  }, 30_000);
+
+  afterAll(async () => {
+    await admin?.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('reads an absent file or folder as empty, and throws any other error', async () => {
+    expect(await readIfPresent(join(root, 'nope.txt'))).toBeNull();
+    expect(await readIfPresent(join(root, 'nope', 'deeper.txt'))).toBeNull();
+    expect(await listIfPresent(join(root, 'dist', 'functions'))).toEqual([]);
+    await expect(readIfPresent(join(root, 'src'))).rejects.toMatchObject({ code: 'EISDIR' });
+  });
+
+  it('answers project and env with defaults when nothing is built and no .env exists', async () => {
+    const project = await get('/__admin/api/project');
+    expect(project.status).toBe(200);
+    expect(JSON.parse(project.body)).toMatchObject({ lastBuild: null, hasServerEntry: false, functionCount: 0, staticPageCount: 0 });
+    const env = await get('/__admin/api/env');
+    expect(env.status).toBe(200);
+    expect(JSON.parse(env.body)).toMatchObject({ env: [], envLocal: [] });
+  }, 30_000);
+
+  it('answers a malformed package.json with a 500 naming it, and keeps serving', async () => {
+    writeFileSync(join(root, 'package.json'), '{ not json');
+    try {
+      const broken = await get('/__admin/api/project');
+      expect(broken.status).toBe(500);
+      expect(JSON.parse(broken.body).error).toMatch(/JSON/);
+    } finally {
+      rmSync(join(root, 'package.json'));
+    }
+    expect((await get('/__admin/api/project')).status).toBe(200);
   }, 30_000);
 });

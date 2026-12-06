@@ -210,7 +210,7 @@ vura manifest [--json]
 
 | Flag | Effect |
 |---|---|
-| `--json` | Also print the whole route manifest as JSON, after the table. |
+| `--json` | Print the whole route manifest as JSON instead of the table, and nothing else, so it can be piped. |
 
 Reads the source files, like `vura routes inspect`; nothing is built.
 
@@ -301,7 +301,7 @@ With no flags, `vura login` prompts interactively for an email and password (mas
 
 ## `vura teams` / `vura projects`
 
-Thin wrappers over the Vura Platform's team and project APIs. Every subcommand resolves the auth token the same way `vura deploy` does (`--token` > `VURA_TOKEN` > `~/.vura/credentials`) and prints `run vura login` on a `401`.
+Thin wrappers over the Vura Platform's team and project APIs. Every subcommand resolves the auth token the same way `vura deploy` does (`--token` > `VURA_TOKEN` > `~/.vura/credentials`), says on stderr which of those it used and which API it calls (`Using the token from VURA_TOKEN with https://api.vura.io`), and prints `run vura login` on a `401`.
 
 ```sh
 vura teams list
@@ -339,7 +339,7 @@ vura deploy [--prod] [--token <token>] [--api-url <url>] [--project-id <id>]
 
 Deploys the `dist/` build output to the Vura Platform. The command ships in the open-source CLI and runs through these checks —
 
-1. Resolve an auth token (`--token` > `VURA_TOKEN` > `~/.vura/credentials`, i.e. whatever `vura login` wrote). Missing → `Not authenticated. Run vura login, set VURA_TOKEN, or pass --token <token>.`
+1. Resolve an auth token (`--token` > `VURA_TOKEN` > `~/.vura/credentials`, i.e. whatever `vura login` wrote). Missing → `Not authenticated. Run vura login, set VURA_TOKEN, or pass --token <token>.` Before anything is uploaded, stderr names the token's source and the API URL.
 2. Resolve a linked project (`--project-id` > `VURA_PROJECT_ID` > `.vura/project.json`, i.e. whatever `vura projects create` wrote). Missing → points you at `vura teams list` and `vura projects create`.
 3. Require a build at `dist/manifest.json` → run `vura build` first if missing.
 4. Upload via `@celsian/vura-adapter-vura`'s `deployToVura`. That adapter package is published to npm as an optional peer dependency of the CLI, so it isn't pulled in automatically — if it's missing, this step fails with:

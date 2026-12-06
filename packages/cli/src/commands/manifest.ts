@@ -1,8 +1,9 @@
 /**
  * `vura manifest` — Print the route manifest for debugging.
  *
- * Scans the project's src/api/ and src/pages/ directories
- * and outputs the discovered routes with their kinds and methods.
+ * Scans the project's src/api/ and src/pages/ directories and prints the
+ * discovered routes with their kinds and methods, or with `--json` the whole
+ * manifest as JSON alone.
  */
 
 import { buildManifest } from '@celsian/vura-core';
@@ -12,6 +13,12 @@ import { plural } from '../plural.js';
 export async function manifestCommand(args: string[]): Promise<void> {
   const projectRoot = process.cwd();
   const config = await loadConfig(projectRoot);
+
+  // `--json` prints the manifest and nothing else, so it can be piped.
+  if (args.includes('--json')) {
+    console.log(JSON.stringify(await buildManifest(config.root ?? projectRoot), null, 2));
+    return;
+  }
 
   console.log('\n  Scanning routes...\n');
 
@@ -42,9 +49,4 @@ export async function manifestCommand(args: string[]): Promise<void> {
 
   console.log(`  Total: ${plural(manifest.api.length, 'API route')}, ${plural(manifest.pages.length, 'page')}`);
   console.log(`  Timestamp: ${manifest.timestamp}\n`);
-
-  // JSON output if --json flag
-  if (args.includes('--json')) {
-    console.log(JSON.stringify(manifest, null, 2));
-  }
 }
