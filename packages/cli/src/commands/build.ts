@@ -306,7 +306,28 @@ export async function buildCommand(_args: string[]): Promise<void> {
    * inside a component function" in every `static` and `hybrid` page. Loaders
    * escaped it only because `@celsian/vura-core` is not intercepted here.
    */
-  const makeEsmResolvePlugin = ({ inlineWhatFramework }: { inlineWhatFramework: boolean }) => ({
+  const packageExports = new Map<string, any>();
+  /**
+   * The file a package's `production` export condition names for `subpath`,
+   * or null. What Framework's packages map every entry point to a minified
+   * production build that drops the development-only tier (the full error
+   * catalogue with suggestions and code examples among it).
+   */
+  function productionExport(pkgDir: string, subpath: string): string | null {
+    if (!packageExports.has(pkgDir)) {
+      let exportsMap: unknown = null;
+      try {
+        exportsMap = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).exports ?? null;
+      } catch { /* no readable package.json: fall back to the source entry */ }
+      packageExports.set(pkgDir, exportsMap);
+    }
+    const target = packageExports.get(pkgDir)?.[subpath ? `./${subpath}` : '.']?.production;
+    if (typeof target !== 'string') return null;
+    const file = join(pkgDir, target);
+    return existsSync(file) ? file : null;
+  }
+
+  const makeEsmResolvePlugin = ({ inlineWhatFramework, production = false }: { inlineWhatFramework: boolean; production?: boolean }) => ({
     name: 'esm-resolve',
     setup(build: any) {
       build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, (args: any) => {
@@ -324,7 +345,10 @@ export async function buildCommand(_args: string[]): Promise<void> {
       // is import-condition-only, so require.resolve can't find it — resolve
       // to the package's ESM source entry directly.
       build.onResolve({ filter: /^what-(framework|core)$/ }, (args: any) => {
-        const candidate = join(findNodeModules(args.path), 'src', 'index.js');
+        const pkgDir = findNodeModules(args.path);
+        const productionFile = production ? productionExport(pkgDir, '') : null;
+        if (productionFile) return { path: productionFile };
+        const candidate = join(pkgDir, 'src', 'index.js');
         if (existsSync(candidate)) return { path: candidate };
         return null; // fall through to esbuild's default resolution
       });
@@ -334,6 +358,8 @@ export async function buildCommand(_args: string[]): Promise<void> {
         const pkg = parts[0];
         const subpath = parts.slice(1).join('/');
         const pkgDir = findNodeModules(pkg);
+        const productionFile = production ? productionExport(pkgDir, subpath) : null;
+        if (productionFile) return { path: productionFile };
         const candidates = [
           join(pkgDir, 'src', subpath + '.js'),
           join(pkgDir, 'src', subpath, 'index.js'),
@@ -350,8 +376,14 @@ export async function buildCommand(_args: string[]): Promise<void> {
 
   /** Externals every server-side bundle shares: one framework copy per process. */
 
-  /** Browser bundles: what-framework is inlined, because a browser has no resolver. */
-  const browserEsmResolvePlugin = makeEsmResolvePlugin({ inlineWhatFramework: true });
+  /**
+   * Browser bundles: what-framework is inlined, because a browser has no
+   * resolver, from its production build. Every What module in the bundle has
+   * to come from the same build (the dist entries import each other), so the
+   * esbuild options below also set the `production` condition for What
+   * packages this plugin does not intercept, such as what-router.
+   */
+  const browserEsmResolvePlugin = makeEsmResolvePlugin({ inlineWhatFramework: true, production: true });
   /** Server bundles: what-framework stays external, so the process holds one copy. */
   const serverEsmResolvePlugin = makeEsmResolvePlugin({ inlineWhatFramework: false });
 
@@ -444,9 +476,11 @@ export async function buildCommand(_args: string[]): Promise<void> {
       platform: 'browser',
       // Production output. What's contract for a production build: define
       // `__WHAT_DEV__` as false so the minifier drops every development
-      // branch.
+      // branch, and resolve the `production` condition. `module` is listed
+      // because esbuild only adds it by default when `conditions` is unset.
       minify: config.build?.minify !== false,
       define: { __WHAT_DEV__: 'false' },
+      conditions: ['production', 'module'],
       jsx: 'automatic',
       jsxImportSource,
       absWorkingDir: root,

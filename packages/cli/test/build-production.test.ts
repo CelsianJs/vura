@@ -6,6 +6,12 @@ import { tmpdir } from 'node:os';
 import { Window } from 'happy-dom';
 import { buildCommand } from '../src/commands/build.js';
 
+// A suggestion from What's development-only error catalogue. The production
+// build of what-core ships error codes and templates without suggestions or
+// code examples; the source build, which a bundle inlines unless it resolves
+// the `production` condition, ships the whole catalogue.
+const DEV_ONLY_ERROR_TEXT = 'An effect is writing to a signal it also reads';
+
 const tempRoots = new Set<string>();
 
 afterEach(() => {
@@ -49,7 +55,7 @@ export default function CounterProbe() {
 }
 
 describe('vura build production browser bundles', () => {
-  it('are minified and fold What dev mode away', async () => {
+  it('are minified, fold What dev mode away and leave out the development error catalogue', async () => {
     const { js } = await buildCounterApp();
 
     // Minified: no esbuild module path comments, local names mangled.
@@ -57,6 +63,7 @@ describe('vura build production browser bundles', () => {
     expect(js).not.toContain('function CounterProbe(');
     // `__WHAT_DEV__` was defined as false, so nothing reads the global.
     expect(js).not.toContain('__WHAT_DEV__');
+    expect(js).not.toContain(DEV_ONLY_ERROR_TEXT);
   }, 30_000);
 
   it('still mount and react to input', async () => {
@@ -87,5 +94,6 @@ describe('vura build production browser bundles', () => {
     expect(js).toMatch(/^\/\/ src\/pages\/counter\.tsx$/m);
     expect(js).toContain('function CounterProbe(');
     expect(js).not.toContain('__WHAT_DEV__');
+    expect(js).not.toContain(DEV_ONLY_ERROR_TEXT);
   }, 30_000);
 });
