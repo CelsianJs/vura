@@ -22,7 +22,19 @@ afterEach(() => {
   }
 });
 
-async function buildCounterApp(config?: string): Promise<{ root: string; js: string; html: string; bundlePath: string }> {
+const COUNTER_PAGE = `
+import { useSignal } from 'what-framework';
+export const page = { mode: 'client', title: 'Counter' };
+export default function CounterProbe() {
+  const count = useSignal(0);
+  return <main><output>{() => count()}</output><button onClick={() => count(count() + 1)}>+</button></main>;
+}
+`;
+
+async function buildCounterApp(
+  config?: string,
+  { page = COUNTER_PAGE, files = {} }: { page?: string; files?: Record<string, string> } = {},
+): Promise<{ root: string; js: string; html: string; bundlePath: string }> {
   const root = mkdtempSync(join(tmpdir(), 'vura-cli-build-production-'));
   tempRoots.add(root);
   mkdirSync(join(root, 'node_modules'));
@@ -30,14 +42,11 @@ async function buildCounterApp(config?: string): Promise<{ root: string; js: str
   mkdirSync(join(root, 'src', 'pages'), { recursive: true });
   writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
   if (config) writeFileSync(join(root, 'vura.config.js'), config);
-  writeFileSync(join(root, 'src', 'pages', 'counter.tsx'), `
-import { useSignal } from 'what-framework';
-export const page = { mode: 'client', title: 'Counter' };
-export default function CounterProbe() {
-  const count = useSignal(0);
-  return <main><output>{() => count()}</output><button onClick={() => count(count() + 1)}>+</button></main>;
-}
-`);
+  writeFileSync(join(root, 'src', 'pages', 'counter.tsx'), page);
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), content);
+  }
 
   const cwd = process.cwd();
   process.chdir(root);
@@ -66,6 +75,28 @@ describe('vura build production browser bundles', () => {
     // `__WHAT_DEV__` was defined as false, so nothing reads the global.
     expect(js).not.toContain('__WHAT_DEV__');
     expect(js).not.toContain(DEV_ONLY_ERROR_TEXT);
+  }, 30_000);
+
+  it('define __WHAT_DEV__ as false for every module, as What documents for production builds', async () => {
+    // A What-ecosystem library that reads the flag the way what-core's own
+    // source tier does. What's production export no longer reads it, but a
+    // library resolved through its source still does, and its dev branch has
+    // to fold away in a production bundle.
+    const devOnly = 'dev-only branch of a library';
+    const { js } = await buildCounterApp(undefined, {
+      files: {
+        'node_modules/dev-flag-lib/package.json': JSON.stringify({ name: 'dev-flag-lib', type: 'module', exports: './index.js' }),
+        'node_modules/dev-flag-lib/index.js': `/* global __WHAT_DEV__ */
+const __DEV__ = typeof __WHAT_DEV__ === 'boolean' ? __WHAT_DEV__ : true;
+export function label() { return __DEV__ ? '${devOnly}' : 'production'; }
+`,
+      },
+      page: COUNTER_PAGE.replace("import { useSignal } from 'what-framework';", "import { useSignal } from 'what-framework';\nimport { label } from 'dev-flag-lib';")
+        .replace('<main>', '<main title={label()}>'),
+    });
+
+    expect(js).toContain('production');
+    expect(js).not.toContain(devOnly);
   }, 30_000);
 
   it('still mount and react to input', async () => {
