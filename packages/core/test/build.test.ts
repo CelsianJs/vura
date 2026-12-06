@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { generateServerEntry, generateFunctionEntry } from '../src/build.js';
 import type { RouteManifest, ApiRoute, PageRoute } from '../src/manifest.js';
-import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -97,17 +97,6 @@ describe('generateServerEntry — thin wiring file structure', () => {
     let parseError: Error | null = null;
     try { new Function(wrapped); } catch (err) { parseError = err as Error; }
     expect(parseError, `Syntax error: ${parseError?.message}`).toBeNull();
-  });
-
-  it('writes thin source to a file without error', () => {
-    const entry = generateServerEntry(manifest, '/project');
-    const tmpDir = mkdtempSync(join(tmpdir(), 'vura-build-test-'));
-    try {
-      writeFileSync(join(tmpDir, 'entry.source.mjs'), entry);
-      expect(true).toBe(true);
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
   });
 
   it('does NOT contain old inline codegen patterns (thin, not fat)', () => {
