@@ -7,6 +7,7 @@
 
 import { buildManifest } from '@celsian/vura-core';
 import { loadConfig } from '../config-loader.js';
+import { plural } from '../plural.js';
 
 export async function manifestCommand(args: string[]): Promise<void> {
   const projectRoot = process.cwd();
@@ -39,7 +40,7 @@ export async function manifestCommand(args: string[]): Promise<void> {
     console.log('  No pages found in src/pages/\n');
   }
 
-  console.log(`  Total: ${manifest.api.length} API routes, ${manifest.pages.length} pages`);
+  console.log(`  Total: ${plural(manifest.api.length, 'API route')}, ${plural(manifest.pages.length, 'page')}`);
   console.log(`  Timestamp: ${manifest.timestamp}\n`);
 
   // JSON output if --json flag

@@ -22,6 +22,7 @@ import { join as pathJoin, resolve as pathResolve, relative, sep } from 'node:pa
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from '../config-loader.js';
 import { clientEntriesPlugin, clientEntryPoint, clientEntryText, layoutSpecifiers } from './client-entries.js';
+import { plural } from '../plural.js';
 
 /**
  * Remove hashed page bundles that this build did not emit.
@@ -228,8 +229,8 @@ export async function buildCommand(_args: string[]): Promise<void> {
   const hotCount = manifest.api.filter(r => r.kind === 'hot').length;
   const taskCount = manifest.api.filter(r => r.kind === 'task').length;
 
-  console.log(`  Found ${manifest.api.length} API routes (${serverlessCount} serverless, ${hotCount} hot, ${taskCount} task)`);
-  console.log(`  Found ${manifest.pages.length} pages`);
+  console.log(`  Found ${plural(manifest.api.length, 'API route')} (${serverlessCount} serverless, ${hotCount} hot, ${taskCount} task)`);
+  console.log(`  Found ${plural(manifest.pages.length, 'page')}`);
 
   // Shared esbuild helpers
   const { build: esbuild } = await import('esbuild');
@@ -392,7 +393,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
   const clientScripts: Record<string, string> = {};
   const clientPreloads: Record<string, string[]> = {};
   if (browserPages.length > 0) {
-    console.log(`  Bundling ${browserPages.length} browser page entries...`);
+    console.log(`  Bundling ${plural(browserPages.length, 'browser page entry', 'browser page entries')}...`);
     const clientPagesDir = join(root, 'dist', 'static', '_then', 'pages');
     await mkdir(clientPagesDir, { recursive: true });
     // Every bundle this build writes. Anything else under the directory is a
@@ -541,7 +542,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
   // 3. Render build-time pages (static, client shells, and hybrid prerendered HTML)
   const staticPages = manifest.pages.filter(p => p.mode !== 'server');
   if (staticPages.length > 0) {
-    console.log(`  Rendering ${staticPages.length} build-time pages...`);
+    console.log(`  Rendering ${plural(staticPages.length, 'build-time page')}...`);
 
     const tmpDir = join(root, 'dist', '.page-tmp');
     await mkdir(tmpDir, { recursive: true });
@@ -679,9 +680,9 @@ export async function buildCommand(_args: string[]): Promise<void> {
   if (precompressed.value > 0) console.log(`  Precompressed static assets (${precompressed.value} brotli and gzip files)`);
 
   console.log(`  Server entry: ${result.serverEntry}`);
-  console.log(`  Functions: ${result.functions.length} serverless bundles`);
+  console.log(`  Functions: ${plural(result.functions.length, 'serverless bundle')}`);
   if (result.taskEntries.length > 0) {
-    console.log(`  Tasks: ${result.taskEntries.length} task entries`);
+    console.log(`  Tasks: ${plural(result.taskEntries.length, 'task entry', 'task entries')}`);
   }
 
   if (config.adapter) {

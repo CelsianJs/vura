@@ -41,7 +41,14 @@ try {
     if (!Number.isInteger(limit) || limit <= 0) {
       throw new Error(`${packageJson.name} is missing a positive packed-size limit in scripts/package-size-limits.json`);
     }
-    const { bytes } = pnpmPack(pkg, tmp);
+    const { tarball, bytes } = pnpmPack(pkg, tmp);
+    // A declaration map points editors at src/, which is not published, so
+    // go-to-definition lands on a missing file. Source maps stay: they still
+    // put TypeScript line numbers in stack traces.
+    const declarationMaps = run('tar', ['-tzf', tarball]).stdout.split(/\r?\n/).filter((file) => file.endsWith('.d.ts.map'));
+    if (declarationMaps.length > 0) {
+      throw new Error(`${packageJson.name} packs ${declarationMaps.length} declaration maps (${declarationMaps[0]}), which point at an unpublished src/. Add "!dist/**/*.d.ts.map" to its files.`);
+    }
     if (bytes > limit) {
       throw new Error(`${packageJson.name} packed tarball is ${bytes} bytes, over limit ${limit} bytes`);
     }
