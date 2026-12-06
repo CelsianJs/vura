@@ -15,6 +15,7 @@
  * not depend on how the call was batched.
  */
 import { join, relative, resolve } from 'node:path';
+import type { Plugin } from 'esbuild';
 
 /** The module name of a generated browser entry, as esbuild prints it into the bundle. */
 export const CLIENT_ENTRY_FILENAME = '__vura-client-entry__.js';
@@ -40,11 +41,11 @@ export function layoutSpecifiers(page: { filePath: string; layouts?: string[] },
 /** The esbuild entry point for `entries[index]`. */
 export const clientEntryPoint = (index: number): string => `vura-client-entry:${index}`;
 
-export function clientEntriesPlugin(entries: readonly ClientEntry[]) {
+export function clientEntriesPlugin(entries: readonly ClientEntry[]): Plugin {
   return {
     name: 'vura-client-entries',
-    setup(build: any) {
-      build.onResolve({ filter: /^vura-client-entry:\d+$/ }, (args: any) => {
+    setup(build) {
+      build.onResolve({ filter: /^vura-client-entry:\d+$/ }, (args) => {
         const index = Number(args.path.slice('vura-client-entry:'.length));
         return {
           path: join(entries[index]!.resolveDir, CLIENT_ENTRY_FILENAME),
@@ -52,7 +53,7 @@ export function clientEntriesPlugin(entries: readonly ClientEntry[]) {
           pluginData: { vuraClientEntry: index },
         };
       });
-      build.onLoad({ filter: /__vura-client-entry__\.js$/ }, (args: any) => {
+      build.onLoad({ filter: /__vura-client-entry__\.js$/ }, (args) => {
         const index = args.pluginData?.vuraClientEntry;
         if (typeof index !== 'number') return undefined;
         return { contents: entries[index]!.contents, resolveDir: entries[index]!.resolveDir, loader: 'js' };

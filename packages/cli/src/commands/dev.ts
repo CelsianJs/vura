@@ -56,6 +56,7 @@ import type {
   LocalChildDispatch,
   StepRecord,
   MiddlewareModule,
+  RuntimePage,
 } from '@celsian/vura-core';
 
 interface DevOptions {
@@ -185,9 +186,10 @@ export async function devCommand(args: string[]): Promise<void> {
 
     // Print route table
     printRouteTable(manifest);
-  } catch (err: any) {
+  } catch (err) {
     // Vite not available — fall back to standalone Node server
-    if (err.code === 'ERR_MODULE_NOT_FOUND' || err.message?.includes('Cannot find')) {
+    const { code, message } = err as NodeJS.ErrnoException;
+    if (code === 'ERR_MODULE_NOT_FOUND' || message?.includes('Cannot find')) {
       console.log('  Vite not found, starting standalone dev server...\n');
       await startStandaloneServer(manifest, opts);
       // Keep the dev process alive until the user interrupts it.
@@ -411,7 +413,7 @@ export async function startStandaloneServer(
     // Inject a dev-only onError hook (appended after any user hooks) that prints
     // handler errors to the terminal via reportError so they aren't swallowed by
     // celsian's logger:false + 500 JSON response.
-    const devErrorHook = (err: unknown, req: any, _reply: any) => {
+    const devErrorHook = (err: unknown, req: { url?: string; raw?: { url?: string } } | undefined) => {
       const path: string = req?.url ?? req?.raw?.url ?? '(unknown path)';
       const error = err instanceof Error ? err : new Error(String(err));
       reportError(error, { method: 'handler', path }, logger);
@@ -706,10 +708,11 @@ export async function startStandaloneServer(
         const envelope = buildTaskEnvelope(taskName, runResult);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ...envelope, status: runResult.status, ...(runResult.error !== undefined ? { error: runResult.error } : {}) }));
-      } catch (err: any) {
-        reportError(err instanceof Error ? err : new Error(String(err.message)), { method, path: url.pathname, requestId: reqCtx.requestId }, logger);
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        reportError(error, { method, path: url.pathname, requestId: reqCtx.requestId }, logger);
         res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: err.message }));
+        res.end(JSON.stringify({ error: error.message }));
       }
       return;
     }
@@ -747,7 +750,7 @@ export async function startStandaloneServer(
           // 404s from the handler. The pre-check above guarantees the route exists.
           await writeWebResponse(res, webRes);
           return;
-        } catch (err: any) {
+        } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method, path: url.pathname, requestId: reqCtx.requestId }, logger);
           if (!res.writableEnded) {
@@ -771,7 +774,7 @@ export async function startStandaloneServer(
           const code = await bundleBrowserPage(target, requestBundles);
           res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
           res.end(code);
-        } catch (err: any) {
+        } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method: 'GET', path: url.pathname, requestId: reqCtx.requestId }, logger);
           if (!res.writableEnded) {
@@ -829,14 +832,16 @@ export async function startStandaloneServer(
               layoutModules.push(await loadHandlerCached(layoutPath, requestModules));
             }
 
-            const runtimePage = {
+            const runtimePage: RuntimePage = {
               ...pageMatch.page,
               // Dev renders every non-client page per request: there is no
               // build output to serve, and no ISR cache in front of it.
               mode: 'server' as const,
               config: { ...(pageMatch.page.config ?? {}), revalidate: undefined },
-              module: mod,
-              layoutModules,
+              // Bundled page and layout modules, imported at run time: their
+              // shape is the page contract, which buildManifest checked.
+              module: mod as RuntimePage['module'],
+              layoutModules: layoutModules as RuntimePage['layoutModules'],
             };
 
             const webReq = new Request(url.toString(), {
@@ -848,11 +853,11 @@ export async function startStandaloneServer(
             // through the same helper and the same response writer. A dev
             // server that renders a streamed page as a string would hide
             // exactly the bugs streaming introduces.
-            if (isStreamingPage(runtimePage as any)) {
+            if (isStreamingPage(runtimePage)) {
               let streamed = await devStreamRouteFor(pageMatch.page, reloadScript)({
                 path: url.pathname,
                 query: Object.fromEntries(url.searchParams.entries()),
-                route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage as any },
+                route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage },
                 params: pageMatch.params,
                 request: webReq,
               });
@@ -870,7 +875,7 @@ export async function startStandaloneServer(
               path: url.pathname,
               query: Object.fromEntries(url.searchParams.entries()),
               config: { mode: 'server' as const },
-              route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage as any },
+              route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage },
               params: pageMatch.params,
               request: webReq,
             });
@@ -883,13 +888,13 @@ export async function startStandaloneServer(
             res.end(method === 'HEAD' ? '' : result.status >= 400 ? withReloadClient(result.html, reloadScript) : result.html);
             return;
           }
-        } catch (err: any) {
+        } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method: 'GET', path: url.pathname, requestId: reqCtx.requestId }, logger);
-          log.error(`page render error ${url.pathname}`, { error: err.message });
+          log.error(`page render error ${url.pathname}`, { error: error.message });
           if (!res.writableEnded) {
             res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
-            res.end(method === 'HEAD' ? '' : devErrorDocument(`<h1>500 — Server Error</h1><pre>${escapeHtml(err.message)}</pre>`, reloadScript));
+            res.end(method === 'HEAD' ? '' : devErrorDocument(`<h1>500 — Server Error</h1><pre>${escapeHtml(error.message)}</pre>`, reloadScript));
           }
           return;
         }
