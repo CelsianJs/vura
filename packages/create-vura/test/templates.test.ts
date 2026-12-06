@@ -133,6 +133,12 @@ describe('create-vura templates', () => {
     expect(starterText).not.toContain('celsian.dev');
   });
 
+  it('imports defineConfig from the config subpath, so vura build does not load the server runtime', () => {
+    const config = getFiles('demo-app')['vura.config.js'];
+    expect(config).toContain("import { defineConfig } from '@celsian/vura-core/config';");
+    expect(config).not.toContain("from '@celsian/vura-core';");
+  });
+
   it('includes the hot-route chat example with --hot', () => {
     expect(getFiles('demo-app')).not.toHaveProperty('src/api/chat.ts');
     const files = getFiles('demo-app', { hot: true });

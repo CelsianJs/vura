@@ -4,12 +4,14 @@ Complete reference for `vura.config.ts`. Defaults shown are what you get with no
 
 ```ts
 // vura.config.ts
-import { defineConfig } from '@celsian/vura-core';
+import { defineConfig } from '@celsian/vura-core/config';
 
 export default defineConfig({
   // all fields are optional
 });
 ```
+
+`@celsian/vura-core/config` exports `defineConfig` and the config types alone. Importing `defineConfig` from `@celsian/vura-core` works too, but the package root also loads the server runtime, which makes every `vura build` load about 140 more modules. `vura build` reads the config before it does anything else, so that cost lands on every build.
 
 ## Top-level keys
 

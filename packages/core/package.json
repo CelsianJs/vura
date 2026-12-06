@@ -15,6 +15,11 @@
       "import": "./dist/build-api.js",
       "default": "./dist/build-api.js"
     },
+    "./config": {
+      "types": "./dist/config-api.d.ts",
+      "import": "./dist/config-api.js",
+      "default": "./dist/config-api.js"
+    },
     "./client": {
       "types": "./dist/client.d.ts",
       "import": "./dist/client.js",

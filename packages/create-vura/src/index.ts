@@ -272,7 +272,7 @@ function getBaseFiles(projectName: string): Record<string, string> {
       2
     ) + '\n',
 
-    'vura.config.js': `import { defineConfig } from '@celsian/vura-core';
+    'vura.config.js': `import { defineConfig } from '@celsian/vura-core/config';
 
 export default defineConfig({});
 `,

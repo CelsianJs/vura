@@ -8,7 +8,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -39,8 +39,13 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 let runs = 0;
 
-function vura(args: string[]) {
+function vura(args: string[], config?: string) {
   const cwd = mkdtempSync(join(dir, 'project-'));
+  if (config !== undefined) {
+    mkdirSync(join(cwd, 'node_modules', '@celsian'), { recursive: true });
+    symlinkSync(fileURLToPath(new URL('../../core', import.meta.url)), join(cwd, 'node_modules', '@celsian', 'vura-core'), 'junction');
+    writeFileSync(join(cwd, 'vura.config.js'), config);
+  }
   const log = join(dir, `modules-${++runs}.log`);
   const result = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'register.mjs')).href, BIN, ...args], {
     cwd,
@@ -145,5 +150,22 @@ describe('vura build', () => {
     expect(modules.filter((url) => CORE_DIST.test(url)).length).toBeGreaterThan(0);
     expect(modules.filter((url) => CORE_DIST.test(url) && url.endsWith('/dist/index.js'))).toEqual([]);
     expect(modules.filter((url) => /\/(@celsian\/core|jose|what-isr)\//.test(url))).toEqual([]);
+  });
+
+  const rootIndex = (modules: string[]) => modules.filter((url) => CORE_DIST.test(url) && url.endsWith('/dist/index.js'));
+
+  it('a config that imports defineConfig from @celsian/vura-core/config, as the scaffold writes it, keeps the server runtime out', () => {
+    const { code, stdout, modules } = vura(['build'], `import { defineConfig } from '@celsian/vura-core/config';\n\nexport default defineConfig({});\n`);
+    expect(code).toBe(0);
+    expect(stdout).toContain('Build complete');
+    expect(modules.some((url) => url.endsWith('/dist/config-api.js'))).toBe(true);
+    expect(rootIndex(modules)).toEqual([]);
+  });
+
+  it('a config that imports the package root still builds, and loads it', () => {
+    const { code, stdout, modules } = vura(['build'], `import { defineConfig } from '@celsian/vura-core';\n\nexport default defineConfig({});\n`);
+    expect(code).toBe(0);
+    expect(stdout).toContain('Build complete');
+    expect(rootIndex(modules)).toHaveLength(1);
   });
 });

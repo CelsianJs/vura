@@ -44,7 +44,7 @@ Every \`vura\` command takes \`--help\` for its flags, and exits 1 on a flag it 
 
 ## Layout
 
-- \`vura.config.js\`: project config (\`defineConfig\` from \`@celsian/vura-core\`).
+- \`vura.config.js\`: project config (\`defineConfig\` from \`@celsian/vura-core/config\`).
 - \`src/pages/index.tsx\`, \`src/pages/about.tsx\`: static pages.
 - \`src/pages/dashboard.tsx\`: client page that calls \`/api/hello\` with \`useFetch\`.
 - \`src/styles.ts\`: the stylesheet every page passes in \`page.styles\`.

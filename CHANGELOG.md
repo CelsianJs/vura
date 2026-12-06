@@ -28,6 +28,7 @@ Upgrade all nine Vura JavaScript packages together. What Framework, core, compil
 - `vura dev` picks the same page as the production server when several match a URL. It used to take the first in directory order, so `src/pages/items/[id].tsx` answered `/items/item-03` even when `item-03.tsx` exists. Routes now rank concrete first, then dynamic, then catch-all, as What's router ranks production pages. The production server also no longer lets a streaming `[id]` page take a URL that a concrete page owns.
 - `vura` loads a command's code only when that command runs. `vura --help`, a command's `--help`, and an unknown command or flag load none of it: `vura --help` loads 6 modules instead of 234. `vura toString`, `vura constructor` and other names inherited from `Object.prototype` are now unknown commands that exit 1.
 - `@celsian/vura-core/build` exports the functions `vura build` calls, without the server runtime that the package root also loads (Celsian, JWT verification, ISR). `vura build` imports it, so a project whose `vura.config` does not import the package root builds without loading about 140 modules.
+- `@celsian/vura-core/config` exports `defineConfig` and the config types alone, and `create-vura` now writes `vura.config.js` with it. With the two changes above, `vura build` of a new app loads 93 modules instead of 246. An existing app gets the same by importing `defineConfig` from `@celsian/vura-core/config`; the package root import keeps working.
 
 ## 0.9.0 - 2026-10-13
 
