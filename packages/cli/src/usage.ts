@@ -71,7 +71,7 @@ export const USAGE: Record<string, CommandUsage> = {
   manifest: {
     summary: 'Print the route manifest (debug)',
     usage: ['vura manifest [--json]'],
-    flags: [{ name: '--json', description: 'Also print the manifest as JSON' }],
+    flags: [{ name: '--json', description: 'Print the manifest as JSON instead of a table' }],
   },
   routes: {
     summary: 'Inspect runtime placement without mutating infrastructure',

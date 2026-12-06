@@ -184,7 +184,7 @@ vura manifest [--json]
 
 | Flag | Effect |
 |---|---|
-| `--json` | Also print the whole route manifest as JSON, after the table. |
+| `--json` | Print the whole route manifest as JSON instead of the table, and nothing else, so it can be piped. |
 
 Reads the source files, like `vura routes inspect`; nothing is built.
 
