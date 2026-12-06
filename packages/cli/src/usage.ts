@@ -83,6 +83,11 @@ export const USAGE: Record<string, CommandUsage> = {
     usage: ['vura runtime advise [--json]'],
     flags: [{ name: '--json', description: 'Print JSON instead of a table' }],
   },
+  mcp: {
+    summary: 'Serve the project to coding agents over MCP (stdio)',
+    usage: ['vura mcp'],
+    flags: [],
+  },
   tasks: {
     summary: 'List and run task routes',
     usage: ['vura tasks list', "vura tasks run <name> [--input '<json>']"],

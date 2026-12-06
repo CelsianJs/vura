@@ -24,6 +24,7 @@ const COMMANDS: Record<string, () => Promise<Handler>> = {
   login: async () => (await import('./commands/login.js')).loginCommand,
   teams: async () => (await import('./commands/teams.js')).teamsCommand,
   projects: async () => (await import('./commands/projects.js')).projectsCommand,
+  mcp: async () => (await import('./commands/mcp.js')).mcpCommand,
 };
 
 export async function run(args: string[]): Promise<void> {

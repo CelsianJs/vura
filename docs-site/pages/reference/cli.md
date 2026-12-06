@@ -281,6 +281,32 @@ The first advisor pass is manifest-only:
 
 ---
 
+## `vura mcp`
+
+Serves the project to a coding agent over the [Model Context Protocol](https://modelcontextprotocol.io), on stdin and stdout. Start it from the project root, or register it with your agent as a stdio server whose command is `npx vura mcp`:
+
+```json
+{
+  "mcpServers": {
+    "vura": { "command": "npx", "args": ["vura", "mcp"] }
+  }
+}
+```
+
+That is the `.mcp.json` format Claude Code and Cursor read. With the Claude Code CLI: `claude mcp add vura -- npx vura mcp`.
+
+| Tool | Runs | Returns |
+|---|---|---|
+| `vura_manifest` | `vura manifest --json` | Pages with their modes, API routes with methods and compute class, layouts, middleware, tasks |
+| `vura_routes_inspect` | `vura routes inspect --json` | Where each route runs and why |
+| `vura_runtime_advise` | `vura runtime advise --json` | Placement recommendations |
+| `vura_build` | `vura build` | The build output, marked as an error when the build fails |
+| `vura_help` | `vura <command> --help` | Usage and flags for one command (`command` argument), or all commands |
+
+`vura_build` writes `dist/`. Every other tool only reads, and each says so in its MCP annotations. The JSON tools return the command's JSON both as text and as structured content. Each tool runs the CLI in a child process, so nothing a command logs reaches the protocol stream. The server stops when its input closes.
+
+---
+
 ## `vura login`
 
 Authenticate the CLI against the Vura Platform (see `vura deploy` below). Credentials are written to `~/.vura/credentials` at mode `0600`, the same file every other platform-aware command reads.
