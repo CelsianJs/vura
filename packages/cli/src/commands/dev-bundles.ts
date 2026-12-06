@@ -12,6 +12,7 @@
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { generateClientPageEntry, vuraActionsStubPlugin, vuraBrowserResolvePlugin } from '@celsian/vura-core';
 import type { PageRoute } from '@celsian/vura-core';
+import type { BuildContext, BuildResult } from 'esbuild';
 import { clientEntriesPlugin, clientEntryPoint, clientEntryText } from './client-entries.js';
 import { SERVER_EXTERNALS, devJsxImportSource } from './shared.js';
 
@@ -22,6 +23,19 @@ export interface DevBundle {
 }
 
 const isJsx = (filePath: string) => filePath.endsWith('.tsx') || filePath.endsWith('.jsx');
+
+/** Builds kept alive for reuse. Each holds its inputs' parsed sources. */
+const MAX_CONTEXTS = 8;
+
+export interface DevBuildOptions {
+  /**
+   * Keep the esbuild context for the next build of the same entries, so
+   * esbuild parses again only the files that changed. Calls that keep a
+   * context must not overlap: the dev server makes them only from its
+   * serialized rescan.
+   */
+  keep?: boolean;
+}
 
 export function createDevBundler(projectRoot: string) {
   const outdir = join(projectRoot, 'node_modules', '.then-dev-cache', 'out');
@@ -34,9 +48,29 @@ export function createDevBundler(projectRoot: string) {
     return path !== undefined && isAbsolute(path) ? metaKey(path) : key;
   };
 
-  async function run(options: Record<string, unknown>, names: string[]): Promise<DevBundle[]> {
-    const { build } = await import('esbuild');
-    const result = await build({ ...options, write: false, metafile: true, absWorkingDir: projectRoot, outdir });
+  const contexts = new Map<string, Promise<BuildContext>>();
+
+  async function run(options: Record<string, unknown>, names: string[], keepKey?: string): Promise<DevBundle[]> {
+    const esbuild = await import('esbuild');
+    const full = { ...options, write: false, metafile: true, absWorkingDir: projectRoot, outdir } as const;
+    let result: BuildResult;
+    if (keepKey === undefined) {
+      result = await esbuild.build(full);
+    } else {
+      // Least recently used first: re-insert on use, dispose from the front.
+      const context = contexts.get(keepKey) ?? esbuild.context(full);
+      contexts.delete(keepKey);
+      contexts.set(keepKey, context);
+      for (const [key, old] of contexts) {
+        if (contexts.size <= MAX_CONTEXTS) break;
+        contexts.delete(key);
+        void old.then((ctx) => ctx.dispose(), () => {});
+      }
+      result = await context.then(
+        (ctx) => ctx.rebuild(),
+        (err) => { contexts.delete(keepKey); throw err; },
+      );
+    }
     const texts = new Map(result.outputFiles!.map((file) => [file.path, file.text]));
     return names.map((name) => {
       const file = join(outdir, name);
@@ -52,7 +86,7 @@ export function createDevBundler(projectRoot: string) {
    * the JSX options and the rest do not, as each did when bundled alone, so
    * that is one call for each group.
    */
-  async function server(filePaths: readonly string[]): Promise<Map<string, DevBundle>> {
+  async function server(filePaths: readonly string[], { keep = false }: DevBuildOptions = {}): Promise<Map<string, DevBundle>> {
     const unique = [...new Set(filePaths)];
     const groups = [unique.filter(isJsx), unique.filter((filePath) => !isJsx(filePath))];
     const jsxImportSource = await devJsxImportSource();
@@ -60,8 +94,9 @@ export function createDevBundler(projectRoot: string) {
     for (const [groupIndex, group] of groups.entries()) {
       if (group.length === 0) continue;
       const names = group.map((_, index) => `s${groupIndex}-${index}.mjs`);
+      const entryPoints = group.map((filePath, index) => ({ in: resolve(projectRoot, filePath), out: names[index]!.slice(0, -4) }));
       const built = await run({
-        entryPoints: group.map((filePath, index) => ({ in: resolve(projectRoot, filePath), out: names[index]!.slice(0, -4) })),
+        entryPoints,
         outExtension: { '.js': '.mjs' },
         bundle: true,
         format: 'esm',
@@ -69,7 +104,7 @@ export function createDevBundler(projectRoot: string) {
         platform: 'node',
         external: SERVER_EXTERNALS,
         ...(groupIndex === 0 ? { jsx: 'automatic', jsxImportSource } : {}),
-      }, names);
+      }, names, keep ? JSON.stringify(['server', groupIndex, group]) : undefined);
       group.forEach((filePath, index) => bundles.set(filePath, built[index]!));
     }
     return bundles;
@@ -80,7 +115,7 @@ export function createDevBundler(projectRoot: string) {
    * wraps the page in the layouts the dev renderer wraps it in, so hydration
    * walks the tree that is actually in the document.
    */
-  async function browser(pages: readonly PageRoute[]): Promise<Map<string, DevBundle>> {
+  async function browser(pages: readonly PageRoute[], { keep = false }: DevBuildOptions = {}): Promise<Map<string, DevBundle>> {
     if (pages.length === 0) return new Map();
     const entries = pages.map((page) => {
       const absPath = resolve(projectRoot, page.filePath);
@@ -113,7 +148,7 @@ export function createDevBundler(projectRoot: string) {
         vuraActionsStubPlugin({ projectRoot }),
       ],
       nodePaths: [join(projectRoot, 'node_modules')],
-    }, names);
+    }, names, keep ? JSON.stringify(['browser', entries]) : undefined);
     return new Map(pages.map((page, index) => [
       page.filePath,
       { text: clientEntryText(built[index]!.text, index), inputs: built[index]!.inputs },
@@ -129,7 +164,14 @@ export function createDevBundler(projectRoot: string) {
     });
   }
 
-  return { server, browser };
+  /** Dispose every kept esbuild context. */
+  async function dispose(): Promise<void> {
+    const kept = [...contexts.values()];
+    contexts.clear();
+    await Promise.all(kept.map((context) => context.then((ctx) => ctx.dispose(), () => {})));
+  }
+
+  return { server, browser, dispose };
 }
 
 export type DevBundler = ReturnType<typeof createDevBundler>;

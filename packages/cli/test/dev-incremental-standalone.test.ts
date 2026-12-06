@@ -1,8 +1,9 @@
 /**
  * What the standalone dev server rebuilds after a save, counted at esbuild.
  *
- * Every esbuild.build() call is recorded with its entry points, so a test can
- * say how many calls a rescan made and which modules they bundled.
+ * Every esbuild.build() call and every rebuild() of a context is recorded with
+ * its entry points, so a test can say how many builds a rescan ran and which
+ * modules they bundled.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
@@ -10,7 +11,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { esbuildCalls } = vi.hoisted(() => ({ esbuildCalls: [] as any[] }));
+const { esbuildCalls, contexts } = vi.hoisted(() => ({
+  esbuildCalls: [] as any[],
+  contexts: [] as Array<{ options: any; rebuilds: number; disposed: boolean }>,
+}));
 vi.mock('esbuild', async (importOriginal) => {
   const real = await importOriginal<typeof import('esbuild')>();
   return {
@@ -18,6 +22,22 @@ vi.mock('esbuild', async (importOriginal) => {
     build: (options: any) => {
       esbuildCalls.push(options);
       return real.build(options);
+    },
+    context: async (options: any) => {
+      const ctx = await real.context(options);
+      const record = { options, rebuilds: 0, disposed: false };
+      contexts.push(record);
+      return {
+        rebuild: () => {
+          record.rebuilds++;
+          esbuildCalls.push(options);
+          return ctx.rebuild();
+        },
+        dispose: () => {
+          record.disposed = true;
+          return ctx.dispose();
+        },
+      };
     },
   };
 });
@@ -209,6 +229,25 @@ describe('standalone dev rebuild', () => {
     for (let i = 0; i < 80 && !bundledSince(start).flat().includes('vura-client-entry:0'); i++) await sleep(100);
     // The server bundles inline the action; the browser bundle's stub is generated from it.
     expect(bundledSince(start).flat().sort()).toEqual(['src/actions/greet.ts', 'src/pages/hybrid/h0.tsx', 'vura-client-entry:0']);
+  });
+
+  it('reuses one esbuild context per entry set across saves and disposes them on close', async () => {
+    const base = await boot(appFiles(2));
+    await loadAll(base, 2);
+    const first = contexts.length;
+    for (const version of ['v2', 'v3', 'v4']) {
+      await put('src/pages/hybrid/h0.tsx', `export const page = { mode: 'hybrid' };\nexport default function Page() { return <main>hybrid-0-${version}</main>; }`);
+      await waitFor(`${base}/_then/pages/hybrid/h0.js`, `hybrid-0-${version}`);
+      expect(await (await fetch(`${base}/hybrid/h0`)).text()).toContain(`hybrid-0-${version}`);
+    }
+    // One context for the page's server bundle, one for its browser bundle.
+    const created = contexts.slice(first);
+    expect(created).toHaveLength(2);
+    expect(created.map((ctx) => ctx.rebuilds)).toEqual([3, 3]);
+    expect(created.some((ctx) => ctx.disposed)).toBe(false);
+    await srv!.close();
+    srv = undefined;
+    expect(created.every((ctx) => ctx.disposed)).toBe(true);
   });
 
   it('does nothing for a save to a file no loaded bundle imports', async () => {

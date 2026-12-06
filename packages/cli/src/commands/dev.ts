@@ -15,7 +15,7 @@
 
 import { renderToString as builtinRenderToString } from 'what-framework/server';
 import { importBundle } from './shared.js';
-import { createDevBundler, type DevBundle } from './dev-bundles.js';
+import { createDevBundler, type DevBuildOptions, type DevBundle } from './dev-bundles.js';
 import { changedFiles, createStandaloneReload, sourceSnapshot, watchStandaloneSource } from './standalone-reload.js';
 import {
   buildManifest,
@@ -269,10 +269,10 @@ export async function startStandaloneServer(
    * Bundle every module not yet in `cache` in one batch, then import them in
    * the order given, so module side effects run in the order they always did.
    */
-  async function preloadModules(filePaths: readonly string[], cache: ModuleCache): Promise<void> {
+  async function preloadModules(filePaths: readonly string[], cache: ModuleCache, build: DevBuildOptions = {}): Promise<void> {
     const missing = [...new Set(filePaths)].filter((filePath) => !cache.modules.has(filePath));
     if (missing.length === 0) return;
-    const built = await bundler.server(missing);
+    const built = await bundler.server(missing, build);
     for (const filePath of missing) {
       await (cache.modules.get(filePath) ?? cacheImport(filePath, cache, Promise.resolve(built.get(filePath)!)));
     }
@@ -466,8 +466,8 @@ export async function startStandaloneServer(
   const newBrowserBundles = (): BrowserBundles => ({ text: new Map(), inputs: new Map() });
   let browserBundleCache = newBrowserBundles();
 
-  async function bundleBrowserPages(pages: readonly PageRoute[], cache: BrowserBundles): Promise<void> {
-    const built = await bundler.browser(pages.filter((page) => !cache.text.has(page.filePath)));
+  async function bundleBrowserPages(pages: readonly PageRoute[], cache: BrowserBundles, build: DevBuildOptions = {}): Promise<void> {
+    const built = await bundler.browser(pages.filter((page) => !cache.text.has(page.filePath)), build);
     for (const [filePath, bundle] of built) {
       cache.text.set(filePath, bundle.text);
       cache.inputs.set(filePath, bundle.inputs);
@@ -996,12 +996,12 @@ export async function startStandaloneServer(
           committedSource = source;
           return;
         }
-        await preloadModules(rebuildServer, nextModules);
-        await bundleBrowserPages(rebuildBrowser, nextBundles);
+        await preloadModules(rebuildServer, nextModules, { keep: true });
+        await bundleBrowserPages(rebuildBrowser, nextBundles, { keep: true });
       } else {
         // A route was added, removed or reconfigured: rebuild everything.
-        await preloadModules(serverEntries, nextModules);
-        await bundleBrowserPages(browserPages, nextBundles);
+        await preloadModules(serverEntries, nextModules, { keep: true });
+        await bundleBrowserPages(browserPages, nextBundles, { keep: true });
       }
       const next = await buildStandaloneApiApp(nextManifest, nextModules);
       if (nextManifest.middleware && nextModules.modules.has(nextManifest.middleware)) {
@@ -1061,6 +1061,7 @@ export async function startStandaloneServer(
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await rescanPromise;
+      await bundler.dispose();
     })();
   }
   const onSigint = (): void => { void close().then(() => process.exit(0)); };
