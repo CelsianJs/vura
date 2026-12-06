@@ -5,7 +5,7 @@
  * with project configuration and deployment providers.
  */
 
-import { commandHelp, globalHelp, unknownFlag } from './usage.js';
+import { commandHelp, globalHelp, subcommandProblem, unknownFlag } from './usage.js';
 
 type Handler = (args: string[]) => Promise<void>;
 
@@ -46,9 +46,10 @@ export async function run(args: string[]): Promise<void> {
     return;
   }
 
-  const problem = unknownFlag(command, args.slice(1));
+  const subcommand = subcommandProblem(command, args.slice(1));
+  const problem = subcommand ?? unknownFlag(command, args.slice(1));
   if (problem) {
-    console.error(`  ${problem}\n  Run \`vura ${command} --help\` for its flags.`);
+    console.error(`  ${problem}\n  Run \`vura ${command} --help\` for its ${subcommand ? 'usage' : 'flags'}.`);
     process.exit(1);
   }
 

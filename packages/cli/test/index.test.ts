@@ -2,15 +2,20 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const { deployCommand } = vi.hoisted(() => ({ deployCommand: vi.fn(async () => undefined) }));
+const { deployCommand, teamsCommand } = vi.hoisted(() => ({
+  deployCommand: vi.fn(async () => undefined),
+  teamsCommand: vi.fn(async () => undefined),
+}));
 
 vi.mock('../src/commands/deploy.js', () => ({ deployCommand }));
+vi.mock('../src/commands/teams.js', () => ({ teamsCommand }));
 
 import { run } from '../src/index.js';
-import { USAGE } from '../src/usage.js';
+import { USAGE, subcommandProblem, subcommands } from '../src/usage.js';
 
 afterEach(() => {
   deployCommand.mockClear();
+  teamsCommand.mockClear();
   vi.restoreAllMocks();
 });
 
@@ -100,5 +105,56 @@ describe('unknown flags', () => {
   it('accepts every documented flag, and skips the value after one that takes a value', async () => {
     await run(['deploy', '--prod', '--token', '--looks-like-a-flag', '--api-url', 'http://127.0.0.1:1', '--project-id', 'p1']);
     expect(deployCommand).toHaveBeenCalledWith(['--prod', '--token', '--looks-like-a-flag', '--api-url', 'http://127.0.0.1:1', '--project-id', 'p1']);
+  });
+});
+
+describe('subcommands', () => {
+  function runExpectingExit(args: string[]) {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    return run(args).then(
+      () => ({ exited: null as string | null, stderr: error.mock.calls.flat().join('\n') }),
+      (err: Error) => ({ exited: err.message, stderr: error.mock.calls.flat().join('\n') }),
+    );
+  }
+
+  it('reads each command\'s subcommands from its usage lines', () => {
+    expect(subcommands('teams')).toEqual(['list', 'create']);
+    expect(subcommands('routes')).toEqual(['inspect']);
+    expect(subcommands('tasks')).toEqual(['list', 'run']);
+    expect(subcommands('dev')).toEqual([]);
+    expect(subcommands('mcp' in USAGE ? 'mcp' : 'build')).toEqual([]);
+  });
+
+  it('accepts every subcommand the usage table lists', () => {
+    for (const command of Object.keys(USAGE)) {
+      for (const sub of subcommands(command)) expect(subcommandProblem(command, [sub]), `${command} ${sub}`).toBeNull();
+      if (subcommands(command).length === 0) expect(subcommandProblem(command, []), command).toBeNull();
+    }
+  });
+
+  it('exits 1 before loading the command, and before any login check, when the subcommand is missing', async () => {
+    for (const args of [['teams'], ['teams', '--token', 'x']]) {
+      const result = await runExpectingExit(args);
+      expect(result.exited).toBe('exit 1');
+      expect(result.stderr).toContain('vura teams needs a subcommand: list or create');
+      expect(result.stderr).toContain('vura teams --help');
+    }
+    expect(teamsCommand).not.toHaveBeenCalled();
+  });
+
+  it('names an unknown subcommand and the ones the command takes', async () => {
+    const result = await runExpectingExit(['teams', 'lsit']);
+    expect(result.exited).toBe('exit 1');
+    expect(result.stderr).toContain('Unknown subcommand for vura teams: lsit. It takes list or create.');
+    expect(teamsCommand).not.toHaveBeenCalled();
+    expect((await runExpectingExit(['routes'])).stderr).toContain('vura routes needs a subcommand: inspect');
+  });
+
+  it('runs the command for a listed subcommand', async () => {
+    await run(['teams', 'list']);
+    expect(teamsCommand).toHaveBeenCalledWith(['list']);
   });
 });
