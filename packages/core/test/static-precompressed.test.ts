@@ -3,7 +3,7 @@ import { createServer, request, type Server } from 'node:http';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { brotliCompressSync, brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { serveStaticIfFound } from '../src/runtime/server.js';
 import { precompressStaticAssets } from '../src/precompress.js';
 
@@ -154,5 +154,58 @@ describe('precompressed static assets', () => {
     expect(linked.status).toBe(200);
     expect(linked.headers['content-encoding']).toBeUndefined();
     expect(linked.body.toString()).toBe(bundleSource);
+  });
+});
+
+describe('precompressed copies changed after they were first served', () => {
+  const staticDir = () => join(root, 'dist', 'static');
+  const source = (tag: string) => `export const v = ${JSON.stringify(tag.repeat(2000))};\n`;
+
+  async function fresh(name: string, tag: string): Promise<void> {
+    writeFileSync(join(staticDir(), name), source(tag));
+    await precompressStaticAssets([staticDir()]);
+    const res = await get(`/${name}`, 'br');
+    expect(res.headers['content-encoding']).toBe('br');
+    expect(brotliDecompressSync(res.body).toString()).toBe(source(tag));
+  }
+
+  it('notices a copy deleted since, and sends the file as it is', async () => {
+    await fresh('gone.js', 'a');
+    rmSync(join(staticDir(), 'gone.js.br'));
+    const res = await get('/gone.js', 'br');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-encoding']).toBeUndefined();
+    expect(res.body.toString()).toBe(source('a'));
+  });
+
+  it('notices a copy replaced since, and sends the new one with its own length', async () => {
+    await fresh('swapped.js', 'a');
+    const replacement = brotliCompressSync(Buffer.from(source('a') + '// longer\n'));
+    writeFileSync(join(staticDir(), 'swapped.js.br'), replacement);
+    const future = new Date(Date.now() + 60_000);
+    utimesSync(join(staticDir(), 'swapped.js.br'), future, future);
+    const res = await get('/swapped.js', 'br');
+    expect(res.headers['content-encoding']).toBe('br');
+    expect(res.headers['content-length']).toBe(String(replacement.length));
+    expect(brotliDecompressSync(res.body).toString()).toBe(source('a') + '// longer\n');
+  });
+
+  it('refuses a copy swapped since for a symlink that leaves the static dir', async () => {
+    await fresh('escape.js', 'a');
+    rmSync(join(staticDir(), 'escape.js.br'));
+    symlinkSync(join(root, 'dist', 'secret.js.br'), join(staticDir(), 'escape.js.br'));
+    const res = await get('/escape.js', 'br');
+    expect(res.headers['content-encoding']).toBeUndefined();
+    expect(res.body.toString()).toBe(source('a'));
+  });
+
+  it('ignores a copy once its file is edited in place and is newer than it', async () => {
+    await fresh('edited-later.js', 'a');
+    writeFileSync(join(staticDir(), 'edited-later.js'), source('b'));
+    const future = new Date(Date.now() + 120_000);
+    utimesSync(join(staticDir(), 'edited-later.js'), future, future);
+    const res = await get('/edited-later.js', 'br, gzip');
+    expect(res.headers['content-encoding']).toBeUndefined();
+    expect(res.body.toString()).toBe(source('b'));
   });
 });

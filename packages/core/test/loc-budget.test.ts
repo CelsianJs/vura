@@ -283,7 +283,12 @@ describe('A1.4 success metric', () => {
     //   adapter-pages.ts (+26) writes Cloudflare's `_headers`, and server.ts,
     //   config.ts and index.ts (+40) wire, document and export it. Measured:
     //   actual 11680, ceiling 11740.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11740);
+    // Static lookup cost (2026-12-06): server.ts (+108) resolves the static
+    //   dirs once at start, stats a candidate before the realpath walk, and
+    //   caches each file's precompressed copies per file version (bounded),
+    //   re-checking a copy with open+fstat instead of realpath+stat. Measured:
+    //   actual 11788, ceiling 11850.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11850);
 
   });
 });

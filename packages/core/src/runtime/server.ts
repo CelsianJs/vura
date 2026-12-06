@@ -20,7 +20,16 @@ import {
   createMiddlewareRunner,
   type MiddlewareModule,
 } from './middleware.js';
-import { createReadStream, realpathSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  constants as fsConstants,
+  createReadStream,
+  fstatSync,
+  openSync,
+  realpathSync,
+  statSync,
+  type Stats,
+} from 'node:fs';
 import { extname, normalize, resolve, sep } from 'node:path';
 import { nodeToWebRequest, writeWebResponse } from '@celsian/core';
 import { createApiApp, type RuntimeApiRoute, type GlobalHooks } from './api-app.js';
@@ -88,19 +97,43 @@ export function shouldStartInProcessTaskCron(registeredTasks: Array<{ schedule?:
   return !/^(1|true|yes)$/i.test((env.VURA_DISABLE_IN_PROCESS_CRON ?? '').trim()) && registeredTasks.some((task) => task.schedule);
 }
 
+/** A static directory with its real path, resolved once. */
+interface StaticRoot {
+  dir: string;
+  realDir: string;
+  /** Position in the server's `staticDirs`: 0 is `public/`. */
+  index: number;
+}
+
+/**
+ * Resolve each directory's real path once. One that does not exist serves
+ * nothing, and is not looked for again.
+ */
+function resolveStaticRoots(staticDirs: readonly string[], indexOffset = 0): StaticRoot[] {
+  const roots: StaticRoot[] = [];
+  staticDirs.forEach((dir, i) => {
+    try {
+      roots.push({ dir, realDir: realpathSync(dir), index: i + indexOffset });
+    } catch (_) {
+      // missing directory: nothing to serve from it
+    }
+  });
+  return roots;
+}
+
 /**
  * Resolve a static file within `baseDir`, guarded against symlink path
  * traversal (same algorithm as STATIC_FILE_CODE in build.ts).
  *
- * Returns the real resolved path when a file exists and is within bounds,
- * or null otherwise.
+ * Returns the real resolved path and its stats when a file exists and is
+ * within bounds, or null otherwise.
  */
 function tryResolveStaticFile(
   baseDir: string,
   realBaseDir: string,
   pathname: string,
   allowIndexFallback: boolean,
-): string | null {
+): { path: string; stats: Stats } | null {
   let decoded: string;
   try {
     decoded = decodeURIComponent(pathname);
@@ -119,12 +152,16 @@ function tryResolveStaticFile(
 
   for (const filePath of candidates) {
     try {
+      // stat follows symlinks, so these are the stats of the real file. A
+      // miss or a directory costs this one call, not a realpath walk.
+      const stats = statSync(filePath, { throwIfNoEntry: false });
+      if (!stats?.isFile()) continue;
       const realFilePath = realpathSync(filePath);
       // Symlink traversal guard: realpath must be under the real base dir
       if (!realFilePath.startsWith(realBaseDir + sep) && realFilePath !== realBaseDir) continue;
-      if (statSync(realFilePath).isFile()) return realFilePath;
+      return { path: realFilePath, stats };
     } catch (_) {
-      // file not found or lstat error — try next candidate
+      // unreadable path, or removed between the two calls — try next candidate
     }
   }
   return null;
@@ -155,73 +192,136 @@ function acceptedPrecompressedEncodings(header: string | string[] | undefined): 
   return accepted;
 }
 
+/** A precompressed copy `vura build` wrote next to a file. */
+interface PrecompressedCopy {
+  path: string;
+  encoding: string;
+  size: number;
+  mtimeMs: number;
+  /** The copy is a plain file at `<file><suffix>`, not a symlink to one. */
+  direct: boolean;
+}
+
 /**
- * The best precompressed copy of `realFilePath` the request accepts, written
- * by `vura build` next to the file. The copy goes through the same symlink
- * guard as the file itself, and one older than the file is ignored, so a file
- * changed after the build is never answered with its old compressed bytes.
+ * The copies found for each file, keyed by its real path and valid while the
+ * file keeps the size and mtime they were found against. Bounded: past
+ * VARIANT_CACHE_MAX files the oldest entry goes.
  */
-function findPrecompressed(
-  realFilePath: string,
-  realBaseDir: string,
-  sourceMtimeMs: number,
-  accepted: Set<string>,
-): { path: string; encoding: string; size: number } | null {
+const VARIANT_CACHE_MAX = 1000;
+const variantCache = new Map<string, { size: number; mtimeMs: number; copies: PrecompressedCopy[] }>();
+
+/**
+ * Every precompressed copy of `realFilePath`, in PRECOMPRESSED_ENCODINGS
+ * order. A copy goes through the same symlink guard as the file itself, and
+ * one older than the file is ignored, so a file changed after the build is
+ * never answered with its old compressed bytes. Looked up once per file
+ * version; `fresh` skips the cache.
+ */
+function precompressedCopies(realFilePath: string, realBaseDir: string, source: Stats, fresh = false): PrecompressedCopy[] {
+  const cached = variantCache.get(realFilePath);
+  if (!fresh && cached && cached.size === source.size && cached.mtimeMs === source.mtimeMs) return cached.copies;
+  const copies: PrecompressedCopy[] = [];
   for (const { encoding, suffix } of PRECOMPRESSED_ENCODINGS) {
-    if (!accepted.has(encoding)) continue;
     try {
       const realPath = realpathSync(realFilePath + suffix);
       if (!realPath.startsWith(realBaseDir + sep)) continue;
       const st = statSync(realPath);
-      if (st.isFile() && st.mtimeMs >= sourceMtimeMs) return { path: realPath, encoding, size: st.size };
+      if (st.isFile() && st.mtimeMs >= source.mtimeMs) {
+        copies.push({ path: realPath, encoding, size: st.size, mtimeMs: st.mtimeMs, direct: realPath === realFilePath + suffix });
+      }
     } catch (_) {
       // no copy for this encoding
     }
+  }
+  variantCache.delete(realFilePath);
+  if (variantCache.size >= VARIANT_CACHE_MAX) variantCache.delete(variantCache.keys().next().value!);
+  variantCache.set(realFilePath, { size: source.size, mtimeMs: source.mtimeMs, copies });
+  return copies;
+}
+
+const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
+
+/**
+ * Open a copy and confirm it is still the file it was found as. A direct copy
+ * is opened without following a symlink (its directory is the source file's,
+ * resolved for this request), so a copy swapped for a symlink since is
+ * refused; a copy that was a symlink is put through the guard again.
+ */
+function openCopy(copy: PrecompressedCopy, realBaseDir: string): number | null {
+  let fd: number;
+  try {
+    if (!copy.direct && !realpathSync(copy.path).startsWith(realBaseDir + sep)) return null;
+    fd = openSync(copy.path, fsConstants.O_RDONLY | (copy.direct ? O_NOFOLLOW : 0));
+  } catch (_) {
+    return null;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (st.isFile() && st.size === copy.size && st.mtimeMs === copy.mtimeMs) return fd;
+  } catch (_) {
+    // fall through and close
+  }
+  closeSync(fd);
+  return null;
+}
+
+/**
+ * The copy to send: the first accepted one in PRECOMPRESSED_ENCODINGS order,
+ * opened. When a copy changed or went away since it was found, the copies are
+ * looked up again once.
+ */
+function pickPrecompressed(
+  realFilePath: string,
+  realBaseDir: string,
+  source: Stats,
+  accepted: Set<string>,
+): { copy: PrecompressedCopy; fd: number } | null {
+  if (accepted.size === 0) return null;
+  for (const fresh of [false, true]) {
+    const best = precompressedCopies(realFilePath, realBaseDir, source, fresh).find(copy => accepted.has(copy.encoding));
+    if (!best) return null;
+    const fd = openCopy(best, realBaseDir);
+    if (fd !== null) return { copy: best, fd };
   }
   return null;
 }
 
 function sendStaticFile(
-  realFilePath: string,
+  file: { path: string; stats: Stats },
   realBaseDir: string,
   method: string,
   res: import('node:http').ServerResponse,
   cacheControl: string,
   acceptEncoding: string | string[] | undefined,
 ): boolean {
-  try {
-    const st = statSync(realFilePath);
-    if (!st.isFile()) return false;
-    const ct = getMimeType(realFilePath);
-    const compressible = COMPRESSIBLE_EXTENSIONS.has(extname(realFilePath).toLowerCase());
-    const variant = compressible
-      ? findPrecompressed(realFilePath, realBaseDir, st.mtimeMs, acceptedPrecompressedEncodings(acceptEncoding))
-      : null;
-    // Headers already set on `res` (middleware's, for one) are merged by Node,
-    // with these taking precedence, so an existing Vary is extended rather
-    // than replaced.
-    const headers: Record<string, string> = {
-      'content-type': ct,
-      'content-length': (variant ? variant.size : st.size).toString(),
-      'cache-control': cacheControl,
-    };
-    if (compressible) {
-      const vary = res.getHeader('vary');
-      headers.vary = vary ? `${Array.isArray(vary) ? vary.join(', ') : String(vary)}, Accept-Encoding` : 'Accept-Encoding';
-    }
-    if (variant) headers['content-encoding'] = variant.encoding;
-    res.writeHead(200, headers);
-    if (method === 'HEAD') {
-      res.end();
-      return true;
-    }
-    const stream = createReadStream(variant ? variant.path : realFilePath);
-    stream.pipe(res);
-    stream.on('error', () => { if (!res.writableEnded) res.end(); });
-    return true;
-  } catch (_) {
-    return false;
+  const { path: realFilePath, stats: st } = file;
+  const compressible = COMPRESSIBLE_EXTENSIONS.has(extname(realFilePath).toLowerCase());
+  const variant = compressible
+    ? pickPrecompressed(realFilePath, realBaseDir, st, acceptedPrecompressedEncodings(acceptEncoding))
+    : null;
+  // Headers already set on `res` (middleware's, for one) are merged by Node,
+  // with these taking precedence, so an existing Vary is extended rather
+  // than replaced.
+  const headers: Record<string, string> = {
+    'content-type': getMimeType(realFilePath),
+    'content-length': (variant ? variant.copy.size : st.size).toString(),
+    'cache-control': cacheControl,
+  };
+  if (compressible) {
+    const vary = res.getHeader('vary');
+    headers.vary = vary ? `${Array.isArray(vary) ? vary.join(', ') : String(vary)}, Accept-Encoding` : 'Accept-Encoding';
   }
+  if (variant) headers['content-encoding'] = variant.copy.encoding;
+  res.writeHead(200, headers);
+  if (method === 'HEAD') {
+    if (variant) closeSync(variant.fd);
+    res.end();
+    return true;
+  }
+  const stream = variant ? createReadStream('', { fd: variant.fd }) : createReadStream(realFilePath);
+  stream.pipe(res);
+  stream.on('error', () => { if (!res.writableEnded) res.end(); });
+  return true;
 }
 
 /**
@@ -230,6 +330,34 @@ function sendStaticFile(
  * shared chunks of a split build.
  */
 const HASHED_CLIENT_BUNDLE = /^\/_then\/pages\/.+\.(?:[a-f0-9]{12}|[A-Z2-7]{8})\.js$/;
+
+const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+const REVALIDATE_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
+
+/** Serve `pathname` from the first root that has it; see serveStaticIfFound. */
+function serveFromRoots(
+  roots: readonly StaticRoot[],
+  pathname: string,
+  method: string,
+  res: import('node:http').ServerResponse,
+  privateResponse: boolean,
+  acceptEncoding: string | string[] | undefined,
+): boolean {
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  for (const root of roots) {
+    // First dir overall (index 0) = public/ → immutable (long-lived user assets)
+    // Others = dist/static → must-revalidate (SSG output, may redeploy),
+    // except the content-hashed client bundles, whose name changes with
+    // every change to their content.
+    const cacheControl = privateResponse
+      ? 'private, no-store'
+      : root.index === 0 || HASHED_CLIENT_BUNDLE.test(pathname) ? IMMUTABLE_CACHE_CONTROL : REVALIDATE_CACHE_CONTROL;
+    // Allow index.html fallback only for dirs beyond public/ (SSG-style dirs)
+    const file = tryResolveStaticFile(root.dir, root.realDir, pathname, root.index > 0);
+    if (file && sendStaticFile(file, root.realDir, method, res, cacheControl, acceptEncoding)) return true;
+  }
+  return false;
+}
 
 /**
  * Attempt to serve a static file from one of `staticDirs`.
@@ -255,28 +383,7 @@ export async function serveStaticIfFound(
   acceptEncoding?: string | string[],
 ): Promise<boolean> {
   if (method !== 'GET' && method !== 'HEAD') return false;
-
-  for (let i = 0; i < staticDirs.length; i++) {
-    const dir = staticDirs[i]!;
-    // Resolve real base once; eat errors if dir doesn't exist
-    let realDir = dir;
-    try { realDir = realpathSync(dir); } catch (_) { continue; }
-
-    const globalI = i + globalIndexOffset;
-    // First dir overall (globalI === 0) = public/ → immutable (long-lived user assets)
-    // Others = dist/static → must-revalidate (SSG output, may redeploy),
-    // except the content-hashed client bundles, whose name changes with
-    // every change to their content.
-    const cacheControl = globalI === 0 || HASHED_CLIENT_BUNDLE.test(pathname)
-      ? 'public, max-age=31536000, immutable'
-      : 'public, max-age=0, must-revalidate';
-
-    // Allow index.html fallback only for dirs beyond public/ (SSG-style dirs)
-    const realFile = tryResolveStaticFile(dir, realDir, pathname, globalI > 0);
-    if (realFile && sendStaticFile(realFile, realDir, method, res, privateResponse ? 'private, no-store' : cacheControl, acceptEncoding)) return true;
-  }
-
-  return false;
+  return serveFromRoots(resolveStaticRoots(staticDirs, globalIndexOffset), pathname, method, res, privateResponse, acceptEncoding);
 }
 
 export interface VuraServerOptions {
@@ -297,7 +404,8 @@ export interface VuraServerOptions {
   /**
    * Directories to serve static assets from (tried in order).
    * Typically: [path/to/public, path/to/dist/static]
-   * If omitted, no static files are served.
+   * If omitted, no static files are served. Each directory's real path is
+   * resolved once, at start; one that does not exist then serves nothing.
    */
   staticDirs?: string[];
   /**
@@ -380,6 +488,10 @@ export interface VuraServer {
  */
 export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServer> {
   const securityHeaders = resolveSecurityHeaders(checkSecurityConfig(opts.security, 'startVuraServer security'));
+  // Real paths resolved once: public/ first, the rest after the API routes.
+  const staticRoots = resolveStaticRoots(opts.staticDirs ?? []);
+  const publicRoots = staticRoots.filter(root => root.index === 0);
+  const laterRoots = staticRoots.filter(root => root.index > 0);
 
   // ── ISR cache + revalidation webhook ──
   const { engine, webhook } = createVuraCache(opts.cache ?? {});
@@ -698,10 +810,8 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       }
 
       // ── Static files: public/ only (first dir, globalIndex 0) ──
-      if (opts.staticDirs && opts.staticDirs.length > 0) {
-        if (await serveStaticIfFound([opts.staticDirs[0]!], url.pathname, nodeReq.method ?? 'GET', nodeRes, 0, privateResponse, nodeReq.headers['accept-encoding'])) {
-          return;
-        }
+      if (serveFromRoots(publicRoots, url.pathname, nodeReq.method ?? 'GET', nodeRes, privateResponse, nodeReq.headers['accept-encoding'])) {
+        return;
       }
 
       // ── API + ISR webhook routes ──
@@ -711,10 +821,8 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       }
 
       // ── Static files: dist/static and beyond (remaining dirs, globalIndex 1+) ──
-      if (opts.staticDirs && opts.staticDirs.length > 1) {
-        if (await serveStaticIfFound(opts.staticDirs.slice(1), url.pathname, nodeReq.method ?? 'GET', nodeRes, 1, privateResponse, nodeReq.headers['accept-encoding'])) {
-          return;
-        }
+      if (serveFromRoots(laterRoots, url.pathname, nodeReq.method ?? 'GET', nodeRes, privateResponse, nodeReq.headers['accept-encoding'])) {
+        return;
       }
 
       // ── SSR pages ──
