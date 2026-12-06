@@ -131,6 +131,18 @@ export async function sourceSnapshot(root: string, hooksFiles: readonly string[]
   return { fingerprint: hash.digest('hex'), files };
 }
 
+const EMPTY = createHash('sha256').digest('hex');
+
+/** Files that had content in `before` and are empty in `after`. */
+export function emptiedFiles(before: SourceSnapshot, after: SourceSnapshot): string[] {
+  const emptied: string[] = [];
+  for (const [path, contentHash] of after.files) {
+    const old = before.files.get(path);
+    if (contentHash === EMPTY && old !== undefined && old !== EMPTY) emptied.push(path);
+  }
+  return emptied;
+}
+
 /** Paths added, removed or edited between two snapshots. */
 export function changedFiles(before: SourceSnapshot, after: SourceSnapshot): Set<string> {
   const changed = new Set<string>();

@@ -17,7 +17,7 @@ import { renderToString as builtinRenderToString } from 'what-framework/server';
 import { importBundle } from './shared.js';
 import { loadConfig } from '../config-loader.js';
 import { createDevBundler, type DevBuildOptions, type DevBundle } from './dev-bundles.js';
-import { changedFiles, createStandaloneReload, sourceSnapshot, watchStandaloneSource } from './standalone-reload.js';
+import { changedFiles, createStandaloneReload, emptiedFiles, sourceSnapshot, watchStandaloneSource } from './standalone-reload.js';
 import {
   buildManifest,
   compilePageRoutes,
@@ -956,11 +956,27 @@ export async function startStandaloneServer(
   let rescanRequested = false;
   let rescanTimer: ReturnType<typeof setTimeout> | undefined;
   let rescanPromise: Promise<void> | undefined;
+  let sourceEvent: (() => void) | undefined;
   async function rescanSource(): Promise<void> {
     rescanRequested = false;
     try {
-      const source = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES);
+      let source = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES);
       if (source.fingerprint === committedSource.fingerprint || closed) return;
+      const emptied = emptiedFiles(committedSource, source);
+      if (emptied.length > 0) {
+        // A save that truncates and then writes reports the empty file first.
+        // Empty middleware means none, so wait for the next event (or 200 ms,
+        // for a file really emptied) instead of publishing a generation from it.
+        console.log(`  [vura] ${emptied.join(', ')} is empty, waiting for the save to finish`);
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => sourceEvent?.(), 200);
+          sourceEvent = () => { clearTimeout(timer); sourceEvent = undefined; resolve(); };
+        });
+        if (closed) return;
+        rescanRequested = false;
+        source = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES);
+        if (source.fingerprint === committedSource.fingerprint) return;
+      }
       const nextManifest = await buildManifest(opts.projectRoot);
       const nextPages = compilePageRoutes(nextManifest.pages);
       const nextModules = newModuleCache();
@@ -1050,6 +1066,7 @@ export async function startStandaloneServer(
   }
   function scheduleRescan(): void {
     if (closed) return;
+    sourceEvent?.();
     rescanRequested = true;
     clearTimeout(rescanTimer);
     rescanTimer = setTimeout(() => {
@@ -1071,6 +1088,7 @@ export async function startStandaloneServer(
       closed = true;
       process.off('SIGINT', onSigint);
       clearTimeout(rescanTimer);
+      sourceEvent?.();
       stopWatching();
       reload.close();
       for (const socket of sockets) socket.destroy();

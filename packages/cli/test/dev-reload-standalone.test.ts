@@ -48,11 +48,11 @@ async function boot(extra: Record<string, string> = {}) {
 
 /**
  * Replace a file's contents without ever leaving it empty. A plain writeFile
- * truncates first and the watcher reports the empty file; a rescan that reads
- * it commits that generation. For middleware an empty file is valid and means
- * "no middleware", so the request after that reload event got 200 instead of
- * the saved middleware's 403. Writing over the old bytes and then trimming the
- * length means a reader sees the old contents or the new ones.
+ * truncates first and the watcher reports the empty file. A rescan that finds
+ * it empty waits for the next event, but only for 200 ms: on a loaded machine
+ * the write can land later, and that generation runs without middleware.
+ * Writing over the old bytes and then trimming the length means a reader sees
+ * the old contents or the new ones.
  */
 async function overwrite(file: string, content: string) {
   const handle = await open(join(root, file), 'r+');
@@ -475,6 +475,32 @@ export default function Counter() { const count = useSignal(0); return h('output
       first.socket.terminate();
       second?.socket.terminate();
     }
+  });
+
+  it('publishes no generation from a file emptied midway through a truncate-then-write save', async () => {
+    const middleware = (status: number) => `export const config = { matcher: ['/api/:path*'] };
+      export default function middleware(ctx) { return ctx.deny(${status}); }`;
+    const base = await boot({ 'src/middleware.ts': middleware(403) });
+    expect((await fetch(`${base}/api/value`)).status).toBe(403);
+    const generation = new URL(clientPath(await (await fetch(base)).text()), base).searchParams.get('generation')!;
+    const events = await openEvents(base, generation);
+    await events.next();
+    const log = vi.spyOn(console, 'log');
+    try {
+      // The hook sits between the truncate and the write: the save finishes
+      // only once a rescan has read the empty file.
+      log.mockImplementation((message) => {
+        if (String(message).includes('src/middleware.ts is empty')) writeFileSync(join(root, 'src/middleware.ts'), middleware(401));
+      });
+      writeFileSync(join(root, 'src/middleware.ts'), '');
+      expect((await events.next()).generation).toBe(generation.replace(/:0$/, ':1'));
+      expect((await fetch(`${base}/api/value`)).status).toBe(401);
+      // A file really emptied is still picked up, after the wait.
+      log.mockImplementation(() => {});
+      writeFileSync(join(root, 'src/middleware.ts'), '');
+      await events.next();
+      expect((await fetch(`${base}/api/value`)).status).toBe(200);
+    } finally { log.mockRestore(); }
   });
 
   it('fails closed with 500 on broken middleware, then recovers after editing src/middleware.ts', async () => {
