@@ -15,7 +15,7 @@ type boundaries, one new failure mode.
 Vura's answer is one line, in the project you already have:
 
 ```ts
-export const kind = 'hot';
+export const route = { compute: { class: 'dedicated' } };
 ```
 
 ## A complete hot route
@@ -24,7 +24,7 @@ export const kind = 'hot';
 // src/api/live/room.ts
 import type { HotPeer, HotRequest } from '@celsian/vura-core';
 
-export const kind = 'hot';
+export const route = { compute: { class: 'dedicated' } };
 
 type Client = { peer: HotPeer; name: string };
 const rooms = new Map<string, Set<Client>>();
@@ -72,14 +72,14 @@ the client the same way.
 
 ### Key API differences from a serverless route
 
-- The kind annotation is `export const kind = 'hot'` (shorthand) or `export const route = { kind: 'hot', ... }` when you also need route config — the route object wins if both are present.
+- The annotation is `export const route = { compute: { class: 'dedicated' } }`, the line `create-vura --hot` writes. Dedicated compute is what makes a route hot. The older `export const kind = 'hot'` (or `route = { kind: 'hot' }`) still works and means the same; if a file has both, the route object wins.
 - The websocket handler is named `websocket`, not `ws`.
 - The first argument is a `HotPeer` object, not a raw `WebSocket`.
   Use `peer.send()`, `peer.on()`, `peer.broadcast()`, `peer.close()`.
 - The second argument is a `HotRequest`: use `req.query.get('name')` (it is a
   `URLSearchParams`, not a plain object) and `req.params['room']` for path params.
 
-## What `kind: 'hot'` actually means
+## What a hot route actually means
 
 | | Serverless route (default) | Hot route |
 |---|---|---|
@@ -134,7 +134,7 @@ current value by calling it as a function (`messages()`); write by calling
 ## Try it now
 
 Hot routes work directly in `vura dev`: the dev server (both the Vite mode
-and the standalone fallback) accepts WebSocket upgrades for `kind: 'hot'`
+and the standalone fallback) accepts WebSocket upgrades for hot
 routes, with edits to a route file applying on the next connection. After an
 edit, reconnect any open WebSocket clients — connections opened before the
 edit keep the pre-edit module and room registry, so broadcasts won't reach
@@ -216,7 +216,7 @@ can open a socket to your route with their credentials attached
 
 ```ts
 export const route = {
-  kind: 'hot',
+  compute: { class: 'dedicated' },
   origins: ['https://yourapp.example'],
 };
 ```
