@@ -797,7 +797,8 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
             job.suspended = runResult.suspended;
             job.steps = runResult.steps;
             job.completedAt = Date.now();
-          }).catch((_err) => {
+          }).catch((err) => {
+            console.error(`[vura] task ${taskName} failed unexpectedly:`, err);
             job.status = 'failed';
             job.error = 'unexpected error';
             job.ok = false;

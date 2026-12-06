@@ -297,6 +297,11 @@ describe('A1.4 success metric', () => {
     //   `static.publicCacheControl`; config.ts defines and checks that key,
     //   build.ts and index.ts thread and export it. Measured: actual 11876,
     //   ceiling 11950.
+    // Reported errors (2026-12-06): +37. hooks.ts holds the onResponse runner
+    //   the generated entries inline, build.ts reads hooks by name, and
+    //   errors.ts, streaming.ts, hot.ts, steps.ts, server.ts and manifest.ts
+    //   log or rethrow what they used to drop. Measured: actual 11913, ceiling
+    //   11950 (unchanged).
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11950);
 
   });

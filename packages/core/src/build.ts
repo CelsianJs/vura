@@ -32,6 +32,7 @@ import { checkBodyLimit, checkPublicCacheControl, type ThenConfig, type AdapterB
 import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
+import { ON_RESPONSE_RUNNER_SOURCE } from './hooks.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 
 
@@ -203,6 +204,13 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
   lines.push('const _dirname_entry = _dirname(_fileURLToPath(import.meta.url));');
   lines.push("const _publicDir = _resolve(_dirname_entry, '..', 'public');");
   lines.push("const _staticDir = _resolve(_dirname_entry, '..', 'static');");
+  if (globalHooksFile) {
+    lines.push('');
+    lines.push('function _hookLists(mod) {');
+    lines.push('  const list = (name) => { const value = mod[name]; return value ? (Array.isArray(value) ? value : [value]) : []; };');
+    lines.push("  return { onRequest: list('onRequest'), onError: list('onError'), onResponse: list('onResponse') };");
+    lines.push('}');
+  }
   lines.push('');
   lines.push('await startVuraServer({');
   lines.push('  port: parseInt(process.env.PORT || \'3000\', 10),');
@@ -281,13 +289,11 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
   }
   lines.push('  },');
 
-  // globalHooks
+  // globalHooks. Read by name from the namespace object: a hooks file may
+  // export any subset, and a static `_globalHooksMod.onError` read of a name it
+  // does not export is an esbuild warning on every build.
   if (globalHooksFile) {
-    lines.push('  globalHooks: {');
-    lines.push('    onRequest: _globalHooksMod.onRequest ? (Array.isArray(_globalHooksMod.onRequest) ? _globalHooksMod.onRequest : [_globalHooksMod.onRequest]) : [],');
-    lines.push('    onError: _globalHooksMod.onError ? (Array.isArray(_globalHooksMod.onError) ? _globalHooksMod.onError : [_globalHooksMod.onError]) : [],');
-    lines.push('    onResponse: _globalHooksMod.onResponse ? (Array.isArray(_globalHooksMod.onResponse) ? _globalHooksMod.onResponse : [_globalHooksMod.onResponse]) : [],');
-    lines.push('  },');
+    lines.push('  globalHooks: _hookLists(_globalHooksMod),');
   } else {
     lines.push('  globalHooks: undefined,');
   }
@@ -442,6 +448,8 @@ async function runHooks(hooks, ...args) {
   for (const hook of hooks || []) await hook(...args);
 }
 
+${ON_RESPONSE_RUNNER_SOURCE}
+
 async function runOnError(error, req, reply, hooks) {
   let handled = false;
   for (const hook of hooks || []) {
@@ -452,11 +460,9 @@ async function runOnError(error, req, reply, hooks) {
 }
 
 const globalHooks = normalizeHooks(globalHooksMod);
-const routeHooks = normalizeHooks(${varName}.hooks || {
-  onRequest: ${varName}.onRequest,
-  onError: ${varName}.onError,
-  onResponse: ${varName}.onResponse,
-});
+// The module itself, not \`${varName}.onError\` and friends: a route exports any
+// subset, and a bundler warns on a static read of a name it does not export.
+const routeHooks = normalizeHooks(${varName}.hooks || ${varName});
 const lifecycleHooks = mergeHooks(globalHooks, routeHooks);
 const routeSchema = ${varName}.schema;
 
@@ -531,9 +537,7 @@ async function handle(request) {
       }
     } finally {
       const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-      try {
-        await runHooks(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
-      } catch {}
+      await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
     }
     if (result instanceof Response) return result;
     if (responseBody !== null) return new Response(responseBody, { status: statusCode, headers: reply.headers });

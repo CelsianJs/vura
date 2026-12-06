@@ -188,6 +188,7 @@ async function parseEnqueueResponse(res: Response, taskName: string): Promise<En
     try {
       parsed = JSON.parse(text);
     } catch {
+      // Not JSON: the status and body text below still describe the reply.
       parsed = undefined;
     }
   }

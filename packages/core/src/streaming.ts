@@ -221,7 +221,7 @@ export function createSSEChannel(
       keepaliveTimer = null;
     }
     for (const cb of closeCallbacks) {
-      try { cb(); } catch { /* absorb */ }
+      try { cb(); } catch (err) { console.error('[vura] SSE onClose callback threw:', err); }
     }
   });
 

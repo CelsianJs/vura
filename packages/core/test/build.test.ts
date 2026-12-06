@@ -162,9 +162,13 @@ describe('generateServerEntry — global hooks', () => {
   it('imports globalHooksMod and wires globalHooks when hooks file provided', () => {
     const entry = generateServerEntry(manifest, '/project', 'src/api/_hooks.ts');
     expect(entry).toContain("import * as _globalHooksMod from");
-    expect(entry).toContain('_globalHooksMod.onRequest');
-    expect(entry).toContain('_globalHooksMod.onError');
-    expect(entry).toContain('_globalHooksMod.onResponse');
+    expect(entry).toContain('globalHooks: _hookLists(_globalHooksMod)');
+    expect(entry).toContain("onRequest: list('onRequest')");
+    expect(entry).toContain("onError: list('onError')");
+    expect(entry).toContain("onResponse: list('onResponse')");
+    // Read by name, never as `_globalHooksMod.onError`: esbuild warns on a
+    // static read of an export a hooks file without that hook lacks.
+    expect(entry).not.toMatch(/_globalHooksMod\.on/);
     expect(entry).not.toContain('globalHooks: undefined');
   });
 });
@@ -329,7 +333,8 @@ describe('generateFunctionEntry', () => {
     expect(entry).toContain('const routeSchema = route_api_echo.schema');
     expect(entry).toContain('await runHooks(lifecycleHooks.onRequest');
     expect(entry).toContain('await runOnError(error, req, reply, lifecycleHooks.onError)');
-    expect(entry).toContain('await runHooks(lifecycleHooks.onResponse');
+    expect(entry).toContain('await runOnResponse(lifecycleHooks.onResponse');
+    expect(entry).toContain('async function runOnResponse(hooks');
   });
 });
 

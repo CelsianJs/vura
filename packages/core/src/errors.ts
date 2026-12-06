@@ -346,8 +346,8 @@ export function renderErrorPage(
       if (html !== null) {
         return { html, statusCode };
       }
-    } catch {
-      // Custom handler threw — fall through to defaults
+    } catch (handlerError) {
+      console.error('[vura] custom error page handler threw; sending the default error page:', handlerError);
     }
   }
 
@@ -432,8 +432,9 @@ export function reportError(
   if (handler) {
     try {
       handler(error, context);
-    } catch {
-      // Global handler itself threw — absorb it
+    } catch (handlerError) {
+      // Reporting must not throw into the request that is already failing.
+      console.error('[vura] global error handler threw:', handlerError);
     }
   }
 }

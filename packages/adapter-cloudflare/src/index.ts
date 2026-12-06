@@ -30,6 +30,7 @@ import {
   writeAssetSecurityHeaders,
   resolveSecurityHeaders,
   securityHeadersSource,
+  ON_RESPONSE_RUNNER_SOURCE,
 } from '@celsian/vura-core';
 import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { RouteManifest, ApiRoute, PageRoute } from '@celsian/vura-core';
@@ -448,6 +449,8 @@ async function runHooks(hooks, ...args) {
   for (const hook of hooks) await hook(...args);
 }
 
+${ON_RESPONSE_RUNNER_SOURCE}
+
 async function runOnError(err, req, reply, lifecycleHooks) {
   if (!lifecycleHooks?.onError?.length) return { handled: false, error: err };
   let handled = false;
@@ -558,7 +561,7 @@ async function handleFetch(request, env, ctx) {
       }
     } finally {
       const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-      try { await runHooks(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError }); } catch {}
+      await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
     }
 
     if (result instanceof Response) return result;

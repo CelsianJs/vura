@@ -324,3 +324,20 @@ export async function executeWithHooks(
 
   return { statusCode, hadError, result: handlerResult };
 }
+
+/**
+ * Source for the generated entries that cannot import core (`dist/functions/`,
+ * the Lambda and Cloudflare handlers): `runOnResponse(hooks, ...args)` runs
+ * every onResponse hook and reports one that throws the way HookRunner does,
+ * then runs the rest. The response is already decided, so a failing hook
+ * cannot change it, but it must not fail silently either.
+ */
+export const ON_RESPONSE_RUNNER_SOURCE = `async function runOnResponse(hooks, ...args) {
+  for (const hook of hooks || []) {
+    try {
+      await hook(...args);
+    } catch (error) {
+      console.error('[vura] onResponse hook error', { error: error instanceof Error ? error.message : String(error), hook: hook.name || '<anonymous>' });
+    }
+  }
+}`;

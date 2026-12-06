@@ -188,7 +188,7 @@ async function buildApiApp(
 }
 
 function realPath(path: string): string {
-  try { return realpathSync(path); } catch { return resolve(path); }
+  try { return realpathSync(path); } catch { return resolve(path); } // not on disk: compare the resolved path
 }
 
 function isInside(directory: string, path: string): boolean {
