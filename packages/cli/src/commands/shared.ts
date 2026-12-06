@@ -6,7 +6,7 @@
  * the same transpile-then-import flow without duplicating it.
  */
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -50,8 +50,7 @@ export function devJsxImportSource(): Promise<string> {
 
 /**
  * Transpile a TypeScript/JSX route file via esbuild and import it as an ES
- * module. Each call writes a uniquely-named `.mjs` file (keyed by wall-clock
- * time) so repeated loads within the same process never collide.
+ * module. Each call imports a fresh module instance (see `importBundle`).
  *
  * @param projectRoot  Absolute path to the project root.
  * @param filePath     Path to the route file, relative to `projectRoot`.
@@ -89,7 +88,8 @@ let bundleSeq = 0;
  * Write a server bundle of `filePath` to a uniquely named `.mjs` file under the
  * project's node_modules and import it. A new file per call means a fresh
  * module instance, and Node resolves the bundle's external specifiers from the
- * project's own node_modules.
+ * project's own node_modules. The file is removed once imported: Node keeps
+ * the module, and resolves later dynamic imports from its URL, not the file.
  */
 export async function importBundle(
   projectRoot: string,
@@ -103,6 +103,9 @@ export async function importBundle(
   const safeName = filePath.replace(/[/\\:]/g, '_');
   const outPath = join(tmpDir, `${safeName}_${hash}.mjs`);
   await writeFile(outPath, text);
-
-  return import(pathToFileURL(outPath).href) as Promise<Record<string, unknown>>;
+  try {
+    return (await import(pathToFileURL(outPath).href)) as Record<string, unknown>;
+  } finally {
+    await rm(outPath, { force: true });
+  }
 }
