@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,9 +21,11 @@ let srv: Awaited<ReturnType<typeof startStandaloneServer>> | undefined;
 const streams: AbortController[] = [];
 const taskGate = Symbol.for('vura.test.standalone-reload.task-gate');
 const rescanGate = Symbol.for('vura.test.standalone-reload.rescan-gate');
-// Bound ordinary HTTP too; explicit SSE controllers keep their longer lifetime.
-const fetch: typeof globalThis.fetch = (input, init) =>
-  globalThis.fetch(input, { signal: AbortSignal.timeout(5000), ...init });
+// Requests and reload events have no deadline of their own: the first request
+// to a page bundles it with esbuild, and a reload event follows a rebuild, so
+// both take as long as the machine makes them. The test timeout bounds them,
+// and afterEach closes the server, which ends any request still open. A fixed
+// 5s bound here failed tests on a loaded machine while the server was working.
 
 async function boot(extra: Record<string, string> = {}) {
   root = await mkdtemp(join(tmpdir(), 'vura-standalone-reload-'));
@@ -43,6 +45,26 @@ async function boot(extra: Record<string, string> = {}) {
   return `http://127.0.0.1:${srv.port}`;
 }
 
+/**
+ * Replace a file's contents without ever leaving it empty. A plain writeFile
+ * truncates first and the watcher reports the empty file; a rescan that reads
+ * it commits that generation. For middleware an empty file is valid and means
+ * "no middleware", so the request after that reload event got 200 instead of
+ * the saved middleware's 403. Writing over the old bytes and then trimming the
+ * length means a reader sees the old contents or the new ones. (Not a rename:
+ * on Node 20 and 22, recursive fs.watch on Linux stops reporting a file once a
+ * rename has replaced it.)
+ */
+async function overwrite(file: string, content: string) {
+  const handle = await open(join(root, file), 'r+');
+  try {
+    await handle.write(content, 0);
+    await handle.truncate(Buffer.byteLength(content));
+  } finally {
+    await handle.close();
+  }
+}
+
 function clientPath(html: string) {
   const path = html.match(/src="([^"\s]*\/__vura\/dev\/reload\.js\?[^"\s]+)"/)?.[1];
   expect(path, 'every standalone page includes its dev-only reload client').toBeTruthy();
@@ -58,26 +80,18 @@ async function openEvents(base: string, generation: string) {
   const reader = response.body!.getReader();
   let pending = '';
   async function next() {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        (async () => {
-          for (;;) {
-            const end = pending.indexOf('\n\n');
-            if (end >= 0) {
-              const event = pending.slice(0, end);
-              pending = pending.slice(end + 2);
-              if (event.startsWith(':')) continue;
-              return JSON.parse(event.match(/^data: (.+)$/m)![1]!);
-            }
-            const chunk = await reader.read();
-            if (chunk.done) throw new Error('reload stream ended');
-            pending += new TextDecoder().decode(chunk.value);
-          }
-        })(),
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('reload event timed out')), 5000); }),
-      ]);
-    } finally { clearTimeout(timer); }
+    for (;;) {
+      const end = pending.indexOf('\n\n');
+      if (end >= 0) {
+        const event = pending.slice(0, end);
+        pending = pending.slice(end + 2);
+        if (event.startsWith(':')) continue;
+        return JSON.parse(event.match(/^data: (.+)$/m)![1]!);
+      }
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('reload stream ended');
+      pending += new TextDecoder().decode(chunk.value);
+    }
   }
   return { response, next, abort };
 }
@@ -129,7 +143,9 @@ describe('standalone dev automatic full-page reload', () => {
 
   it('returns 500 rather than an unhandled HTTP rejection when middleware execution throws', async () => {
     const base = await boot({ 'src/middleware.ts': `export default function middleware() { throw new Error('guard failed'); }` });
-    const response = await fetch(`${base}/api/value`, { signal: AbortSignal.timeout(1500) });
+    // The defect is a request that never gets a response; the test timeout
+    // catches that. This first request also bundles the middleware and route.
+    const response = await fetch(`${base}/api/value`);
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain('heading-one');
     const html = await fetch(base, { headers: { Accept: 'text/html' } });
@@ -431,7 +447,7 @@ export default function Counter() { const count = useSignal(0); return h('output
       const generation = new URL(clientPath(await failed.text()), base).searchParams.get('generation')!;
       const events = await openEvents(base, generation);
       await events.next();
-      await writeFile(join(root, 'src/middleware.ts'), `export default function middleware(ctx) { return ctx.deny(403); }`);
+      await overwrite('src/middleware.ts', `export default function middleware(ctx) { return ctx.deny(403); }`);
       await events.next();
       expect((await fetch(`${base}/api/value`)).status).toBe(403);
       await rm(join(root, 'src/middleware.ts'));

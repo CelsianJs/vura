@@ -46,8 +46,6 @@ const { buildManifest } = await import('@celsian/vura-core');
 const { startStandaloneServer } = await import('../src/commands/dev.js');
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const fetch: typeof globalThis.fetch = (input, init) =>
-  globalThis.fetch(input, { signal: AbortSignal.timeout(5000), ...init });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let root: string;
