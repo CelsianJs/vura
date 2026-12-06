@@ -16,6 +16,7 @@ import { runtimeCommand } from './commands/runtime.js';
 import { loginCommand } from './commands/login.js';
 import { teamsCommand } from './commands/teams.js';
 import { projectsCommand } from './commands/projects.js';
+import { commandHelp, globalHelp } from './usage.js';
 
 const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
   build: buildCommand,
@@ -47,7 +48,7 @@ export async function run(args: string[]): Promise<void> {
   }
 
   if (args.slice(1).some((arg) => arg === '--help' || arg === '-h')) {
-    printHelp();
+    console.log(commandHelp(command));
     return;
   }
 
@@ -55,33 +56,5 @@ export async function run(args: string[]): Promise<void> {
 }
 
 function printHelp(): void {
-  console.log(`
-  vura — Vura CLI
-
-  Commands:
-    dev         Start local development server
-    build       Build the project for deployment
-    login       Authenticate against the Vura Platform
-                  vura login [--token <t>]
-    teams       Manage Vura Platform teams
-                  vura teams list
-                  vura teams create <name> [--slug <slug>]
-    projects    Manage Vura Platform projects
-                  vura projects list [--team <id-or-slug>]
-                  vura projects create <name> [--team <id-or-slug>]
-    deploy      Deploy the built project to the Vura platform (beta)
-                  vura deploy [--prod] [--token <t>] [--api-url <u>]
-    admin       Launch the admin dashboard
-    manifest    Print the route manifest (debug)
-    routes      Inspect runtime placement without mutating infrastructure
-                  vura routes inspect [--json]
-    runtime     Explain runtime placement recommendations
-                  vura runtime advise [--json]
-    tasks       Manage and run task routes
-                  vura tasks list
-                  vura tasks run <name> [--input '<json>']
-
-  Options:
-    --help, -h  Show this help message
-`);
+  console.log(globalHelp());
 }

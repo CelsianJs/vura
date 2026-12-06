@@ -1,0 +1,126 @@
+/**
+ * What each `vura` command takes, printed by `vura --help` and
+ * `vura <command> --help`. Each command parses its own arguments; this table
+ * has to list the same flags.
+ */
+
+export interface Flag {
+  name: string;
+  /** Placeholder for the value that follows the flag, if it takes one. */
+  value?: string;
+  description: string;
+}
+
+export interface CommandUsage {
+  summary: string;
+  usage: string[];
+  flags: Flag[];
+}
+
+const TOKEN: Flag = { name: '--token', value: '<token>', description: 'API token (else VURA_TOKEN, else the one `vura login` saved)' };
+const API_URL: Flag = { name: '--api-url', value: '<url>', description: 'API base URL (else VURA_API_URL, else https://api.vura.io)' };
+
+export const USAGE: Record<string, CommandUsage> = {
+  dev: {
+    summary: 'Start the local development server',
+    usage: ['vura dev [--port <n>] [--host <addr>]'],
+    flags: [
+      { name: '--port', value: '<n>', description: 'Port to listen on (default 3000)' },
+      { name: '--host', value: '<addr>', description: 'Host to bind (default 127.0.0.1; 0.0.0.0 exposes it on the network)' },
+    ],
+  },
+  build: {
+    summary: 'Build the project into dist/ for production',
+    usage: ['vura build'],
+    flags: [],
+  },
+  login: {
+    summary: 'Authenticate against the Vura Platform',
+    usage: ['vura login [--token <token>]'],
+    flags: [{ ...TOKEN, description: 'Verify and save this token instead of prompting' }, API_URL],
+  },
+  teams: {
+    summary: 'Manage Vura Platform teams',
+    usage: ['vura teams list', 'vura teams create <name> [--slug <slug>]'],
+    flags: [{ name: '--slug', value: '<slug>', description: 'URL slug for the new team' }, TOKEN, API_URL],
+  },
+  projects: {
+    summary: 'Manage Vura Platform projects',
+    usage: ['vura projects list [--team <id-or-slug>]', 'vura projects create <name> [--team <id-or-slug>]'],
+    flags: [{ name: '--team', value: '<id-or-slug>', description: "Team to work in (else the caller's only team)" }, TOKEN, API_URL],
+  },
+  deploy: {
+    summary: 'Deploy the built project to the Vura Platform (beta)',
+    usage: ['vura deploy [--prod] [--token <token>] [--api-url <url>] [--project-id <id>]'],
+    flags: [
+      { name: '--prod', description: 'Deploy to production instead of a preview' },
+      { name: '--production', description: 'Same as --prod' },
+      TOKEN,
+      API_URL,
+      { name: '--project-id', value: '<id>', description: 'Project id (else VURA_PROJECT_ID, else .vura/project.json)' },
+    ],
+  },
+  admin: {
+    summary: 'Launch the local admin dashboard',
+    usage: ['vura admin [--port <n>] [--host <addr>]'],
+    flags: [
+      { name: '--port', value: '<n>', description: 'Port to listen on (default 4000)' },
+      { name: '--host', value: '<addr>', description: 'Loopback host to bind (default 127.0.0.1)' },
+    ],
+  },
+  manifest: {
+    summary: 'Print the route manifest (debug)',
+    usage: ['vura manifest [--json]'],
+    flags: [{ name: '--json', description: 'Also print the manifest as JSON' }],
+  },
+  routes: {
+    summary: 'Inspect runtime placement without mutating infrastructure',
+    usage: ['vura routes inspect [--json]'],
+    flags: [{ name: '--json', description: 'Print JSON instead of a table' }],
+  },
+  runtime: {
+    summary: 'Explain runtime placement recommendations',
+    usage: ['vura runtime advise [--json]'],
+    flags: [{ name: '--json', description: 'Print JSON instead of a table' }],
+  },
+  tasks: {
+    summary: 'List and run task routes',
+    usage: ['vura tasks list', "vura tasks run <name> [--input '<json>']"],
+    flags: [{ name: '--input', value: '<json>', description: 'JSON passed to the handler as ctx.input' }],
+  },
+};
+
+const HELP_FLAG = '--help, -h';
+
+/** `vura <command> --help`. */
+export function commandHelp(command: string): string {
+  const { summary, usage, flags } = USAGE[command]!;
+  const rows = [...flags.map((f) => [f.value ? `${f.name} ${f.value}` : f.name, f.description]), [HELP_FLAG, 'Show this help']];
+  const width = Math.max(...rows.map(([left]) => left!.length));
+  return `
+  vura ${command}: ${summary}
+
+  Usage:
+${usage.map((line) => `    ${line}`).join('\n')}
+
+  Flags:
+${rows.map(([left, right]) => `    ${left!.padEnd(width)}  ${right}`).join('\n')}
+`;
+}
+
+/** `vura --help`. */
+export function globalHelp(): string {
+  const lines = Object.entries(USAGE).flatMap(([name, { summary, usage }]) => [
+    `    ${name.padEnd(10)}  ${summary}`,
+    ...(usage.length > 1 || usage[0] !== `vura ${name}` ? usage.map((line) => `                  ${line}`) : []),
+  ]);
+  return `
+  vura: the Vura CLI
+
+  Commands:
+${lines.join('\n')}
+
+  Options:
+    ${HELP_FLAG}  Show help. \`vura <command> --help\` shows that command's flags.
+`;
+}
