@@ -195,6 +195,22 @@ describe('standalone dev rebuild', () => {
     expect(bundledSince(start).flat()).toEqual(['src/api/plain.ts']);
   });
 
+  it('rebuilds a browser bundle when an action it imports changes', async () => {
+    const files = appFiles(1);
+    files['src/actions/greet.ts'] = `export async function hello() { return 'hi'; }`;
+    files['src/pages/hybrid/h0.tsx'] = `import { hello } from '../../actions/greet';\nexport const page = { mode: 'hybrid' };\nexport default function Page() { return <main onClick={() => hello()}>hybrid-0</main>; }`;
+    const base = await boot(files);
+    await waitFor(`${base}/hybrid/h0`, 'hybrid-0');
+    await waitFor(`${base}/_then/pages/hybrid/h0.js`, 'hybrid-0');
+    const start = esbuildCalls.length;
+    // Same exports, so the same routes: this is the incremental path. (A
+    // changed export list changes the manifest and rebuilds everything.)
+    await put('src/actions/greet.ts', `export async function hello() { return 'hello-v2'; }`);
+    for (let i = 0; i < 80 && !bundledSince(start).flat().includes('vura-client-entry:0'); i++) await sleep(100);
+    // The server bundles inline the action; the browser bundle's stub is generated from it.
+    expect(bundledSince(start).flat().sort()).toEqual(['src/actions/greet.ts', 'src/pages/hybrid/h0.tsx', 'vura-client-entry:0']);
+  });
+
   it('does nothing for a save to a file no loaded bundle imports', async () => {
     const logs = vi.spyOn(console, 'log');
     try {

@@ -9,7 +9,7 @@
  * was built from (esbuild's metafile), relative to the project root, so the
  * dev server can tell which bundles an edit touches.
  */
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { generateClientPageEntry, vuraActionsStubPlugin, vuraBrowserResolvePlugin } from '@celsian/vura-core';
 import type { PageRoute } from '@celsian/vura-core';
 import { clientEntriesPlugin, clientEntryPoint, clientEntryText } from './client-entries.js';
@@ -26,6 +26,13 @@ const isJsx = (filePath: string) => filePath.endsWith('.tsx') || filePath.endsWi
 export function createDevBundler(projectRoot: string) {
   const outdir = join(projectRoot, 'node_modules', '.then-dev-cache', 'out');
   const metaKey = (file: string) => relative(projectRoot, file).split(sep).join('/');
+  // A plugin namespace prefixes the path: the actions stub plugin loads
+  // `src/actions/*` as `vura-action-stub:/abs/path`. Strip it so an edit to
+  // the action file is seen as an edit to that input.
+  const inputPath = (key: string) => {
+    const path = /^[\w-]+:(.+)$/.exec(key)?.[1];
+    return path !== undefined && isAbsolute(path) ? metaKey(path) : key;
+  };
 
   async function run(options: Record<string, unknown>, names: string[]): Promise<DevBundle[]> {
     const { build } = await import('esbuild');
@@ -36,7 +43,7 @@ export function createDevBundler(projectRoot: string) {
       const text = texts.get(file);
       const output = result.metafile!.outputs[metaKey(file)];
       if (text === undefined || !output) throw new Error(`esbuild emitted no bundle named ${name}`);
-      return { text, inputs: new Set(Object.keys(output.inputs)) };
+      return { text, inputs: new Set(Object.keys(output.inputs).map(inputPath)) };
     });
   }
 
