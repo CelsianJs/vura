@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import * as readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { agentsMd, CLAUDE_MD } from './agents.js';
 
 interface CreateVuraPackageMetadata {
   version?: string;
@@ -248,6 +249,8 @@ export function getFiles(projectName: string, options: ScaffoldOptions = {}): Re
     files['src/api/chat.ts'] = HOT_CHAT_ROUTE;
   }
   if (options.tasks) files['src/api/cleanup.ts'] = CLEANUP_TASK_ROUTE;
+  files['AGENTS.md'] = agentsMd(projectName, options);
+  files['CLAUDE.md'] = CLAUDE_MD;
   return files;
 }
 

@@ -25,7 +25,7 @@ yarn create vura my-app
 
 ## What you got
 
-Running `create-vura` emits eleven files:
+Running `create-vura` emits thirteen files:
 
 ```
 my-app/
@@ -34,6 +34,8 @@ my-app/
 ├── tsconfig.json
 ├── .gitignore
 ├── README.md
+├── AGENTS.md              ← commands, layout and rules for coding agents
+├── CLAUDE.md              ← one line, @AGENTS.md, for Claude Code
 └── src/
     ├── styles.ts          ← shared style strings the pages import
     ├── pages/

@@ -320,4 +320,4 @@ When `project-name` is omitted, the scaffolder prompts interactively.
     npm run dev
 ```
 
-The default scaffold has static pages, a client page, and serverless `/api/hello` and `/api/health` routes, so it deploys on Vura's free tier. The self-host CI jobs scaffold with `--hot --tasks` and smoke-test every route kind.
+The default scaffold has static pages, a client page, and serverless `/api/hello` and `/api/health` routes, so it deploys on Vura's free tier. It also writes `AGENTS.md`, which tells coding agents the project's commands, layout, page modes, loaders, actions and the rules that are easy to get wrong, and a `CLAUDE.md` that imports it. The self-host CI jobs scaffold with `--hot --tasks` and smoke-test every route kind.
