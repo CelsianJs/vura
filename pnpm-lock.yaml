@@ -152,11 +152,11 @@ importers:
   packages/core:
     dependencies:
       '@celsian/core':
-        specifier: ^0.6.6
-        version: 0.6.6(ws@8.23.1)
+        specifier: ^0.7.0
+        version: 0.7.0(ws@8.23.1)
       '@celsian/jwt':
-        specifier: ^0.6.6
-        version: 0.6.6(ws@8.23.1)
+        specifier: ^0.7.0
+        version: 0.7.0(ws@8.23.1)
       '@celsian/vura-compiler':
         specifier: workspace:0.10.0
         version: link:../compiler
@@ -283,8 +283,8 @@ packages:
     resolution: {integrity: sha512-Vj1jF3cPfxg7OAfoI7QnVKLoILlm2JF9pnVHrX8qx7AHMiYWT+NDAA7jChlNgRS4WTLc/fD1lXLmPixluj+3Gg==}
     engines: {node: '>=6.9.0'}
 
-  '@celsian/core@0.6.6':
-    resolution: {integrity: sha512-AouTosdqHCWBag6b/4LoF5NNywM6uPlP1fHsmzNoxCiKNPQNYbMKdx2Y9vg/ognMxaJSdRRRbveODFo1Pz95Zw==}
+  '@celsian/core@0.7.0':
+    resolution: {integrity: sha512-CPrLIqDTQut089lUXM/hMTjYmKXqZh3DFIUHrqd/8quJEdHN/fpvQAQTOAZEMJHNVqFp008mLuRh0T33CF86Hg==}
     engines: {node: '>=20'}
     peerDependencies:
       ws: ^8.23.1
@@ -292,12 +292,12 @@ packages:
       ws:
         optional: true
 
-  '@celsian/jwt@0.6.6':
-    resolution: {integrity: sha512-hxQoX/7pJUceiiJUc7IcMwKElUmFHjHA0I7JGnCsvOmOlY6HUu/a28+qEHeoNaavmSXOvfmlbiyT7P7OggzQEw==}
+  '@celsian/jwt@0.7.0':
+    resolution: {integrity: sha512-8K2QTIOAfb7h/ZKCRF4JK/CXmy8coh6309byaZ2y0+vap1zq8iYSD0rYkFPB20q/ijoCpgrG4wkQhuZuVYlb2g==}
     engines: {node: '>=20'}
 
-  '@celsian/schema@0.6.6':
-    resolution: {integrity: sha512-+6tqC2MAqe+VHV1bumPvcEUOLRfuY9y1IKr0DtW48+AVY6k/5g+B7nw6Sj1MzOL1er4yqlaC1cVcyy8iLkWA6g==}
+  '@celsian/schema@0.7.0':
+    resolution: {integrity: sha512-JYDuMXIbfe62LFrpAho57auTwySqppOi7LXV9v/u8K7po+smJoi9VrPYo9xs/mCmJ043G9P4unR35ML27NZdkQ==}
     engines: {node: '>=20'}
     peerDependencies:
       '@sinclair/typebox': '>=0.30.0'
@@ -2223,9 +2223,9 @@ snapshots:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@celsian/core@0.6.6(ws@8.23.1)':
+  '@celsian/core@0.7.0(ws@8.23.1)':
     dependencies:
-      '@celsian/schema': 0.6.6
+      '@celsian/schema': 0.7.0
     optionalDependencies:
       ws: 8.23.1
     transitivePeerDependencies:
@@ -2233,9 +2233,9 @@ snapshots:
       - valibot
       - zod
 
-  '@celsian/jwt@0.6.6(ws@8.23.1)':
+  '@celsian/jwt@0.7.0(ws@8.23.1)':
     dependencies:
-      '@celsian/core': 0.6.6(ws@8.23.1)
+      '@celsian/core': 0.7.0(ws@8.23.1)
       jose: 6.2.12
     transitivePeerDependencies:
       - '@sinclair/typebox'
@@ -2243,7 +2243,7 @@ snapshots:
       - ws
       - zod
 
-  '@celsian/schema@0.6.6': {}
+  '@celsian/schema@0.7.0': {}
 
   '@cloudflare/kv-asset-handler@0.5.0': {}
 
