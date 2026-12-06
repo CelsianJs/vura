@@ -75,7 +75,7 @@
     "typescript"
   ],
   "engines": {
-    "node": ">=20 <23"
+    "node": ">=20"
   },
   "peerDependencies": {
     "ws": "^8.23.1"

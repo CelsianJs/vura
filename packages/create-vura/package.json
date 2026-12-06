@@ -33,7 +33,7 @@
     "url": "https://github.com/CelsianJs/vura/issues"
   },
   "engines": {
-    "node": ">=20 <23"
+    "node": ">=20"
   },
   "vuraScaffold": {
     "dependencies": {

@@ -23,5 +23,5 @@
   "repository": { "type": "git", "url": "git+https://github.com/CelsianJs/vura.git" },
   "homepage": "https://github.com/CelsianJs/vura#readme",
   "bugs": { "url": "https://github.com/CelsianJs/vura/issues" },
-  "engines": { "node": ">=20 <23" }
+  "engines": { "node": ">=20" }
 }

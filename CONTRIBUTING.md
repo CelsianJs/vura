@@ -4,7 +4,7 @@ Thanks for helping improve Vura.
 
 ## Development
 
-Vura is verified on Node.js 20 and 22 with pnpm 10.11.0.
+Vura is verified on Node.js 20, 22, 24 and 26 with pnpm 10.11.0. Node 25 and later do not bundle Corepack; install it with `npm i -g corepack` or use pnpm directly.
 
 ```sh
 corepack enable

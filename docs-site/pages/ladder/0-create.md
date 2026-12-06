@@ -4,7 +4,7 @@ You need a working app.
 
 ## Prerequisites
 
-Node 20 or 22. Any package manager (npm, pnpm, or yarn).
+Node 20, 22, 24 or 26. Any package manager (npm, pnpm, or yarn).
 
 ## Create the project
 
