@@ -43,15 +43,17 @@ my-app/
     │   ├── about.tsx      ← static about page
     │   └── dashboard.tsx  ← client-interactive page (signals)
     └── api/
-        ├── hello.ts       ← serverless GET /api/hello
-        └── health.ts      ← serverless GET /api/health (uptime)
+        ├── hello.ts       ← Function route, GET /api/hello
+        └── health.ts      ← Function route, GET /api/health (uptime)
 ```
 
 The home page, as emitted by `create-vura`:
 
 ```tsx
 // src/pages/index.tsx
-export const page = { mode: 'static', title: 'Home — my-app' };
+import { baseStyles } from '../styles.js';
+
+export const page = { mode: 'static', title: 'Home — my-app', styles: [baseStyles] };
 
 export default function HomePage() {
   return (
@@ -74,14 +76,15 @@ The hello API, as emitted:
 // src/api/hello.ts
 import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
 
-export const route = { kind: 'serverless' };
+// Function is the safe default: scale-to-zero compute with 1 GiB of memory.
+export const route = { compute: { class: 'function', memory: '1gb' } };
 
 export function GET(req: CelsianRequest, reply: CelsianReply) {
   return reply.json({ message: 'Hello from Vura!' });
 }
 ```
 
-Static pages, a client page, and serverless routes, all in the same project with no glue. Everything in the default scaffold deploys on Vura's free tier: pages are static files and API routes are Functions that scale to zero.
+Static pages, a client page, and Function routes, all in the same project with no glue. Everything in the default scaffold deploys on Vura's free tier: pages are static files and API routes are Functions that scale to zero.
 
 ## Opt-in examples
 
