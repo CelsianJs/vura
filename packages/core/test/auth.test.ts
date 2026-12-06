@@ -242,7 +242,9 @@ describe('cookieSession — integration tests', () => {
   });
 
   it('short secret throws at factory call', () => {
-    expect(() => cookieSession({ secret: 'tooshort' })).toThrow();
+    expect(() => cookieSession({ secret: 'tooshort' })).toThrow(/at least 32 characters \(got 8\)/);
+    expect(() => cookieSession({ secret: 'x'.repeat(31) })).toThrow(/at least 32 characters/);
+    expect(() => cookieSession({ secret: 'x'.repeat(32) })).not.toThrow();
   });
 
   it('Path=/ is present in the emitted cookie', async () => {
