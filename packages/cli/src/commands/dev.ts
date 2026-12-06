@@ -238,8 +238,9 @@ export async function startStandaloneServer(
   // wedge) must survive across connections/requests, matching prod (one
   // bundled instance) and Vite dev (ssrLoadModule's cache). importBundle
   // imports a unique URL per call, so without this cache every connection got
-  // a fresh instance. Cleared on fs-watcher rescan: edits still apply on the
-  // next connection/request — the documented dev contract.
+  // a fresh instance. An fs-watcher rescan replaces the modules a save touched:
+  // edits still apply on the next connection/request — the documented dev
+  // contract.
   interface ModuleCache {
     modules: Map<string, Promise<Record<string, unknown>>>;
     /** The source files each loaded bundle was built from. */
@@ -966,9 +967,8 @@ export async function startStandaloneServer(
         // carry every other module instance and bundle into the new generation.
         // A route file that was never loaded is bundled only when it changed,
         // which validates it; otherwise it stays lazy and loads from disk.
-        const changed = changedFiles(committedSource, source);
-        const touched = (inputs: ReadonlySet<string> | undefined) =>
-          inputs !== undefined && [...changed].some((file) => inputs.has(file));
+        const changed = [...changedFiles(committedSource, source)];
+        const touched = (inputs: ReadonlySet<string>) => changed.some((file) => inputs.has(file));
         const rebuildServer: string[] = [];
         for (const filePath of new Set(serverEntries)) {
           const inputs = moduleCache.inputs.get(filePath);
@@ -976,7 +976,7 @@ export async function startStandaloneServer(
           if (inputs && mod && !touched(inputs)) {
             nextModules.modules.set(filePath, mod);
             nextModules.inputs.set(filePath, inputs);
-          } else if (inputs || changed.has(filePath)) {
+          } else if (inputs || changed.includes(filePath)) {
             rebuildServer.push(filePath);
           }
         }
@@ -987,7 +987,7 @@ export async function startStandaloneServer(
           if (inputs && text !== undefined && !touched(inputs)) {
             nextBundles.text.set(page.filePath, text);
             nextBundles.inputs.set(page.filePath, inputs);
-          } else if (inputs || changed.has(page.filePath)) {
+          } else if (inputs || changed.includes(page.filePath)) {
             rebuildBrowser.push(page);
           }
         }
