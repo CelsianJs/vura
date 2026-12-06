@@ -110,6 +110,13 @@ describe('vura build esbuild batching', () => {
     expect(large.length).toBeLessThanOrEqual(6);
   }, 60_000);
 
+  it('fails the build with the bundler error when a server module is broken', async () => {
+    const root = writeApp(2);
+    writeFileSync(join(root, 'src/api/r1.ts'), 'export function GET( {\n');
+
+    await expect(buildApp(root)).rejects.toThrow(/src\/api\/r1\.ts/);
+  }, 60_000);
+
   it('bundles each build-time page and layout once and renders every page inside the layout', async () => {
     const root = writeApp(3);
     const calls = await buildApp(root);

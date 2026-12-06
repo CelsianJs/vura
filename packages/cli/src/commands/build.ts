@@ -636,10 +636,14 @@ export async function buildCommand(_args: string[]): Promise<void> {
   // built-in Node server sends by Accept-Encoding. Adapters copy dist/static
   // and dist/public into their own output and serve or compress it their own
   // way, so with an adapter nothing is written.
-  if (!config.adapter && config.build?.precompress !== false) {
-    const written = await precompressStaticAssets([join(root, 'dist', 'static'), join(root, 'dist', 'public')]);
-    if (written > 0) console.log(`  Precompressed static assets (${written} brotli and gzip files)`);
-  }
+  //
+  // It runs alongside step 5: compression reads dist/static and dist/public,
+  // and core's build writes dist/server, dist/functions and the manifest. With
+  // an adapter there is nothing to compress, so the adapter still runs after
+  // every write to dist/static. Errors are reported in step order.
+  const precompressing = !config.adapter && config.build?.precompress !== false
+    ? precompressStaticAssets([join(root, 'dist', 'static'), join(root, 'dist', 'public')])
+    : Promise.resolve(0);
 
   // 5. Build API routes, task entries and the adapter artifacts.
   //
@@ -650,7 +654,11 @@ export async function buildCommand(_args: string[]): Promise<void> {
   // either nothing on a clean build or the PREVIOUS build's HTML on a dirty
   // one. It ran fourth of nine only because the page render was added later.
   console.log('  Building...');
-  const result = await build(manifest, config, root);
+  const [precompressed, built] = await Promise.allSettled([precompressing, build(manifest, config, root)]);
+  if (precompressed.status === 'rejected') throw precompressed.reason;
+  if (built.status === 'rejected') throw built.reason;
+  const result = built.value;
+  if (precompressed.value > 0) console.log(`  Precompressed static assets (${precompressed.value} brotli and gzip files)`);
 
   console.log(`  Server entry: ${result.serverEntry}`);
   console.log(`  Functions: ${result.functions.length} serverless bundles`);
