@@ -1,5 +1,6 @@
 import { buildManifest } from '@celsian/vura-core';
 import { inspectRuntime } from './runtime-profile.js';
+import { plural } from '../plural.js';
 
 function hasJsonFlag(args: string[]): boolean {
   return args.includes('--json');
@@ -31,5 +32,5 @@ export async function routesCommand(args: string[], projectRoot?: string): Promi
     console.log(`    ${route.effectiveProfile.padEnd(10)} ${route.type.padEnd(4)}${methods.padEnd(10)} ${route.pattern}${schedule}`);
   }
   console.log();
-  console.log(`  Total: ${inspection.routes.length} runtime entries`);
+  console.log(`  Total: ${plural(inspection.routes.length, 'runtime entry', 'runtime entries')}`);
 }
