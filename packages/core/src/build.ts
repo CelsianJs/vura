@@ -25,7 +25,7 @@
 
 import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, dirname, relative } from 'node:path';
+import { join, dirname, extname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RouteManifest, ApiRoute, PageRoute } from './manifest.js';
 import type { ThenConfig, AdapterBuildContext } from './config.js';
@@ -739,24 +739,27 @@ export async function build(
   await writeFile(join(functionsDir, 'package.json'), JSON.stringify({ type: 'module' }, null, 2) + '\n');
   functionsWritten.add(join(functionsDir, 'package.json'));
 
-  // Bundle API modules for the generated hot server. The generated server is
-  // plain ESM and imports `dist/server/api/**/*.js`, so TypeScript source
-  // routes must be transpiled even when callers use the core build API
-  // directly instead of going through the CLI.
-  await bundleServerApiModules(manifest, projectRoot, serverDir, serverWritten);
-
-  // Bundle server-mode page modules (dist/server/pages/**/*.js).
-  // The thin server entry imports these at `./pages/...`; they must exist
-  // before bundleServerEntry is called so esbuild can resolve them.
-  await bundleServerPageModules(manifest, projectRoot, serverDir, serverWritten);
-
-  // Bundle project middleware (dist/server/middleware.js), next to the entry
-  // that imports it.
-  await bundleMiddlewareModule(manifest, projectRoot, serverDir, serverWritten);
-
-  // Bundle server actions (dist/server/actions/**/*.js), next to the entry that
-  // imports them.
-  await bundleServerActionModules(manifest, projectRoot, serverDir, serverWritten);
+  // Bundle API modules, server-mode page and layout modules, middleware and
+  // server actions into dist/server. They share one set of esbuild options, so
+  // they are one esbuild call with an entry point per module. Without
+  // `splitting` each entry still becomes its own self-contained file with its
+  // own copy of the vura-core shim, exactly as one call per module produced.
+  //
+  // The page modules must exist before bundleServerEntry runs: the thin server
+  // entry imports them at `./pages/...`.
+  //
+  // API modules are imported by the server entry, which bundles what-framework,
+  // so it stays external here; the same holds for pages, middleware and
+  // actions. The actions stub plugin is deliberately absent: this is the server
+  // side, where the real implementation is the point.
+  const serverModuleJobs = [
+    ...serverApiModuleJobs(manifest, projectRoot, serverDir),
+    ...serverPageModuleJobs(manifest, projectRoot, serverDir),
+    ...middlewareModuleJobs(manifest, projectRoot, serverDir),
+    ...serverActionModuleJobs(manifest, projectRoot, serverDir),
+  ];
+  await bundleRouteModules(serverModuleJobs, projectRoot, 'node', true);
+  for (const job of serverModuleJobs) serverWritten.add(job.outfile);
 
   // Generated route/page artifacts use ESM .js output. Make the dist/server
   // subtree self-describing so Node treats those files as modules even when
@@ -784,11 +787,14 @@ export async function build(
   let globalHooksBundle: Buffer | undefined;
   if (globalHooksFile && serverlessRoutes.length > 0) {
     const bundledHooksPath = join(functionsDir, '_global-hooks.js');
-    await bundleRouteModule({ filePath: globalHooksFile }, projectRoot, bundledHooksPath, 'neutral');
+    await bundleRouteModules([{ filePath: globalHooksFile, outfile: bundledHooksPath }], projectRoot, 'neutral');
     globalHooksBundle = await readFile(bundledHooksPath);
     await rm(bundledHooksPath, { force: true });
   }
 
+  // route.js for every serverless and task route is one esbuild call, and the
+  // task entries (which import their sibling ./route.js) are a second one.
+  const routeJobs: RouteModuleJob[] = [];
   for (const route of serverlessRoutes) {
     const funcName = route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
     const funcDir = join(functionsDir, funcName);
@@ -797,7 +803,7 @@ export async function build(
     const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile);
     const entryPath = join(funcDir, 'index.js');
     await writeFile(entryPath, entryCode);
-    await bundleRouteModule(route, projectRoot, join(funcDir, 'route.js'), 'neutral');
+    routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
     if (globalHooksBundle) await writeFile(join(funcDir, 'hooks.js'), globalHooksBundle);
     functionsWritten.add(entryPath);
     functionsWritten.add(join(funcDir, 'route.js'));
@@ -809,14 +815,14 @@ export async function build(
   // 3. Generate task entries for task routes
   const taskEntries: BuildResult['taskEntries'] = [];
   const taskRoutes = manifest.api.filter(r => r.kind === 'task');
+  const taskEntryJobs: Array<{ sourcePath: string; outfile: string }> = [];
 
   for (const route of taskRoutes) {
     const funcName = 'task_' + route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
     const funcDir = join(functionsDir, funcName);
     await mkdir(funcDir, { recursive: true });
 
-    // route.js must exist before the entry is bundled (the thin source imports it).
-    await bundleRouteModule(route, projectRoot, join(funcDir, 'route.js'), 'neutral');
+    routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
 
     // Thin source delegating to core runTaskOnce (written for inspection, like
     // entry.source.mjs), then esbuild-bundled self-contained for Workers.
@@ -824,13 +830,18 @@ export async function build(
     const sourcePath = join(funcDir, 'index.source.mjs');
     await writeFile(sourcePath, entryCode);
     const entryPath = join(funcDir, 'index.js');
-    await bundleTaskEntry(sourcePath, entryPath, projectRoot);
+    taskEntryJobs.push({ sourcePath, outfile: entryPath });
     functionsWritten.add(join(funcDir, 'route.js'));
     functionsWritten.add(sourcePath);
     functionsWritten.add(entryPath);
 
     taskEntries.push({ route, entryPath });
   }
+
+  await bundleRouteModules(routeJobs, projectRoot, 'neutral');
+  // route.js must exist before the task entries are bundled (each thin source
+  // imports its sibling).
+  await bundleTaskEntries(taskEntryJobs, projectRoot);
 
   // 4. Write manifest
   await writeFile(
@@ -871,31 +882,89 @@ const NODE_EXTERNAL_BUILTINS = [
   'child_process', 'worker_threads', 'perf_hooks', 'v8', 'vm',
 ];
 
-async function bundleRouteModule(
-  route: Pick<ApiRoute, 'filePath'>,
+interface RouteModuleJob {
+  /** Source path relative to the project root. */
+  filePath: string;
+  /** Absolute output path. */
+  outfile: string;
+}
+
+/**
+ * The common directory of a set of absolute paths, for esbuild's `outdir`.
+ */
+function commonDir(paths: string[]): string {
+  let dir = dirname(paths[0]);
+  while (!paths.every(p => p.startsWith(dir + sep))) {
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return dir;
+}
+
+/**
+ * Run one esbuild call per output extension for a set of entry points that
+ * share options. esbuild names each output `<outdir>/<out><outExtension>`, and
+ * `outExtension` is per call, so a project with an `.mts` API module (emitted
+ * as `.mjs`) gets a second call; everything else is one.
+ *
+ * No `splitting`: every entry point is bundled on its own and written as a
+ * self-contained file, byte for byte what a call per entry produced.
+ */
+async function buildEntries(
+  entries: Array<{ in: string; outfile: string }>,
+  options: Record<string, unknown>,
+): Promise<void> {
+  if (entries.length === 0) return;
+  // A later entry for the same output path replaced the earlier one when each
+  // was its own call; keep that rather than letting esbuild refuse the build.
+  const byOutfile = new Map<string, string>();
+  for (const entry of entries) {
+    byOutfile.delete(entry.outfile);
+    byOutfile.set(entry.outfile, entry.in);
+  }
+  const byExtension = new Map<string, Array<{ in: string; outfile: string }>>();
+  for (const [outfile, input] of byOutfile) {
+    const ext = extname(outfile);
+    const group = byExtension.get(ext) ?? [];
+    group.push({ in: input, outfile });
+    byExtension.set(ext, group);
+  }
+
+  const { build: esbuild } = await import('esbuild');
+  for (const [ext, group] of byExtension) {
+    const outdir = commonDir(group.map(e => e.outfile));
+    await esbuild({
+      ...options,
+      entryPoints: group.map(e => ({ in: e.in, out: relative(outdir, e.outfile).slice(0, -ext.length) })),
+      outdir,
+      outExtension: { '.js': ext },
+    });
+  }
+}
+
+async function bundleRouteModules(
+  jobs: RouteModuleJob[],
   projectRoot: string,
-  outfile: string,
   platform: 'node' | 'neutral' = 'node',
   /** When true, what-framework is kept external (caller bundles it). Default: false. */
   keepWhatFwExternal = false,
 ): Promise<void> {
-  const absPath = join(projectRoot, route.filePath);
-  if (!existsSync(absPath)) {
-    throw new Error(`Route source not found for ${route.filePath}: ${absPath}`);
-  }
-
-  const { build: esbuild } = await import('esbuild');
-  await mkdir(dirname(outfile), { recursive: true });
+  const entries = jobs.map(job => {
+    const absPath = join(projectRoot, job.filePath);
+    if (!existsSync(absPath)) {
+      throw new Error(`Route source not found for ${job.filePath}: ${absPath}`);
+    }
+    return { in: absPath, outfile: job.outfile };
+  });
   const externalList = keepWhatFwExternal
     ? ['what-framework', 'what-framework/*', ...NODE_EXTERNAL_BUILTINS]
     : [...NODE_EXTERNAL_BUILTINS];
-  await esbuild({
-    entryPoints: [absPath],
+  await buildEntries(entries, {
     bundle: true,
     format: 'esm',
     target: 'es2022',
     platform,
-    outfile,
     jsx: 'automatic',
     jsxImportSource: '@celsian/vura-core',
     absWorkingDir: projectRoot,
@@ -907,25 +976,21 @@ async function bundleRouteModule(
 }
 
 /**
- * Bundle a generated task-entry thin source into a self-contained Workers
- * module. Neutral platform (no Node builtins at runtime), `./route.js` inlined
+ * Bundle generated task-entry thin sources into self-contained Workers
+ * modules. Neutral platform (no Node builtins at runtime), `./route.js` inlined
  * from the already-bundled sibling, core runtime inlined via the self-resolve
  * shim, and the same `process` shim banner as other neutral bundles (core's
  * enqueue/steps read process.env for platform detection).
  */
-async function bundleTaskEntry(
-  sourcePath: string,
-  outfile: string,
+async function bundleTaskEntries(
+  jobs: Array<{ sourcePath: string; outfile: string }>,
   projectRoot: string,
 ): Promise<void> {
-  const { build: esbuild } = await import('esbuild');
-  await esbuild({
-    entryPoints: [sourcePath],
+  await buildEntries(jobs.map(job => ({ in: job.sourcePath, outfile: job.outfile })), {
     bundle: true,
     format: 'esm',
     target: 'es2022',
     platform: 'neutral',
-    outfile,
     absWorkingDir: projectRoot,
     nodePaths: [join(projectRoot, 'node_modules'), join(process.cwd(), 'node_modules')],
     plugins: [vuraCoreSelfResolvePlugin()],
@@ -934,110 +999,44 @@ async function bundleTaskEntry(
   });
 }
 
-async function bundleServerApiModules(
-  manifest: RouteManifest,
-  projectRoot: string,
-  serverDir: string,
-  written: Set<string>,
-): Promise<void> {
-  if (manifest.api.length === 0) return;
-
+/** API modules, plus the optional global hooks file, under dist/server/api. */
+function serverApiModuleJobs(manifest: RouteManifest, projectRoot: string, serverDir: string): RouteModuleJob[] {
+  if (manifest.api.length === 0) return [];
   const apiOutDir = join(serverDir, 'api');
-  await mkdir(apiOutDir, { recursive: true });
-
   const modulePaths = new Set(manifest.api.map(route => route.filePath));
   const globalHooksFile = findGlobalHooksFile(projectRoot);
   if (globalHooksFile) modulePaths.add(globalHooksFile);
 
+  const jobs: RouteModuleJob[] = [];
   for (const filePath of modulePaths) {
-    const absPath = join(projectRoot, filePath);
     // Hooks file may not exist (it's optional); route files must exist.
-    if (!existsSync(absPath)) {
-      const isHooksFile = GLOBAL_HOOKS_FILENAMES.includes(filePath);
-      if (isHooksFile) continue;
-      throw new Error(`Route source not found for ${filePath}: ${absPath}`);
-    }
-
+    if (!existsSync(join(projectRoot, filePath)) && GLOBAL_HOOKS_FILENAMES.includes(filePath)) continue;
     const relativeApiPath = filePath.replace(/^src\/api\//, '').replace(/^src\//, '');
     const outFile = relativeApiPath.replace(/\.([mc])?tsx?$/, '.$1js');
-    const outPath = join(apiOutDir, outFile);
-    await mkdir(dirname(outPath), { recursive: true });
-
-    // Server API modules are imported by the server entry which bundles
-    // what-framework — keep it external here to avoid double-bundling.
-    await bundleRouteModule({ filePath }, projectRoot, outPath, 'node', true);
-    written.add(outPath);
+    jobs.push({ filePath, outfile: join(apiOutDir, outFile) });
   }
+  return jobs;
 }
 
-/**
- * Bundle `src/middleware.ts` to `dist/server/middleware.js`.
- *
- * Same externals as a page module: what-framework stays external so it is not
- * double-bundled, and `@celsian/vura-core` resolves through the runtime shim.
- */
-async function bundleMiddlewareModule(
-  manifest: RouteManifest,
-  projectRoot: string,
-  serverDir: string,
-  written: Set<string>,
-): Promise<void> {
-  if (!manifest.middleware) return;
-  const absPath = join(projectRoot, manifest.middleware);
-  if (!existsSync(absPath)) return;
-
-  await mkdir(serverDir, { recursive: true });
-  await bundleRouteModule(
-    { filePath: manifest.middleware },
-    projectRoot,
-    join(serverDir, 'middleware.js'),
-    'node',
-    true,
-  );
-  written.add(join(serverDir, 'middleware.js'));
+/** `src/middleware.ts` to `dist/server/middleware.js`. */
+function middlewareModuleJobs(manifest: RouteManifest, projectRoot: string, serverDir: string): RouteModuleJob[] {
+  if (!manifest.middleware || !existsSync(join(projectRoot, manifest.middleware))) return [];
+  return [{ filePath: manifest.middleware, outfile: join(serverDir, 'middleware.js') }];
 }
 
-/**
- * Bundle every `src/actions/*` module to `dist/server/actions/`.
- *
- * Same externals as a page or middleware module: what-framework stays external
- * so it is not double-bundled, and `@celsian/vura-core` resolves through the
- * runtime shim. The stub plugin is deliberately absent — this is the server
- * side, where the real implementation is the point.
- */
-async function bundleServerActionModules(
-  manifest: RouteManifest,
-  projectRoot: string,
-  serverDir: string,
-  written: Set<string>,
-): Promise<void> {
-  const actions = manifest.actions ?? [];
-  if (actions.length === 0) return;
-
+/** Every `src/actions/*` module to `dist/server/actions/`. */
+function serverActionModuleJobs(manifest: RouteManifest, projectRoot: string, serverDir: string): RouteModuleJob[] {
   const actionsOutDir = join(serverDir, 'actions');
-  await mkdir(actionsOutDir, { recursive: true });
-
-  for (const mod of actions) {
-    const absPath = join(projectRoot, mod.filePath);
-    if (!existsSync(absPath)) continue;
-
-    const outFile = mod.filePath
-      .replace(/^src\/actions\//, '')
-      .replace(/\.([mc])?[tj]sx?$/, '.js');
-    const outPath = join(actionsOutDir, outFile);
-    await mkdir(dirname(outPath), { recursive: true });
-
-    await bundleRouteModule({ filePath: mod.filePath }, projectRoot, outPath, 'node', true);
-    written.add(outPath);
-  }
+  return (manifest.actions ?? [])
+    .filter(mod => existsSync(join(projectRoot, mod.filePath)))
+    .map(mod => ({
+      filePath: mod.filePath,
+      outfile: join(actionsOutDir, mod.filePath.replace(/^src\/actions\//, '').replace(/\.([mc])?[tj]sx?$/, '.js')),
+    }));
 }
 
-async function bundleServerPageModules(
-  manifest: RouteManifest,
-  projectRoot: string,
-  serverDir: string,
-  written: Set<string>,
-): Promise<void> {
+/** Server and hybrid pages and every layout above them, under dist/server/pages. */
+function serverPageModuleJobs(manifest: RouteManifest, projectRoot: string, serverDir: string): RouteModuleJob[] {
   const serverPages = manifest.pages.filter(p => p.mode === 'server' || p.mode === 'hybrid');
   const layoutPaths = new Set<string>();
   for (const page of serverPages) {
@@ -1046,30 +1045,13 @@ async function bundleServerPageModules(
     }
   }
 
-  const allPageFiles = [
-    ...serverPages.map(p => p.filePath),
-    ...layoutPaths,
-  ];
-
-  if (allPageFiles.length === 0) return;
-
   const pageOutDir = join(serverDir, 'pages');
-  await mkdir(pageOutDir, { recursive: true });
-
-  for (const filePath of allPageFiles) {
-    const absPath = join(projectRoot, filePath);
-    if (!existsSync(absPath)) continue;
-
-    const relativePagePath = filePath.replace(/^src\/pages\//, '');
-    const outFile = relativePagePath.replace(/\.([mc])?tsx?$/, '.$1js');
-    const outPath = join(pageOutDir, outFile);
-    await mkdir(dirname(outPath), { recursive: true });
-
-    // Pages import @celsian/vura-core (jsx-runtime) and what-framework — keep
-    // what-framework external so it's not double-bundled (server entry bundles it).
-    await bundleRouteModule({ filePath }, projectRoot, outPath, 'node', true);
-    written.add(outPath);
-  }
+  return [...serverPages.map(p => p.filePath), ...layoutPaths]
+    .filter(filePath => existsSync(join(projectRoot, filePath)))
+    .map(filePath => ({
+      filePath,
+      outfile: join(pageOutDir, filePath.replace(/^src\/pages\//, '').replace(/\.([mc])?tsx?$/, '.$1js')),
+    }));
 }
 
 // ─── Helpers ───

@@ -96,6 +96,9 @@ kill_timeout = "30s"
 
 const nativeImport = (specifier: string): Promise<any> => import(/* @vite-ignore */ specifier);
 
+/** The module name of a generated browser entry, as esbuild prints it into the bundle. */
+const CLIENT_ENTRY_FILENAME = '__vura-client-entry__.js';
+
 /**
  * Write dist/package.json.
  *
@@ -247,7 +250,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
   // Shared esbuild helpers
   const { build: esbuild } = await import('esbuild');
   const { join, resolve } = await import('node:path');
-  const { mkdir, readFile, rename, rm, readdir } = await import('node:fs/promises');
+  const { mkdir, writeFile, rm, readdir } = await import('node:fs/promises');
   const { existsSync } = await import('node:fs');
   const { createHash } = await import('node:crypto');
 
@@ -380,61 +383,99 @@ export async function buildCommand(_args: string[]): Promise<void> {
     // nothing references it any more.
     const emittedBundles = new Set<string>();
 
+    // All entries go through one esbuild call. Each entry is a generated
+    // wrapper with no file of its own, so a plugin serves it. Without
+    // `splitting` every entry still becomes its own self-contained bundle with
+    // its own copy of what-framework, as one call per page produced.
+    //
+    // The wrapper's module path is `<page dir>/__vura-client-entry__.js`, which
+    // is what the stdin entry of a per-page call was called, so esbuild prints
+    // the same path comment into the bundle. Two pages in one directory would
+    // share that path, so each carries a `?<n>` suffix to stay a distinct
+    // module; the suffix is removed from the comment again before hashing, so
+    // the bundle bytes and their content-hashed names do not depend on how the
+    // build was batched.
     const { dirname, basename } = await import('node:path');
-    for (const page of browserPages) {
+    const entries = browserPages.map((page) => {
       const absPath = resolve(root, page.filePath);
-      const outFile = page.filePath.replace(/^src\/pages\//, '').replace(/\.(tsx|jsx|ts|js)$/, '.js');
-      const outPath = join(clientPagesDir, outFile);
-      await mkdir(join(outPath, '..'), { recursive: true });
+      return {
+        page,
+        resolveDir: dirname(absPath),
+        outFile: page.filePath.replace(/^src\/pages\//, '').replace(/\.(tsx|jsx|ts|js)$/, '.js'),
+        contents: generateClientPageEntry(
+          `./${basename(absPath)}`,
+          page.mode as 'client' | 'hybrid',
+          // The server rendered this page inside its layouts, so the browser
+          // has to hydrate the same tree. Specifiers are relative to the
+          // page's own directory, which is the entry's resolveDir.
+          { layoutImportSpecifiers: layoutSpecifiersFor(page, root) },
+        ),
+      };
+    });
+    const clientEntryPlugin = {
+      name: 'vura-client-entries',
+      setup(build: any) {
+        build.onResolve({ filter: /^vura-client-entry:\d+$/ }, (args: any) => {
+          const index = Number(args.path.slice('vura-client-entry:'.length));
+          return {
+            path: join(entries[index].resolveDir, CLIENT_ENTRY_FILENAME),
+            suffix: `?${index}`,
+            pluginData: { vuraClientEntry: index },
+          };
+        });
+        build.onLoad({ filter: /__vura-client-entry__\.js$/ }, (args: any) => {
+          const index = args.pluginData?.vuraClientEntry;
+          if (typeof index !== 'number') return undefined;
+          return { contents: entries[index].contents, resolveDir: entries[index].resolveDir, loader: 'js' };
+        });
+      },
+    };
 
-      await esbuild({
-        stdin: {
-          contents: generateClientPageEntry(
-            `./${basename(absPath)}`,
-            page.mode as 'client' | 'hybrid',
-            // The server rendered this page inside its layouts, so the browser
-            // has to hydrate the same tree. Specifiers are relative to the
-            // page's own directory, which is the entry's resolveDir.
-            { layoutImportSpecifiers: layoutSpecifiersFor(page, root) },
-          ),
-          resolveDir: dirname(absPath),
-          sourcefile: '__vura-client-entry__.js',
-          loader: 'js',
-        },
-        bundle: true,
-        format: 'esm',
-        target: 'es2022',
-        platform: 'browser',
-        outfile: outPath,
-        jsx: 'automatic',
-        jsxImportSource,
-        absWorkingDir: root,
-        // Browser-resolve first: a page that imports `@celsian/vura-core` for
-        // useLoaderData must get the pure client module here, not the package
-        // root, which reaches node:fs and cannot be bundled for a browser.
-        //
-        // The actions stub plugin is the security boundary for `src/actions/`:
-        // it answers onResolve, so esbuild never opens an action file for this
-        // bundle and nothing inside one can reach the browser.
-        plugins: [
-          vuraBrowserResolvePlugin(),
-          vuraActionsStubPlugin({ projectRoot: root }),
-          browserEsmResolvePlugin,
-        ],
-        external: [],
-      });
+    const result = await esbuild({
+      entryPoints: entries.map((entry, index) => ({
+        in: `vura-client-entry:${index}`,
+        out: entry.outFile.replace(/\.js$/, ''),
+      })),
+      outdir: clientPagesDir,
+      write: false,
+      bundle: true,
+      format: 'esm',
+      target: 'es2022',
+      platform: 'browser',
+      jsx: 'automatic',
+      jsxImportSource,
+      absWorkingDir: root,
+      // Browser-resolve first: a page that imports `@celsian/vura-core` for
+      // useLoaderData must get the pure client module here, not the package
+      // root, which reaches node:fs and cannot be bundled for a browser.
+      //
+      // The actions stub plugin is the security boundary for `src/actions/`:
+      // it answers onResolve, so esbuild never opens an action file for this
+      // bundle and nothing inside one can reach the browser.
+      plugins: [
+        clientEntryPlugin,
+        vuraBrowserResolvePlugin(),
+        vuraActionsStubPlugin({ projectRoot: root }),
+        browserEsmResolvePlugin,
+      ],
+      external: [],
+    });
+    const outputs = new Map(result.outputFiles.map((file) => [file.path, file.text]));
 
-      const bundleHash = createHash('sha256')
-        .update(await readFile(outPath))
-        .digest('hex')
-        .slice(0, 12);
-      const hashedOutFile = outFile.replace(/\.js$/, `.${bundleHash}.js`);
-      await rename(outPath, join(clientPagesDir, hashedOutFile));
-      emittedBundles.add(join(clientPagesDir, hashedOutFile));
+    for (const [index, entry] of entries.entries()) {
+      const text = outputs.get(join(clientPagesDir, entry.outFile));
+      if (text === undefined) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
+      const bundle = Buffer.from(text.replace(`${CLIENT_ENTRY_FILENAME}?${index}\n`, `${CLIENT_ENTRY_FILENAME}\n`), 'utf8');
+      const bundleHash = createHash('sha256').update(bundle).digest('hex').slice(0, 12);
+      const hashedOutFile = entry.outFile.replace(/\.js$/, `.${bundleHash}.js`);
+      const hashedPath = join(clientPagesDir, hashedOutFile);
+      await mkdir(dirname(hashedPath), { recursive: true });
+      await writeFile(hashedPath, bundle);
+      emittedBundles.add(hashedPath);
 
       const scriptPath = `/_then/pages/${hashedOutFile.replace(/\\/g, '/')}`;
-      clientScripts[page.filePath] = scriptPath;
-      console.log(`    ◇ ${page.urlPattern} → dist/static${scriptPath}`);
+      clientScripts[entry.page.filePath] = scriptPath;
+      console.log(`    ◇ ${entry.page.urlPattern} → dist/static${scriptPath}`);
     }
 
     // Drop bundles left behind by earlier builds. The filename carries a
