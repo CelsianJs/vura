@@ -8,7 +8,7 @@ import {
   generateFixture,
   validateFixtureSource,
 } from './lib/fixture.mjs';
-import { runProcess, withFixturesRoot } from './lib/runner.mjs';
+import { resolveGitRevision, runProcess, withFixturesRoot } from './lib/runner.mjs';
 import { getMatrixSpec, MATRIX_SPECS, selectMatrixSpecs } from './lib/spec.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -48,6 +48,17 @@ describe('build matrix contract', () => {
     expect(report.results.every((cell: { setupDurationMs: number }) => cell.setupDurationMs > 0)).toBe(true);
     expect(result.stdout).not.toContain(temporaryParent);
   }, 120_000);
+
+  it('records the commit in a git checkout, and null outside one instead of failing', async () => {
+    const inRepo = await resolveGitRevision(repoRoot);
+    expect(inRepo.gitCommit).toMatch(/^[0-9a-f]{40}$/);
+    expect(typeof inRepo.dirty).toBe('boolean');
+
+    const exported = await temporaryRoot();
+    // Stop git at the export's parent, so a repository above TMPDIR is not found.
+    const env = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(exported) };
+    expect(await resolveGitRevision(exported, env)).toEqual({ gitCommit: null, dirty: null });
+  });
 
   it('defines exactly 15 unique cells without an Edge placement', () => {
     expect(MATRIX_SPECS).toHaveLength(15);
