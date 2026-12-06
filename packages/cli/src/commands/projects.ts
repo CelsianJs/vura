@@ -22,7 +22,7 @@
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatApiError, readProjectLink, resolveApiUrl, resolveToken, vuraApiRequest, writeProjectLink } from '../vura-client.js';
+import { announceAuth, formatApiError, readProjectLink, resolveApiUrl, resolveToken, vuraApiRequest, writeProjectLink } from '../vura-client.js';
 import { resolveTeam, TeamResolutionError } from './team-resolution.js';
 
 const CONFIG_FILES = ['vura.config.ts', 'vura.config.js', 'vura.config.mjs'];
@@ -126,13 +126,15 @@ export async function projectsCommand(args: string[], projectRoot: string = proc
   const subcommand = args[0];
   const { flags, positionals } = parseFlags(args.slice(1));
 
-  const token = await resolveToken(flags.token);
-  if (!token) {
+  const auth = await resolveToken(flags.token);
+  if (!auth) {
     console.error('  Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>.');
     process.exitCode = 1;
     return;
   }
+  const { token } = auth;
   const apiUrl = resolveApiUrl(flags.apiUrl);
+  announceAuth(auth.source, apiUrl);
 
   try {
     if (subcommand === 'list') {

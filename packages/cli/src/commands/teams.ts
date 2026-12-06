@@ -12,7 +12,7 @@
  *   --slug <slug>     (create only) Explicit slug instead of deriving one from <name>.
  */
 
-import { formatApiError, resolveApiUrl, resolveToken, slugify, vuraApiRequest } from '../vura-client.js';
+import { announceAuth, formatApiError, resolveApiUrl, resolveToken, slugify, vuraApiRequest } from '../vura-client.js';
 import { listTeams } from './team-resolution.js';
 
 interface TeamsFlags {
@@ -86,13 +86,15 @@ export async function teamsCommand(args: string[]): Promise<void> {
   const subcommand = args[0];
   const { flags, positionals } = parseFlags(args.slice(1));
 
-  const token = await resolveToken(flags.token);
-  if (!token) {
+  const auth = await resolveToken(flags.token);
+  if (!auth) {
     console.error('  Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>.');
     process.exitCode = 1;
     return;
   }
+  const { token } = auth;
   const apiUrl = resolveApiUrl(flags.apiUrl);
+  announceAuth(auth.source, apiUrl);
 
   try {
     if (subcommand === 'list') {
