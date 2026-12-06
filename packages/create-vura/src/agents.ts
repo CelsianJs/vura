@@ -70,8 +70,11 @@ Set \`export const page = { mode }\` on every page.
 
 A page or layout exports \`loader\`; the component reads it with
 \`useLoaderData\`. It runs per request for \`server\` pages and once at build
-time for \`static\` and \`hybrid\` pages. \`client\` pages fetch from the browser
-instead (\`useFetch\` from \`what-framework/data\`).
+time for \`static\` and \`hybrid\` pages. A \`client\` page's own loader does not
+run: it fetches from the browser instead (\`useFetch\` from
+\`what-framework/data\`). The layouts of a \`client\` page still run their
+loaders, once at build time as for \`static\` pages, and \`vura dev\` runs them
+on each request.
 
 ${FENCE}tsx
 // src/pages/posts/[id].tsx
