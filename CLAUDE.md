@@ -22,7 +22,7 @@ Vura, the docs are at [vura.io](https://vura.io).
 
 Commands: `pnpm build` (tsc project references), `pnpm test`,
 `pnpm test:selfhost-audit`, `pnpm lint`, `pnpm docs:build`,
-`pnpm package:size`. Node 20 or 22, pnpm via `corepack`.
+`pnpm package:size`. Node 20, 22, 24 or 26 (CI runs all four); pnpm via `corepack`, which Node 25 and later no longer bundle (`npm i -g corepack`).
 
 ## The one thing to understand first
 

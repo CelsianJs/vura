@@ -43,6 +43,6 @@
     "serverless"
   ],
   "engines": {
-    "node": ">=20 <23"
+    "node": ">=20"
   }
 }
