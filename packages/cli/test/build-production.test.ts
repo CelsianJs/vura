@@ -1,0 +1,91 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { Window } from 'happy-dom';
+import { buildCommand } from '../src/commands/build.js';
+
+const tempRoots = new Set<string>();
+
+afterEach(() => {
+  for (const root of tempRoots) {
+    rmSync(root, { recursive: true, force: true });
+    tempRoots.delete(root);
+  }
+});
+
+async function buildCounterApp(config?: string): Promise<{ root: string; js: string; html: string }> {
+  const root = mkdtempSync(join(tmpdir(), 'vura-cli-build-production-'));
+  tempRoots.add(root);
+  mkdirSync(join(root, 'node_modules'));
+  symlinkSync(fileURLToPath(new URL('../node_modules/what-framework', import.meta.url)), join(root, 'node_modules/what-framework'), 'junction');
+  mkdirSync(join(root, 'src', 'pages'), { recursive: true });
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
+  if (config) writeFileSync(join(root, 'vura.config.js'), config);
+  writeFileSync(join(root, 'src', 'pages', 'counter.tsx'), `
+import { useSignal } from 'what-framework';
+export const page = { mode: 'client', title: 'Counter' };
+export default function CounterProbe() {
+  const count = useSignal(0);
+  return <main><output>{() => count()}</output><button onClick={() => count(count() + 1)}>+</button></main>;
+}
+`);
+
+  const cwd = process.cwd();
+  process.chdir(root);
+  const log = console.log;
+  console.log = () => {};
+  try {
+    await buildCommand([]);
+  } finally {
+    console.log = log;
+    process.chdir(cwd);
+  }
+
+  const html = readFileSync(join(root, 'dist', 'static', 'counter', 'index.html'), 'utf8');
+  const script = html.match(/\/_then\/pages\/counter\.[a-f0-9]{12}\.js/)![0];
+  return { root, js: readFileSync(join(root, 'dist', 'static', script.slice(1)), 'utf8'), html };
+}
+
+describe('vura build production browser bundles', () => {
+  it('are minified and fold What dev mode away', async () => {
+    const { js } = await buildCounterApp();
+
+    // Minified: no esbuild module path comments, local names mangled.
+    expect(js).not.toMatch(/^\/\/ (src|node_modules)\//m);
+    expect(js).not.toContain('function CounterProbe(');
+    // `__WHAT_DEV__` was defined as false, so nothing reads the global.
+    expect(js).not.toContain('__WHAT_DEV__');
+  }, 30_000);
+
+  it('still mount and react to input', async () => {
+    const { js, html } = await buildCounterApp();
+
+    const window = new Window({ settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } });
+    try {
+      window.document.body.innerHTML = html.match(/<body[^>]*>([\s\S]*)<\/body>/)![1].replace(/<script[^>]*><\/script>/g, '');
+      const script = window.document.createElement('script');
+      script.type = 'module';
+      script.textContent = js;
+      window.document.body.appendChild(script);
+      await window.happyDOM.waitUntilComplete();
+
+      expect(window.document.querySelector('#loading')).toBeNull();
+      expect(window.document.querySelector('output')?.textContent).toBe('0');
+      (window.document.querySelector('button') as unknown as { click(): void }).click();
+      await window.happyDOM.waitUntilComplete();
+      expect(window.document.querySelector('output')?.textContent).toBe('1');
+    } finally {
+      await window.happyDOM.close();
+    }
+  }, 30_000);
+
+  it('keep production mode but skip minification with build.minify: false', async () => {
+    const { js } = await buildCounterApp('export default { build: { minify: false } };\n');
+
+    expect(js).toMatch(/^\/\/ src\/pages\/counter\.tsx$/m);
+    expect(js).toContain('function CounterProbe(');
+    expect(js).not.toContain('__WHAT_DEV__');
+  }, 30_000);
+});

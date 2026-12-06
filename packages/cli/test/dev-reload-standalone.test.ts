@@ -158,6 +158,18 @@ describe('standalone dev automatic full-page reload', () => {
     }
   });
 
+  it('serves browser bundles in What development mode, unminified', async () => {
+    const base = await boot({
+      'src/pages/counter.tsx': `import { h, useSignal } from 'what-framework';
+export const page = { mode: 'client' };
+export default function Counter() { const count = useSignal(0); return h('output', null, () => count()); }`,
+    });
+    const js = await (await fetch(`${base}/_then/pages/counter.js`)).text();
+    expect(js).toMatch(/^\/\/ /m);
+    // What's development error catalogue, which production builds leave out.
+    expect(js).toContain('An effect is writing to a signal it also reads');
+  });
+
   it('refreshes shared src imports and cached browser bundles before notifying connected pages', async () => {
     const base = await boot();
     const html = await (await fetch(base)).text();

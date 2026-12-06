@@ -69,10 +69,11 @@ export default function Blog() {
     // shell at "Loading..." forever — nothing ever calls mount/hydrate.
     const dashboardJs = readFileSync(join(root, 'dist', 'static', dashboardScript!.slice(1)), 'utf8');
     const blogJs = readFileSync(join(root, 'dist', 'static', blogScript!.slice(1)), 'utf8');
-    expect(dashboardJs).toContain('__vura-client-entry__');
-    expect(dashboardJs).toMatch(/\bmount\(/);
-    expect(blogJs).toContain('__vura-client-entry__');
-    expect(blogJs).toMatch(/\bhydrate\(/);
+    // Production bundles are minified, so the wrapper is recognised by its
+    // boot-error string literal, which names the boot call it guards.
+    // build-production.test.ts runs a bundle and checks that it mounts.
+    expect(dashboardJs).toContain('[vura] page failed to mount:');
+    expect(blogJs).toContain('[vura] page failed to hydrate:');
   }, 10000);
 
   it('runs the adapter after the pages are rendered and public/ is copied', async () => {

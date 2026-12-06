@@ -10,6 +10,7 @@ Upgrade all nine Vura JavaScript packages together. What Framework, core, compil
 - **WebSocket consumers require ws 8.23.1 or later in the 8.x line.** The previous optional peer ranges admitted affected versions, and hot production artifacts pinned 8.18.0. Refresh app locks, rebuild and reinstall the emitted production dependencies. Apps without WebSocket routes can continue to omit the optional peer. [Upstream advisory](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
 - Generated Lambda handlers preserve content-encoded response bytes through API Gateway base64 serialization.
 - `vura build` makes a fixed number of esbuild calls instead of one per page, layout and route (1,132 down to 7 for a 300-page app), with byte-identical output. Build-time rendering now imports each page and layout module once, so a layout's module-level state is shared across the pages prerendered with it, as it already was in the production server.
+- **Browser bundles from `vura build` are minified and built in What production mode** (`__WHAT_DEV__` defined as `false`), as What documents for production builds. Set `build.minify: false` in `vura.config` to keep them readable. `vura dev` is unchanged.
 
 ## 0.9.0 - 2026-10-13
 

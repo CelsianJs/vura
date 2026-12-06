@@ -23,6 +23,7 @@ export default defineConfig({
 | `adapter` | `ThenAdapter` | `undefined` (Node built-in) | Deployment adapter. Omit for Node/VPS/Docker/Fly; set to one of the adapter packages for Cloudflare Workers or Lambda. |
 | `vite` | `Record<string, unknown>` | `{}` | Vite config overrides merged into the dev and build Vite config. Same keys as `vite.config.ts`; Vura's own settings take precedence over conflicting keys. |
 | `cache` | `VuraCacheConfig` | `undefined` | ISR/on-demand revalidation cache. See the cache sub-keys below. |
+| `build.minify` | `boolean` | `true` | Minify the browser bundles `vura build` writes. Set `false` to read or debug production bundles; they stay in What production mode either way. `vura dev` never minifies. |
 
 ## Cache sub-keys (`cache.*`)
 

@@ -53,6 +53,12 @@ export interface ThenConfig {
 
   /** ISR / on-demand revalidation cache configuration */
   cache?: import('./runtime/cache.js').VuraCacheConfig;
+
+  /** `vura build` output options */
+  build?: {
+    /** Minify browser bundles (default: true). `vura dev` never minifies. */
+    minify?: boolean;
+  };
 }
 
 /**

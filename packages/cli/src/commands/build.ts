@@ -442,6 +442,11 @@ export async function buildCommand(_args: string[]): Promise<void> {
       format: 'esm',
       target: 'es2022',
       platform: 'browser',
+      // Production output. What's contract for a production build: define
+      // `__WHAT_DEV__` as false so the minifier drops every development
+      // branch.
+      minify: config.build?.minify !== false,
+      define: { __WHAT_DEV__: 'false' },
       jsx: 'automatic',
       jsxImportSource,
       absWorkingDir: root,
