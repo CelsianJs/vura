@@ -10,10 +10,47 @@
  *   vura admin --host 127.0.0.1 — Bind explicitly to loopback
  */
 
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { buildManifest } from '@celsian/vura-core';
 import { loadConfig } from '../config-loader.js';
 
 export const ADMIN_ENV_MAX_BODY_BYTES = 128 * 1024;
+
+/** Whether an fs error means the path (or a folder on it) is not there. */
+function isAbsent(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+/** A file's text, or null when it does not exist. Other errors are thrown. */
+export async function readIfPresent(file: string): Promise<string | null> {
+  try {
+    return await readFile(file, 'utf-8');
+  } catch (error) {
+    if (isAbsent(error)) return null;
+    throw error;
+  }
+}
+
+/** A folder's entries (recursively when asked), or none when it does not exist. */
+export async function listIfPresent(dir: string, recursive = false): Promise<string[]> {
+  try {
+    return (await readdir(dir, { recursive })).map(String);
+  } catch (error) {
+    if (isAbsent(error)) return [];
+    throw error;
+  }
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if (isAbsent(error)) return false;
+    throw error;
+  }
+}
 
 interface AdminOptions {
   port: number;
@@ -97,7 +134,7 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
 
   const { createServer } = await import('node:http');
   const { randomBytes } = await import('node:crypto');
-  const { readFile, writeFile, readdir, stat, access } = await import('node:fs/promises');
+  const { writeFile } = await import('node:fs/promises');
   const { join, basename } = await import('node:path');
 
   // Scan project
@@ -113,7 +150,7 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
   // Assigned in the listen callback, before any request can arrive.
   let boundPort = opts.port;
 
-  const server = createServer(async (req, res) => {
+  const handle = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
     const method = (req.method ?? 'GET').toUpperCase();
     const isAdminApi = url.pathname.startsWith('/__admin/api/');
@@ -148,8 +185,7 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
     }
 
     if (url.pathname === '/__admin/api/project' && method === 'GET') {
-      const pkg = await readFile(join(opts.projectRoot, 'package.json'), 'utf-8').catch(() => '{}');
-      const pkgJson = JSON.parse(pkg);
+      const pkgJson = JSON.parse((await readIfPresent(join(opts.projectRoot, 'package.json'))) ?? '{}');
 
       // Check for build output
       let lastBuild: string | null = null;
@@ -159,37 +195,21 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
       let functionCount = 0;
       let staticPageCount = 0;
       let taskEntryCount = 0;
-      try {
-        const manifestFile = await readFile(join(opts.projectRoot, 'dist', 'manifest.json'), 'utf-8');
-        const buildManifest = JSON.parse(manifestFile);
-        lastBuild = buildManifest.timestamp;
-      } catch {}
-      try {
-        await access(join(opts.projectRoot, 'dist', 'server', 'entry.js'));
-        hasServerEntry = true;
-      } catch {}
-      try {
-        const funcs = await readdir(join(opts.projectRoot, 'dist', 'functions'));
-        functionCount = funcs.length;
-        hasFunctions = functionCount > 0;
-        taskEntryCount = funcs.filter(f => f.startsWith('task_')).length;
-      } catch {}
-      try {
-        const statics = await readdir(join(opts.projectRoot, 'dist', 'static'), { recursive: true });
-        staticPageCount = (statics as string[]).filter(f => String(f).endsWith('.html')).length;
-        hasStatic = staticPageCount > 0;
-      } catch {}
+      const builtManifest = await readIfPresent(join(opts.projectRoot, 'dist', 'manifest.json'));
+      if (builtManifest !== null) lastBuild = JSON.parse(builtManifest).timestamp ?? null;
+      hasServerEntry = (await readIfPresent(join(opts.projectRoot, 'dist', 'server', 'entry.js'))) !== null;
+      const funcs = await listIfPresent(join(opts.projectRoot, 'dist', 'functions'));
+      functionCount = funcs.length;
+      hasFunctions = functionCount > 0;
+      taskEntryCount = funcs.filter(f => f.startsWith('task_')).length;
+      staticPageCount = (await listIfPresent(join(opts.projectRoot, 'dist', 'static'), true)).filter(f => f.endsWith('.html')).length;
+      hasStatic = staticPageCount > 0;
 
       // Check adapter output
       let adapterName = config.adapter?.name ?? null;
       let adapterOutput: Record<string, boolean> = {};
       for (const dir of ['cloudflare', 'lambda']) {
-        try {
-          await access(join(opts.projectRoot, 'dist', dir));
-          adapterOutput[dir] = true;
-        } catch {
-          adapterOutput[dir] = false;
-        }
+        adapterOutput[dir] = await exists(join(opts.projectRoot, 'dist', dir));
       }
 
       res.writeHead(200, apiHeaders);
@@ -213,14 +233,8 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
     }
 
     if (url.pathname === '/__admin/api/env' && method === 'GET') {
-      let envContent = '';
-      try {
-        envContent = await readFile(join(opts.projectRoot, '.env'), 'utf-8');
-      } catch {}
-      let envLocalContent = '';
-      try {
-        envLocalContent = await readFile(join(opts.projectRoot, '.env.local'), 'utf-8');
-      } catch {}
+      const envContent = (await readIfPresent(join(opts.projectRoot, '.env'))) ?? '';
+      const envLocalContent = (await readIfPresent(join(opts.projectRoot, '.env.local'))) ?? '';
 
       const parseEnv = (content: string) => {
         const vars: { key: string; value: string }[] = [];
@@ -364,6 +378,22 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
 
     res.writeHead(404, apiHeaders);
     res.end(JSON.stringify({ error: 'Not found' }));
+  };
+
+  // A failure while answering (an unreadable file, a malformed package.json or
+  // dist/manifest.json) is a 500 naming it, not an unhandled rejection that
+  // takes the dashboard down.
+  const server = createServer((req, res) => {
+    handle(req, res).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`  [vura admin] ${req.method} ${req.url}: ${message}`);
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      res.writeHead(500, adminApiHeaders());
+      res.end(JSON.stringify({ error: message }));
+    });
   });
 
   const onListening = () => {
