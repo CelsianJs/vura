@@ -93,16 +93,126 @@ function bundledSince(start: number): string[][] {
   }));
 }
 
+const serverPage = (i: number, text: string) =>
+  `export const page = { mode: 'server' };\nexport default function Page() { return <main>${text}</main>; }`;
+
+/** Request every page and browser bundle once, so the current generation holds them all. */
+async function loadAll(base: string, n: number) {
+  for (let i = 0; i < n; i++) {
+    await waitFor(`${base}/server/s${i}`, `server-${i}-v1`);
+    await waitFor(`${base}/hybrid/h${i}`, 'badge-v1');
+    await waitFor(`${base}/_then/pages/hybrid/h${i}.js`, 'badge-v1');
+  }
+}
+
 describe('standalone dev rebuild', () => {
-  it('bundles every module of a kind in one esbuild call, however many pages the app has', async () => {
+  it('rebuilds everything, one esbuild call per bundle kind, when a layout is added', async () => {
     const base = await boot(appFiles(6));
-    await waitFor(`${base}/server/s0`, 'server-0-v1');
+    await loadAll(base, 6);
     const start = esbuildCalls.length;
-    await put('src/pages/server/s0.tsx', `export const page = { mode: 'server' };\nexport default function Page() { return <main>server-0-v2</main>; }`);
-    await waitFor(`${base}/server/s0`, 'server-0-v2');
+    // A new layout changes the route table and the browser entry of every
+    // page under it, though none of those page files changed.
+    await put('src/pages/hybrid/_layout.tsx', `export default function Layout({ children }) { return <section class="hybrid-shell">{children}</section>; }`);
+    await waitFor(`${base}/_then/pages/hybrid/h4.js`, 'hybrid-shell');
     const calls = bundledSince(start);
     // Server modules with JSX, server modules without, browser bundles.
     expect(calls.length).toBeLessThanOrEqual(3);
-    expect(calls.flat()).toContain('src/pages/server/s0.tsx');
+    expect(calls.flat()).toContain('src/pages/hybrid/_layout.tsx');
+    expect(calls.flat().filter((entry) => entry.startsWith('vura-client-entry:'))).toHaveLength(6);
+    expect(await (await fetch(`${base}/hybrid/h3`)).text()).toContain('hybrid-shell');
+  });
+
+  it('rebuilds only the saved page\'s own bundles', async () => {
+    const base = await boot(appFiles(4));
+    await loadAll(base, 4);
+    let start = esbuildCalls.length;
+    await put('src/pages/server/s2.tsx', serverPage(2, 'server-2-v2'));
+    await waitFor(`${base}/server/s2`, 'server-2-v2');
+    expect(bundledSince(start).flat()).toEqual(['src/pages/server/s2.tsx']);
+
+    start = esbuildCalls.length;
+    await put('src/pages/hybrid/h1.tsx', `import { Badge } from '../../components/badge';\nexport const page = { mode: 'hybrid' };\nexport default function Page() { return <main>hybrid-1-v2 <Badge /></main>; }`);
+    await waitFor(`${base}/_then/pages/hybrid/h1.js`, 'hybrid-1-v2');
+    expect(bundledSince(start).flat().sort()).toEqual(['src/pages/hybrid/h1.tsx', 'vura-client-entry:0']);
+    expect(await (await fetch(`${base}/hybrid/h1`)).text()).toContain('hybrid-1-v2');
+    // Unchanged pages are still served from the bundles they had.
+    expect(await (await fetch(`${base}/server/s2`)).text()).toContain('server-2-v2');
+    expect(await (await fetch(`${base}/hybrid/h0`)).text()).toContain('hybrid-0');
+  });
+
+  it('rebuilds every page and API bundle that imports a saved shared module, and serves the new code', async () => {
+    const base = await boot(appFiles(3));
+    await loadAll(base, 3);
+    const start = esbuildCalls.length;
+    await put('src/components/badge.tsx', `export const badgeText = 'badge-v2';\nexport function Badge() { return <b>{badgeText}</b>; }`);
+    await waitFor(`${base}/api/badge`, 'badge-v2');
+    const bundled = bundledSince(start).flat();
+    expect(bundled.filter((entry) => !entry.startsWith('vura-client-entry:')).sort()).toEqual([
+      'src/api/badge.ts', 'src/pages/hybrid/h0.tsx', 'src/pages/hybrid/h1.tsx', 'src/pages/hybrid/h2.tsx',
+    ]);
+    expect(bundled.filter((entry) => entry.startsWith('vura-client-entry:'))).toHaveLength(3);
+    for (let i = 0; i < 3; i++) {
+      expect(await (await fetch(`${base}/hybrid/h${i}`)).text()).toContain('badge-v2');
+      expect(await (await fetch(`${base}/_then/pages/hybrid/h${i}.js`)).text()).toContain('badge-v2');
+    }
+  });
+
+  it('serves an added page, stops serving a deleted one and keeps serving the rest', async () => {
+    const base = await boot(appFiles(2));
+    await loadAll(base, 2);
+    await put('src/pages/server/added.tsx', serverPage(99, 'added-page'));
+    await waitFor(`${base}/server/added`, 'added-page');
+    await rm(join(root, 'src/pages/server/s1.tsx'));
+    for (let i = 0; i < 80 && (await fetch(`${base}/server/s1`)).status !== 404; i++) await sleep(100);
+    expect((await fetch(`${base}/server/s1`)).status).toBe(404);
+    expect(await (await fetch(`${base}/server/s0`)).text()).toContain('server-0-v1');
+  });
+
+  it('keeps serving the previous generation through a syntax error and recovers when it is fixed', async () => {
+    const errors = vi.spyOn(console, 'error');
+    try {
+      const base = await boot(appFiles(2));
+      await loadAll(base, 2);
+      const before = await (await fetch(`${base}/server/s0`)).text();
+      await put('src/pages/server/s0.tsx', `export const page = { mode: 'server' };\nexport default function Page( { return <main>broken</main>; }`);
+      for (let i = 0; i < 80 && !errors.mock.calls.some((args) => String(args[0]).includes('route re-scan failed')); i++) await sleep(100);
+      expect(errors.mock.calls.some((args) => String(args[0]).includes('route re-scan failed'))).toBe(true);
+      // Same page, same generation: the reload client in it still names the old one.
+      expect(await (await fetch(`${base}/server/s0`)).text()).toBe(before);
+      await put('src/pages/server/s0.tsx', serverPage(0, 'server-0-fixed'));
+      await waitFor(`${base}/server/s0`, 'server-0-fixed');
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('serves an API edit on the next request after rebuilding only that route', async () => {
+    const base = await boot(appFiles(2));
+    expect(await (await fetch(`${base}/api/plain`)).text()).toContain('plain-v1');
+    const start = esbuildCalls.length;
+    await put('src/api/plain.ts', `export function GET() { return { plain: 'plain-v2' }; }`);
+    await waitFor(`${base}/api/plain`, 'plain-v2');
+    expect(bundledSince(start).flat()).toEqual(['src/api/plain.ts']);
+  });
+
+  it('does nothing for a save to a file no loaded bundle imports', async () => {
+    const logs = vi.spyOn(console, 'log');
+    try {
+      const base = await boot(appFiles(2));
+      await loadAll(base, 2);
+      const start = esbuildCalls.length;
+      const updates = () => logs.mock.calls.filter((args) => String(args[0]).includes('source updated')).length;
+      const updatesBefore = updates();
+      await put('src/unused.ts', `export const unused = 2;`);
+      await sleep(500);
+      expect(bundledSince(start)).toEqual([]);
+      expect(updates()).toBe(updatesBefore);
+      await put('src/pages/server/s0.tsx', serverPage(0, 'server-0-v2'));
+      await waitFor(`${base}/server/s0`, 'server-0-v2');
+      expect(bundledSince(start).flat()).toEqual(['src/pages/server/s0.tsx']);
+      expect(updates()).toBe(updatesBefore + 1);
+    } finally {
+      logs.mockRestore();
+    }
   });
 });

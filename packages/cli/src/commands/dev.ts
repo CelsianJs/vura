@@ -16,7 +16,7 @@
 import { renderToString as builtinRenderToString } from 'what-framework/server';
 import { importBundle } from './shared.js';
 import { createDevBundler, type DevBundle } from './dev-bundles.js';
-import { createStandaloneReload, sourceFingerprint, watchStandaloneSource } from './standalone-reload.js';
+import { changedFiles, createStandaloneReload, sourceSnapshot, watchStandaloneSource } from './standalone-reload.js';
 import {
   buildManifest,
   compilePageRoutes,
@@ -279,7 +279,7 @@ export async function startStandaloneServer(
   }
 
   const logger = getLogger();
-  let committedFingerprint = await sourceFingerprint(opts.projectRoot, GLOBAL_HOOKS_FILENAMES);
+  let committedSource = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES);
 
   /**
    * The render callback for one page request.
@@ -943,29 +943,73 @@ export async function startStandaloneServer(
   async function rescanSource(): Promise<void> {
     rescanRequested = false;
     try {
-      const fingerprint = await sourceFingerprint(opts.projectRoot, GLOBAL_HOOKS_FILENAMES);
-      if (fingerprint === committedFingerprint || closed) return;
+      const source = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES);
+      if (source.fingerprint === committedSource.fingerprint || closed) return;
       const nextManifest = await buildManifest(opts.projectRoot);
       const nextPages = compilePageRoutes(nextManifest.pages);
       const nextModules = newModuleCache();
       const nextBundles = newBrowserBundles();
-      // Validate every server entry and browser bundle before telling a page
-      // to reload. A failed page/middleware/task import is a failed generation,
-      // not a success event followed by an unusable browser refresh.
+      // Validate every rebuilt server entry and browser bundle before telling a
+      // page to reload. A failed page/middleware/task import is a failed
+      // generation, not a success event followed by an unusable browser refresh.
       const hooksFile = findGlobalHooksFile();
-      await preloadModules([
+      const serverEntries = [
         ...nextManifest.api.map((route) => route.filePath),
         ...(hooksFile ? [hooksFile] : []),
         ...(nextManifest.actions ?? []).map((mod) => mod.filePath),
         ...(nextManifest.middleware ? [nextManifest.middleware] : []),
         ...nextManifest.pages.flatMap((page) => [page.filePath, ...(page.layouts ?? [])]),
-      ], nextModules);
+      ];
+      const browserPages = nextManifest.pages.filter((page) => page.mode === 'hybrid' || page.mode === 'client');
+      if (sameRoutes(manifest, nextManifest)) {
+        // Same routes: rebuild only the bundles built from a changed file, and
+        // carry every other module instance and bundle into the new generation.
+        // A route file that was never loaded is bundled only when it changed,
+        // which validates it; otherwise it stays lazy and loads from disk.
+        const changed = changedFiles(committedSource, source);
+        const touched = (inputs: ReadonlySet<string> | undefined) =>
+          inputs !== undefined && [...changed].some((file) => inputs.has(file));
+        const rebuildServer: string[] = [];
+        for (const filePath of new Set(serverEntries)) {
+          const inputs = moduleCache.inputs.get(filePath);
+          const mod = moduleCache.modules.get(filePath);
+          if (inputs && mod && !touched(inputs)) {
+            nextModules.modules.set(filePath, mod);
+            nextModules.inputs.set(filePath, inputs);
+          } else if (inputs || changed.has(filePath)) {
+            rebuildServer.push(filePath);
+          }
+        }
+        const rebuildBrowser: PageRoute[] = [];
+        for (const page of browserPages) {
+          const inputs = browserBundleCache.inputs.get(page.filePath);
+          const text = browserBundleCache.text.get(page.filePath);
+          if (inputs && text !== undefined && !touched(inputs)) {
+            nextBundles.text.set(page.filePath, text);
+            nextBundles.inputs.set(page.filePath, inputs);
+          } else if (inputs || changed.has(page.filePath)) {
+            rebuildBrowser.push(page);
+          }
+        }
+        if (rebuildServer.length === 0 && rebuildBrowser.length === 0) {
+          // Nothing that is loaded or routed was built from these files.
+          committedSource = source;
+          return;
+        }
+        await preloadModules(rebuildServer, nextModules);
+        await bundleBrowserPages(rebuildBrowser, nextBundles);
+      } else {
+        // A route was added, removed or reconfigured: rebuild everything.
+        await preloadModules(serverEntries, nextModules);
+        await bundleBrowserPages(browserPages, nextBundles);
+      }
       const next = await buildStandaloneApiApp(nextManifest, nextModules);
-      if (nextManifest.middleware) await currentMiddlewareRunner(nextManifest, nextModules);
-      await bundleBrowserPages(nextManifest.pages.filter((page) => page.mode === 'hybrid' || page.mode === 'client'), nextBundles);
+      if (nextManifest.middleware && nextModules.modules.has(nextManifest.middleware)) {
+        await currentMiddlewareRunner(nextManifest, nextModules);
+      }
       if (closed) return;
       // Saves arriving while esbuild ran invalidate the entire candidate.
-      if (await sourceFingerprint(opts.projectRoot, GLOBAL_HOOKS_FILENAMES) !== fingerprint) {
+      if ((await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES)).fingerprint !== source.fingerprint) {
         rescanRequested = true;
         return;
       }
@@ -979,7 +1023,7 @@ export async function startStandaloneServer(
       compiledPages = nextPages;
       moduleCache = nextModules;
       browserBundleCache = nextBundles;
-      committedFingerprint = fingerprint;
+      committedSource = source;
       reload.publish();
       console.log('  [vura] source updated — reloading browser pages');
       if (openWsConnections > 0) {
@@ -1046,6 +1090,11 @@ export async function startStandaloneServer(
     port: address.port,
     close,
   };
+}
+
+/** Whether two manifests describe the same routes; `timestamp` changes on every scan. */
+function sameRoutes(a: RouteManifest, b: RouteManifest): boolean {
+  return JSON.stringify({ ...a, timestamp: undefined }) === JSON.stringify({ ...b, timestamp: undefined });
 }
 
 // All rendering, matching, parsing, and escaping utilities are now imported

@@ -96,13 +96,21 @@ export function createStandaloneReload() {
   };
 }
 
-/** Content, not fs event count: unchanged saves must not reset browser state. */
-export async function sourceFingerprint(root: string, hooksFiles: readonly string[]): Promise<string> {
+export interface SourceSnapshot {
+  /** Content, not fs event count: unchanged saves must not reset browser state. */
+  fingerprint: string;
+  /** A content hash of each watched file, by its path relative to the project root. */
+  files: Map<string, string>;
+}
+
+export async function sourceSnapshot(root: string, hooksFiles: readonly string[]): Promise<SourceSnapshot> {
   const hash = createHash('sha256');
+  const files = new Map<string, string>();
   async function addFile(path: string) {
     try {
       const contents = await readFile(join(root, path));
       hash.update(path).update('\0').update(contents).update('\0');
+      files.set(path, createHash('sha256').update(contents).digest('hex'));
     } catch (err: any) {
       if (err.code !== 'ENOENT') throw err;
     }
@@ -120,7 +128,19 @@ export async function sourceFingerprint(root: string, hooksFiles: readonly strin
   }
   await visit('src');
   for (const file of hooksFiles) await addFile(file);
-  return hash.digest('hex');
+  return { fingerprint: hash.digest('hex'), files };
+}
+
+/** Paths added, removed or edited between two snapshots. */
+export function changedFiles(before: SourceSnapshot, after: SourceSnapshot): Set<string> {
+  const changed = new Set<string>();
+  for (const [path, contentHash] of after.files) {
+    if (before.files.get(path) !== contentHash) changed.add(path);
+  }
+  for (const path of before.files.keys()) {
+    if (!after.files.has(path)) changed.add(path);
+  }
+  return changed;
 }
 
 /** Watch all src imports, including folders created after the server starts. */
