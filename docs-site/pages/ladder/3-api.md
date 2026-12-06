@@ -11,7 +11,7 @@ functions for each HTTP method you want to handle:
 // src/api/orders.ts
 import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
 
-export const route = { kind: 'serverless' };
+export const route = { compute: { class: 'function', memory: '1gb' } };
 
 export async function GET(req: CelsianRequest, reply: CelsianReply) {
   const orders = await db.orders.list({ userId: req.query.userId });
@@ -28,12 +28,15 @@ export async function POST(req: CelsianRequest, reply: CelsianReply) {
 a plain object. `req.params` has path params for dynamic routes
 (`src/api/orders/[id].ts` → `req.params.id`).
 
-## It is serverless by default
+## It runs on Function compute by default
 
-Routes default to `kind: 'serverless'`. Serverless routes are stateless and
-short-lived — the correct target for REST APIs, form handlers, and webhook
-receivers. They run in-process in the Node production build and compile to a
-standalone Worker entry for Cloudflare Workers.
+Routes default to `compute: { class: 'function', memory: '1gb' }`, so that
+line can be left out; it is there to show where compute is set. Function
+routes are stateless and short-lived: the right target for REST APIs, form
+handlers and webhook receivers. They run in-process in the Node production
+build and compile to a standalone Worker entry for Cloudflare Workers.
+
+`kind: 'serverless'` is the older name for a Function route and still works.
 
 ## Validation with Zod
 
@@ -48,7 +51,7 @@ import { z } from 'zod';
 import { defineSchema } from '@celsian/vura-core';
 import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
 
-export const route = { kind: 'serverless' };
+export const route = { compute: { class: 'function', memory: '1gb' } };
 
 export const schema = defineSchema({
   body: z.object({
