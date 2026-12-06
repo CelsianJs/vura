@@ -10,6 +10,7 @@
  * Uses What Framework's renderToString (required peer dependency).
  */
 
+import { readFileSync } from 'node:fs';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { renderToString } from 'what-framework/server';
@@ -23,7 +24,7 @@ import {
   serializeLoaderPayload,
   type LoaderSegment,
 } from './runtime/loader.js';
-import type { PageRoute } from './manifest.js';
+import { extractPageConfig, type PageRoute } from './manifest.js';
 import { documentShell, wrapDocument, escapeHtml } from './document.js';
 import type { DocumentOptions } from './document.js';
 
@@ -37,6 +38,62 @@ export interface PageRenderResult {
 export interface StaticRenderOptions {
   /** Browser module paths keyed by page filePath, emitted relative to dist/static root. */
   clientScripts?: Record<string, string>;
+  /**
+   * Whether a layout exports a loader. A client page loads only these layouts
+   * at build time; see `clientLayoutPayload`.
+   */
+  layoutHasLoader?: (layoutPath: string) => boolean;
+}
+
+/** Whether a layout file exports a loader, read from its source without importing it. */
+export function layoutExportsLoader(projectRoot: string, layoutPath: string): boolean {
+  return extractPageConfig(readFileSync(join(projectRoot, layoutPath), 'utf8')).hasLoader;
+}
+
+/**
+ * Run a build-time page's loader segments with no request.
+ *
+ * notFound()/redirect() have no meaning here, since there is no request to
+ * answer, so they become a build error that says so instead of a stack trace
+ * from inside the loader machinery.
+ */
+async function runBuildTimeLoaders(page: PageRoute, segments: LoaderSegment[]) {
+  const ctx = createLoaderContext({ params: {}, url: page.urlPattern, query: {} });
+  try {
+    return await runLoaderChain(segments, ctx);
+  } catch (err) {
+    if (isLoaderNotFound(err) || isLoaderRedirect(err)) {
+      throw new Error(
+        `[vura] ${page.filePath}: a build-time loader called ${isLoaderNotFound(err) ? 'notFound()' : 'redirect()'}, ` +
+          `which only works for a page rendered per request. Set page mode to 'server' if this page needs request-time control flow.`,
+      );
+    }
+    throw err;
+  }
+}
+
+/**
+ * The loader payload for a client page's layout chain.
+ *
+ * A client page renders only in the browser, but its layouts read
+ * `useLoaderData()` like any layout. Their loaders run once, with the same
+ * no-request context as a static page, and the data is serialized under the
+ * same `layout:<i>` keys the browser entry hands to each layout. The page's
+ * own loader does not run for a client page.
+ *
+ * `layoutModules` lines up with `page.layouts`; an entry is undefined for a
+ * layout without a loader, which is never imported.
+ */
+export async function clientLayoutPayload(
+  page: PageRoute,
+  layoutModules: ReadonlyArray<Record<string, unknown> | undefined>,
+): Promise<string> {
+  const segments: LoaderSegment[] = layoutModules.map((layout, i) => ({
+    id: `layout:${i}`,
+    loader: layout?.loader as LoaderSegment['loader'],
+  }));
+  if (!segments.some((segment) => typeof segment.loader === 'function')) return '';
+  return serializeLoaderPayload((await runBuildTimeLoaders(page, segments)).byId);
 }
 
 /**
@@ -102,6 +159,12 @@ async function renderOnePage(
       const clientScript = options.clientScripts?.[page.filePath];
       if (clientScript) scripts.push(clientScript);
       else scripts.push(`/${page.filePath.replace(/\.(tsx|jsx|ts|js)$/, '.js')}`);
+      const layoutMods = await Promise.all(
+        (page.layouts ?? []).map((layoutPath) =>
+          options.layoutHasLoader?.(layoutPath) ? loadModule(layoutPath) : undefined,
+        ),
+      );
+      loaderPayload = await clientLayoutPayload(page, layoutMods);
     } else {
       // Static and hybrid: pre-render the component.
       //
@@ -125,22 +188,7 @@ async function renderOnePage(
         ...layoutMods.map((layout, i) => ({ id: `layout:${i}`, loader: layout.loader })),
         { id: 'page', loader: mod.loader, getServerData: mod.getServerData },
       ];
-      const ctx = createLoaderContext({ params: {}, url: page.urlPattern, query: {} });
-      let loaded: Awaited<ReturnType<typeof runLoaderChain>>;
-      try {
-        loaded = await runLoaderChain(segments, ctx);
-      } catch (err) {
-        // notFound()/redirect() have no meaning at build time — there is no
-        // request to answer. Say so plainly instead of failing with a stack
-        // trace from inside the loader machinery.
-        if (isLoaderNotFound(err) || isLoaderRedirect(err)) {
-          throw new Error(
-            `[vura] ${page.filePath}: a build-time loader called ${isLoaderNotFound(err) ? 'notFound()' : 'redirect()'}, ` +
-              `which only works for a page rendered per request. Set page mode to 'server' if this page needs request-time control flow.`,
-          );
-        }
-        throw err;
-      }
+      const loaded = await runBuildTimeLoaders(page, segments);
       const pageData = loaded.data[loaded.data.length - 1];
       const legacyProps =
         typeof mod.loader !== 'function' && typeof mod.getServerData === 'function' && pageData && typeof pageData === 'object'

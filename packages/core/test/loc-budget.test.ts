@@ -260,7 +260,14 @@ describe('A1.4 success metric', () => {
     //   bundles immutable; config.ts and index.ts (+7) are the `build` options
     //   and the export. Batching the esbuild calls in build.ts on the same
     //   branch was net -12. Measured: actual 11267, ceiling 11330.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11330);
+    // Client page layout loaders (2026-12-06): static-render.ts (+93) runs the
+    //   layout loaders of a client page at build time and serializes them for
+    //   the browser entry (`clientLayoutPayload`, shared with both dev
+    //   servers), reads from source whether a layout has a loader so others
+    //   are never imported, and moves the build-time notFound()/redirect()
+    //   error into one helper the static path also uses. Measured: actual
+    //   11360, ceiling 11420.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11420);
 
   });
 });

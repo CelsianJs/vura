@@ -25,6 +25,8 @@ import {
   matchApiPath,
   getLogger,
   wrapDocument,
+  clientLayoutPayload,
+  layoutExportsLoader,
   escapeHtml,
   parseNodeBody,
   reportError,
@@ -788,13 +790,21 @@ export async function startStandaloneServer(
           // Client pages render entirely in the browser: serve the shell +
           // bundle. SSR'ing them here would call hooks (useSignal, useState)
           // outside a component context and 500.
+          // Its layouts' loaders run as `vura build` runs them, with no
+          // request, so a layout reads the same data here as in production.
           if (pageMatch.page.mode === 'client') {
+            const layoutModules = await Promise.all(
+              (pageMatch.page.layouts ?? []).map((layoutPath) =>
+                layoutExportsLoader(opts.projectRoot, layoutPath) ? loadHandlerCached(layoutPath, requestModules) : undefined,
+              ),
+            );
             const html = wrapDocument('<div id="loading">Loading...</div>', {
               title: pageConfig.title ?? 'Vura App',
               meta: pageConfig.meta ?? [],
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(pageMatch.page), reloadScript],
               head: pageConfig.head ?? '',
+              bodyEnd: await clientLayoutPayload(pageMatch.page, layoutModules),
             });
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
             res.end(method === 'HEAD' ? '' : html);

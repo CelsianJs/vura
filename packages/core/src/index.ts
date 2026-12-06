@@ -81,6 +81,8 @@ export type { PageAsset } from './adapter-pages.js';
 
 export {
   renderStaticPages,
+  clientLayoutPayload,
+  layoutExportsLoader,
   wrapDocument,
   escapeHtml,
   generateClientPageEntry,

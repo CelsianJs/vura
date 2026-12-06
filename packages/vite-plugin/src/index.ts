@@ -23,6 +23,8 @@ import {
   matchApiPath,
   compileRoutes,
   wrapDocument,
+  clientLayoutPayload,
+  layoutExportsLoader,
   escapeHtml,
   parseNodeBody,
   reportError,
@@ -680,13 +682,20 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           // Client pages render entirely in the browser: serve the shell +
           // bundle. SSR'ing them here would call hooks (useSignal, useState)
           // outside a component context and 500.
+          // Its layouts' loaders run as `vura build` runs them.
           if (pageMode === 'client') {
+            const layoutModules = await Promise.all(
+              (matched.page.layouts ?? []).map((layoutPath) =>
+                layoutExportsLoader(projectRoot, layoutPath) ? server.ssrLoadModule(`/${layoutPath}`) : undefined,
+              ),
+            );
             const html = wrapDocument('<div id="loading">Loading...</div>', {
               title: pageConfig.title ?? 'Vura App',
               meta: pageConfig.meta ?? [],
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(matched.page)],
               head: pageConfig.head ?? '',
+              bodyEnd: await clientLayoutPayload(matched.page, layoutModules),
             });
             res.statusCode = 200;
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
