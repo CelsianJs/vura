@@ -30,6 +30,8 @@
  * response and got null.
  */
 
+import { parseCookieHeader } from '../cookie-header.js';
+
 // ─── Types ───
 
 /** The subset of a cookie jar middleware needs: read-only, parsed once. */
@@ -177,25 +179,10 @@ function matchAny(
 
 /** Parse a `cookie` header into a read-only jar. */
 export function parseCookies(header: string | null): MiddlewareCookies {
-  const jar = new Map<string, string>();
-  if (header) {
-    for (const part of header.split(';')) {
-      const eq = part.indexOf('=');
-      if (eq === -1) continue;
-      const name = part.slice(0, eq).trim();
-      if (!name) continue;
-      const raw = part.slice(eq + 1).trim();
-      try {
-        jar.set(name, decodeURIComponent(raw));
-      } catch {
-        // A malformed percent-escape is not a reason to drop the whole cookie.
-        jar.set(name, raw);
-      }
-    }
-  }
+  const jar = parseCookieHeader(header);
   return {
-    get: (name) => jar.get(name),
-    has: (name) => jar.has(name),
+    get: (name) => jar[name],
+    has: (name) => name in jar,
   };
 }
 

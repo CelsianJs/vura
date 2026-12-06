@@ -71,6 +71,9 @@
  */
 
 import { hmac } from '@noble/hashes/hmac.js';
+// Re-exported: the parser is shared with middleware and actions, which must
+// not pull in the hash, and the parity test reads it from here.
+export { parseCookieHeader, readCookieFromHeaders, type HeadersLike } from './cookie-header.js';
 import { sha256 as nobleSha256 } from '@noble/hashes/sha2.js';
 
 // ─── SHA-256 ────────────────────────────────────────────────────────────────
@@ -248,9 +251,6 @@ export function verifySessionCookie(secret: string, raw: string | undefined): Se
 
 // ─── Cookies ────────────────────────────────────────────────────────────────
 
-/** Keys a cookie jar must never carry onto an object. */
-const BLOCKED_COOKIE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
 /** RFC 6265 separators, which a cookie name may not contain. */
 const NAME_SEPARATORS = new Set([
   '(', ')', '<', '>', '@', ',', ';', ':', '\\', '"', '/', '[', ']', '?', '=', '{', '}', ' ', '\t',
@@ -273,52 +273,6 @@ export interface SessionCookieOptions {
   path?: string;
   sameSite?: 'strict' | 'lax' | 'none';
   secure?: boolean;
-}
-
-/**
- * Parse a `cookie` header into a null-prototype record.
- *
- * Stands in for `@celsian/core`'s `parseCookies`, and is held to it by
- * `test/signed-cookie.test.ts` rather than to a reading of it.
- */
-export function parseCookieHeader(header: string | null | undefined): Record<string, string> {
-  const cookies: Record<string, string> = Object.create(null);
-  if (!header) return cookies;
-  for (const pair of header.split(';')) {
-    const idx = pair.indexOf('=');
-    if (idx === -1) continue;
-    const key = pair.slice(0, idx).trim();
-    const value = pair.slice(idx + 1).trim();
-    if (!key || BLOCKED_COOKIE_KEYS.has(key)) continue;
-    try {
-      cookies[key] = decodeURIComponent(value);
-    } catch {
-      // A malformed percent-escape is one bad cookie, not a bad request.
-      cookies[key] = value;
-    }
-  }
-  return cookies;
-}
-
-/**
- * Request headers as the runtimes hand them over: a WinterCG `Headers` (Node
- * server, Workers, Celsian), or a plain lower-cased record (the Lambda event
- * shim and Node's `IncomingHttpHeaders`).
- */
-export type HeadersLike =
-  | { get(name: string): string | null }
-  | Record<string, string | string[] | undefined>;
-
-function isHeadersObject(headers: HeadersLike): headers is { get(name: string): string | null } {
-  return typeof headers.get === 'function';
-}
-
-/** The `cookie` header from either header shape, or `''` when there is none. */
-export function readCookieFromHeaders(headers: HeadersLike | null | undefined): string {
-  if (!headers) return '';
-  if (isHeadersObject(headers)) return headers.get('cookie') ?? '';
-  const value = headers['cookie'];
-  return Array.isArray(value) ? value.join('; ') : (value ?? '');
 }
 
 /**

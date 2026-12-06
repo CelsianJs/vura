@@ -36,15 +36,13 @@
 //   so the Proxy commits its session cookie there. Adapter reply shims are a
 //   separate contract: use the tested reply helpers for portable cookie writes.
 
+import { parseCookieHeader, readCookieFromHeaders, type HeadersLike } from './cookie-header.js';
 import {
   copySessionData,
   encodePayload,
-  parseCookieHeader,
-  readCookieFromHeaders,
   serializeSessionCookie,
   signPayload,
   verifySessionCookie,
-  type HeadersLike,
   type SessionData,
 } from './signed-cookie.js';
 // Type-only, so esbuild erases it before it can be resolved. The runtime shape

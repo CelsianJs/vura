@@ -223,6 +223,23 @@ describe('A7: every gate runs before the action does', () => {
     expect(calls).toBe(0);
   });
 
+  it.each(['%ZZ'.repeat(22), 'g'.repeat(64), 'A'.repeat(64)])(
+    'rejects a cookie that is not a minted token even when the header repeats it: %s',
+    async (token) => {
+      let calls = 0;
+      registerActionModules({ todos: { add: () => { calls++; return null; } } });
+      const outcome = await dispatchAction(req({ headers: { cookie: `vura-csrf=${token}`, 'x-vura-csrf': token } }));
+      expect(outcome.status).toBe(403);
+      expect(calls).toBe(0);
+    },
+  );
+
+  it('reads the CSRF cookie with the shared parser: the last of two same-named cookies wins', async () => {
+    const stale = 'b'.repeat(64);
+    const outcome = await dispatchAction(req({ headers: { cookie: `vura-csrf=${stale}; vura-csrf=${TOKEN}` } }));
+    expect(outcome.status).toBe(200);
+  });
+
   it('still accepts a valid percent-encoded token cookie', async () => {
     const outcome = await dispatchAction(req({ headers: { cookie: `vura-csrf=${'%61'.repeat(64)}` } }));
     expect(outcome.status).toBe(200);
