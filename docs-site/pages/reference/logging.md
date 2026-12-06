@@ -85,6 +85,27 @@ log.requestEnd(ctx, 200);                            // logs "request end" with 
 
 ---
 
+## Access log
+
+The Node server (`node dist/server/entry.js`) writes no line per request unless you ask for one. Set `VURA_ACCESS_LOG=1` to get one `request end` line per request through `getLogger()`:
+
+```bash
+VURA_ACCESS_LOG=1 NODE_ENV=production node dist/server/entry.js
+```
+
+```json
+{"level":"info","msg":"request end","timestamp":"2026-12-06T23:55:12.031Z","requestId":"9b1d4c2e-6f0a-4e8b-9d3c-1a2b3c4d5e6f","method":"GET","path":"/api/orders","status":200,"durationMs":1.42}
+```
+
+- The path is logged without its query string, which can carry tokens.
+- `requestId` is the client's `x-request-id` header when it is short and plain (letters, digits, `_ . : -`, at most 128 characters), otherwise a new UUID.
+- The level follows the status, as with `requestEnd`: `info`, `warn` for `4xx`, `error` for `5xx`. A client that disconnects before the reply is finished is logged as `499`.
+- `THEN_LOG_FORMAT` and `THEN_LOG_LEVEL` apply. `THEN_LOG_LEVEL=warn` keeps only the failures.
+
+`startVuraServer({ accessLog: true })` turns it on in code; `accessLog: false` keeps it off whatever the environment says. Serverless targets (Lambda, Cloudflare, `dist/functions/`) leave request logging to the platform.
+
+---
+
 ## API
 
 | Function | Returns / Effect |
