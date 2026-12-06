@@ -27,15 +27,21 @@ export async function loadConfig(projectRoot: string): Promise<ThenConfig> {
     // For now, support .js and .mjs directly. TypeScript support
     // will come via the Vite plugin or tsx loader.
     if (filename.endsWith('.ts')) {
-      // Try dynamic import with tsx if available
+      let mod: { default?: unknown };
       try {
-        const mod = await import(pathToFileURL(configPath).href);
-        return { root, ...normalizeConfig(mod.default ?? mod) };
-      } catch {
-        console.warn(`  ⚠ Found ${filename} but could not import it. Using defaults.`);
-        console.warn(`    Install tsx globally for TypeScript config support.`);
+        mod = await import(pathToFileURL(configPath).href);
+      } catch (error) {
+        // Only a runtime that cannot import TypeScript at all falls back. A
+        // config that throws, or fails to parse, stops here: building with the
+        // defaults instead would drop its adapter, cache and limits silently.
+        if ((error as NodeJS.ErrnoException).code !== 'ERR_UNKNOWN_FILE_EXTENSION') {
+          throw new Error(`[vura] Could not load ${filename}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+        }
+        console.warn(`  ⚠ This Node cannot import ${filename}. Using the default config.`);
+        console.warn(`    Use Node 22.18 or later, or rename it to vura.config.js.`);
         continue;
       }
+      return { root, ...normalizeConfig(mod.default ?? mod) };
     }
 
     const mod = await import(pathToFileURL(configPath).href);
