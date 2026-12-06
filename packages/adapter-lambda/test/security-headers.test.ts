@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
-import { lambdaAdapter } from '../src/index.js';
+import { createLambdaHandler, lambdaAdapter } from '../src/index.js';
 import type { AdapterBuildContext, ApiRoute, SecurityConfig } from '@celsian/vura-core';
 
 function runModuleJson(entryPath: string, body: string): any {
@@ -101,5 +101,44 @@ console.log(JSON.stringify(await mod.handler(${event('GET', '/api/item')}, {})))
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('createLambdaHandler security headers', () => {
+  const event = {
+    version: '2.0',
+    routeKey: 'GET /hello',
+    rawPath: '/hello',
+    rawQueryString: '',
+    headers: { host: 'example.com' },
+    isBase64Encoded: false,
+    requestContext: {
+      accountId: '1', apiId: 'a', domainName: 'example.com', domainPrefix: 'a',
+      http: { method: 'GET', path: '/hello', protocol: 'HTTP/1.1', sourceIp: '127.0.0.1', userAgent: 't' },
+      requestId: 'r', routeKey: 'GET /hello', stage: 'prod', time: '', timeEpoch: 0,
+    },
+  } as any;
+  const context = {} as any;
+  const lower = (headers: Record<string, string> | undefined) =>
+    Object.fromEntries(Object.entries(headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+
+  it("adds the defaults to the app's response, and keeps a header the app set", async () => {
+    const plain = await createLambdaHandler({ handle: () => new Response('hi') })(event, context);
+    expect(lower(plain.headers)).toMatchObject({
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'strict-origin-when-cross-origin',
+      'x-frame-options': 'SAMEORIGIN',
+    });
+    const framed = await createLambdaHandler({
+      handle: () => new Response('hi', { headers: { 'X-Frame-Options': 'DENY' } }),
+    })(event, context);
+    expect(lower(framed.headers)['x-frame-options']).toBe('DENY');
+  });
+
+  it('follows options.security, and refuses a bad value when created', async () => {
+    const off = await createLambdaHandler({ handle: () => new Response('hi') }, { security: { headers: false } })(event, context);
+    expect(lower(off.headers)['x-frame-options']).toBeUndefined();
+    expect(() => createLambdaHandler({ handle: () => new Response('hi') }, { security: { headers: 'no' as any } }))
+      .toThrow(/createLambdaHandler security\.headers/);
   });
 });

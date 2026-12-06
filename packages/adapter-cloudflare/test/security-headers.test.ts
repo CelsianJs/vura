@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
-import { cloudflareAdapter } from '../src/index.js';
+import { cloudflareAdapter, createWorkerHandler } from '../src/index.js';
 import type { AdapterBuildContext, ApiRoute, SecurityConfig } from '@celsian/vura-core';
 
 function runModuleJson(entryPath: string, body: string): any {
@@ -96,5 +96,33 @@ describe('cloudflareAdapter security headers', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('createWorkerHandler security headers', () => {
+  const ctx = { waitUntil() {}, passThroughOnException() {} } as any;
+
+  it("adds the defaults to the app's response, including an immutable one, and keeps a header the app set", async () => {
+    const plain = await createWorkerHandler({ handle: () => new Response('hi') }).fetch(new Request('https://x.test/'), {}, ctx);
+    expect(plain.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(plain.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+    expect(plain.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    const redirect = await createWorkerHandler({ handle: () => Response.redirect('https://x.test/next', 302) })
+      .fetch(new Request('https://x.test/'), {}, ctx);
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get('location')).toBe('https://x.test/next');
+    expect(redirect.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    const framed = await createWorkerHandler({
+      handle: () => new Response('hi', { headers: { 'X-Frame-Options': 'DENY' } }),
+    }).fetch(new Request('https://x.test/'), {}, ctx);
+    expect(framed.headers.get('x-frame-options')).toBe('DENY');
+  });
+
+  it('follows options.security, and refuses a bad value when created', async () => {
+    const off = await createWorkerHandler({ handle: () => new Response('hi') }, { security: { headers: false } })
+      .fetch(new Request('https://x.test/'), {}, ctx);
+    expect(off.headers.get('x-frame-options')).toBeNull();
+    expect(() => createWorkerHandler({ handle: () => new Response('hi') }, { security: { headers: 'no' as any } }))
+      .toThrow(/createWorkerHandler security\.headers/);
   });
 });

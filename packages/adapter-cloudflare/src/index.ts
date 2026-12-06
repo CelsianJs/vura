@@ -29,6 +29,8 @@ import {
   copyPageAssets,
   writeAssetSecurityHeaders,
   resolveSecurityHeaders,
+  checkSecurityConfig,
+  withSecurityHeaders,
   securityHeadersSource,
   ON_RESPONSE_RUNNER_SOURCE,
 } from '@celsian/vura-core';
@@ -618,8 +620,12 @@ ${taskTable.length > 0 ? `
  *
  * export default createWorkerHandler(app);
  * ```
+ *
+ * Responses get Vura's default security headers unless the app set its own;
+ * `options.security` takes the same value as vura.config `security`.
  */
-export function createWorkerHandler(app: CelsianApp): CloudflareWorkerHandler {
+export function createWorkerHandler(app: CelsianApp, options: { security?: SecurityConfig } = {}): CloudflareWorkerHandler {
+  const securityHeaders = resolveSecurityHeaders(checkSecurityConfig(options.security, 'createWorkerHandler security'));
   return {
     async fetch(
       request: Request,
@@ -629,7 +635,7 @@ export function createWorkerHandler(app: CelsianApp): CloudflareWorkerHandler {
       // Attach CF bindings to the request so handlers can access KV, D1, R2, etc.
       (request as CloudflareRequest).__cf_env = env;
       (request as CloudflareRequest).__cf_ctx = ctx;
-      return app.handle(request);
+      return withSecurityHeaders(await app.handle(request), securityHeaders);
     },
   };
 }

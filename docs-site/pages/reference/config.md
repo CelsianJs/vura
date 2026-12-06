@@ -58,6 +58,8 @@ export default defineConfig({
 
 `security: { headers: false }` turns all of them off. A value that is not a non-empty single-line string or `false`, or an invalid header name, stops the build or dev server when the config loads, naming the key. The Cloudflare adapter also writes the headers into `assets/_headers`, so files Workers Static Assets answers before the Worker runs carry them; a header your own `public/_headers` already names is left to your rule.
 
+An app you wrap yourself with `createWorkerHandler(app)` or `createLambdaHandler(app)` gets the same defaults. Those helpers do not read `vura.config`, so pass the setting as a second argument: `createWorkerHandler(app, { security: { headers: false } })`.
+
 ## Cache sub-keys (`cache.*`)
 
 These are the fields of `VuraCacheConfig`, nested under the `cache` key.

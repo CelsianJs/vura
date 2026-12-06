@@ -22,6 +22,8 @@ import {
   collectPageAssets,
   copyPageAssets,
   resolveSecurityHeaders,
+  checkSecurityConfig,
+  withSecurityHeaders,
   securityHeadersSource,
   ON_RESPONSE_RUNNER_SOURCE,
   HASHED_CLIENT_BUNDLE,
@@ -273,14 +275,19 @@ export async function responseToResult(response: Response): Promise<APIGatewayPr
  *
  * export const handler = createLambdaHandler(app);
  * ```
+ *
+ * Responses get Vura's default security headers unless the app set its own;
+ * `options.security` takes the same value as vura.config `security`.
  */
 export function createLambdaHandler(
   app: { handle(request: Request): Promise<Response> | Response },
+  options: { security?: SecurityConfig } = {},
 ): (event: APIGatewayProxyEventV2, context: LambdaContext) => Promise<APIGatewayProxyResultV2> {
+  const securityHeaders = resolveSecurityHeaders(checkSecurityConfig(options.security, 'createLambdaHandler security'));
   return async (event: APIGatewayProxyEventV2, _context: LambdaContext): Promise<APIGatewayProxyResultV2> => {
     const request = eventToRequest(event);
     const response = await app.handle(request);
-    return responseToResult(response);
+    return responseToResult(withSecurityHeaders(response, securityHeaders));
   };
 }
 
