@@ -57,6 +57,7 @@ import type {
   StepRecord,
   MiddlewareModule,
 } from '@celsian/vura-core';
+import { plural } from '../plural.js';
 
 interface DevOptions {
   port: number;
@@ -156,7 +157,7 @@ export async function devCommand(args: string[]): Promise<void> {
 
   // Scan routes for initial info
   const manifest = await buildManifest(opts.projectRoot);
-  console.log(`  Found ${manifest.api.length} API routes, ${manifest.pages.length} pages`);
+  console.log(`  Found ${plural(manifest.api.length, 'API route')}, ${plural(manifest.pages.length, 'page')}`);
 
   // Try to use Vite with our plugin
   try {

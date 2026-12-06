@@ -68,7 +68,7 @@ No flags. Reads `vura.config.ts` (or `.js`) from the current directory.
   Found 3 API routes (2 serverless, 0 hot, 1 task)
   Found 4 pages
   Using What Framework JSX runtime
-  Bundling 1 browser page entries...
+  Bundling 1 browser page entry...
     ◇ /dashboard → dist/static/_then/pages/dashboard.3a69b88315a5.js
   Rendering 3 build-time pages...
     ◆ /about → dist/static/about/index.html
@@ -78,7 +78,7 @@ No flags. Reads `vura.config.ts` (or `.js`) from the current directory.
   Precompressed static assets (8 brotli and gzip files)
   Server entry: /home/user/my-app/dist/server/entry.js
   Functions: 2 serverless bundles
-  Tasks: 1 task entries
+  Tasks: 1 task entry
 
   Build complete in 181ms
 
