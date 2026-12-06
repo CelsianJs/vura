@@ -325,7 +325,20 @@ Everything in this scaffold runs on Vura's free tier:
 | \`src/pages/dashboard.tsx\` | client page |
 | \`src/api/hello.ts\`, \`src/api/health.ts\` | Functions (scale to zero) |
 
-Deploy with \`npx vura-platform deploy\` after \`npm run build\`.
+## Deploy
+
+\`npm run build\` writes a Node server to \`dist/\`. Start it with
+\`NODE_ENV=production node dist/server/entry.js\` (guides: https://vura.io/self-host/).
+
+To deploy to the Vura Platform instead:
+
+\`\`\`sh
+npm install @celsian/vura-adapter-vura
+npx vura login
+npx vura projects create ${projectName}
+npm run build
+npx vura deploy
+\`\`\`
 
 ## Hot routes (opt-in, paid)
 
@@ -696,7 +709,7 @@ ${bold('Options:')}
   console.log();
 
   if (args.noInstall) {
-    console.log(yellow('  Skipping dependency install (--no-install). Run install manually after package scope access is available.\n'));
+    console.log(yellow('  Skipping dependency install (--no-install).\n'));
   } else {
     console.log(dim(`  Installing dependencies with ${pm}...\n`));
 
@@ -717,6 +730,7 @@ ${bold('Options:')}
   console.log(bold(green('  Done! ')) + `Your Vura project is ready.\n`);
   console.log(bold('  Next steps:\n'));
   if (displayPath !== '.') console.log(`    cd ${quoteShellPath(displayPath)}`);
+  if (args.noInstall) console.log(`    ${pm} install`);
   console.log(`    ${pm === 'npm' ? 'npm run' : pm} dev\n`);
   console.log(dim('  Docs: https://vura.io'));
   console.log();
