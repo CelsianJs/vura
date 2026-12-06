@@ -47,6 +47,8 @@ export type {
   BuildResult,
 } from './build.js';
 
+export { precompressStaticAssets } from './precompress.js';
+
 // The shared `@celsian/vura-core` runtime-shim allowlist. Adapters bundle a
 // project's server modules the same way core does and must resolve a bare
 // `@celsian/vura-core` import to the same set of exports.

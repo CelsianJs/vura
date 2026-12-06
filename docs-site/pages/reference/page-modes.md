@@ -191,8 +191,10 @@ The unified Node server (`dist/server/entry.js`) dispatches application HTTP req
 |---|---|---|---|
 | 1 | `dist/public/` | user assets copied from `public/` | `public, max-age=31536000, immutable` |
 | 2 | API routes | `/api/*` and `/__vura/*` (Celsian app) | per-route |
-| 3 | `dist/static/` | prerendered pages + `_then/` bundles (with `index.html` fallback) | `public, max-age=0, must-revalidate` |
+| 3 | `dist/static/` | prerendered pages + `_then/` bundles (with `index.html` fallback) | `public, max-age=0, must-revalidate`; content-hashed `_then/pages/*.<hash>.js` bundles get `public, max-age=31536000, immutable` |
 | 4 | SSR pages handler | `server`-mode pages, rendered per request | `private, no-store`, or ISR headers with `revalidate` |
+
+The static layers send the brotli or gzip copy `vura build` wrote next to a file when the request's `Accept-Encoding` allows it, with `Content-Encoding` and `Vary: Accept-Encoding`. See `build.precompress` in the [config reference](/reference/config/).
 
 Per mode, that means:
 

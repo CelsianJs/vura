@@ -253,7 +253,14 @@ describe('A1.4 success metric', () => {
     //   Measured on the rebased branch, with pages, auth and the library swap
     //   all in the tree: actual 11052 (11114 − 62). Ceiling 11110 leaves ~58
     //   headroom.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11110);
+    // Compressed static assets (2026-12-06): precompress.ts (+93) writes the
+    //   brotli and gzip copies at build time; server.ts (+71) picks one by
+    //   Accept-Encoding, holds each copy to the same symlink guard as its file,
+    //   ignores a copy older than its file, and marks content-hashed client
+    //   bundles immutable; config.ts and index.ts (+7) are the `build` options
+    //   and the export. Batching the esbuild calls in build.ts on the same
+    //   branch was net -12. Measured: actual 11267, ceiling 11330.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11330);
 
   });
 });

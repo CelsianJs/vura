@@ -14,7 +14,7 @@
  * has to be able to read them.
  */
 
-import { buildManifest, build, renderStaticPages, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, pruneStaleOutputs } from '@celsian/vura-core';
+import { buildManifest, build, renderStaticPages, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, pruneStaleOutputs, precompressStaticAssets } from '@celsian/vura-core';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { join as pathJoin, resolve as pathResolve, relative } from 'node:path';
@@ -630,6 +630,15 @@ export async function buildCommand(_args: string[]): Promise<void> {
     await cp(publicSourceDir, distPublicDir, { recursive: true });
     const label = publicSourceDir === publicDir ? 'public/' : 'src/public/';
     console.log(`  Copied ${label} → dist/public/`);
+  }
+
+  // 4b. Brotli and gzip copies of compressible static assets, which the
+  // built-in Node server sends by Accept-Encoding. Adapters copy dist/static
+  // and dist/public into their own output and serve or compress it their own
+  // way, so with an adapter nothing is written.
+  if (!config.adapter && config.build?.precompress !== false) {
+    const written = await precompressStaticAssets([join(root, 'dist', 'static'), join(root, 'dist', 'public')]);
+    if (written > 0) console.log(`  Precompressed static assets (${written} brotli and gzip files)`);
   }
 
   // 5. Build API routes, task entries and the adapter artifacts.

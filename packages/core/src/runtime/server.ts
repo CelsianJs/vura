@@ -41,6 +41,7 @@ import {
 } from './tasks.js';
 import type { LocalChildDispatch, StepRecord } from './steps.js';
 import { validateTaskInput } from '../validation.js';
+import { COMPRESSIBLE_EXTENSIONS, PRECOMPRESSED_ENCODINGS } from '../precompress.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html',
@@ -122,28 +123,92 @@ function tryResolveStaticFile(
   return null;
 }
 
+/**
+ * The precompressed encodings a request accepts, from `Accept-Encoding`. An
+ * encoding counts when it is listed, or covered by `*`, with a q-value above
+ * zero.
+ */
+export function acceptedPrecompressedEncodings(header: string | string[] | undefined): Set<string> {
+  const accepted = new Set<string>();
+  if (!header) return accepted;
+  const explicit = new Map<string, boolean>();
+  let wildcard: boolean | undefined;
+  for (const part of (Array.isArray(header) ? header.join(',') : header).split(',')) {
+    const [rawName, ...params] = part.split(';');
+    const name = rawName!.trim().toLowerCase();
+    if (!name) continue;
+    const q = params.map(p => p.trim().toLowerCase()).find(p => p.startsWith('q='));
+    const ok = q === undefined || Number(q.slice(2)) > 0;
+    if (name === '*') wildcard = ok;
+    else explicit.set(name, ok);
+  }
+  for (const { encoding } of PRECOMPRESSED_ENCODINGS) {
+    if (explicit.get(encoding) ?? wildcard ?? false) accepted.add(encoding);
+  }
+  return accepted;
+}
+
+/**
+ * The best precompressed copy of `realFilePath` the request accepts, written
+ * by `vura build` next to the file. The copy goes through the same symlink
+ * guard as the file itself, and one older than the file is ignored, so a file
+ * changed after the build is never answered with its old compressed bytes.
+ */
+function findPrecompressed(
+  realFilePath: string,
+  realBaseDir: string,
+  sourceMtimeMs: number,
+  accepted: Set<string>,
+): { path: string; encoding: string; size: number } | null {
+  for (const { encoding, suffix } of PRECOMPRESSED_ENCODINGS) {
+    if (!accepted.has(encoding)) continue;
+    try {
+      const realPath = realpathSync(realFilePath + suffix);
+      if (!realPath.startsWith(realBaseDir + sep)) continue;
+      const st = statSync(realPath);
+      if (st.isFile() && st.mtimeMs >= sourceMtimeMs) return { path: realPath, encoding, size: st.size };
+    } catch (_) {
+      // no copy for this encoding
+    }
+  }
+  return null;
+}
+
 function sendStaticFile(
   realFilePath: string,
+  realBaseDir: string,
   method: string,
   res: import('node:http').ServerResponse,
   cacheControl: string,
+  acceptEncoding: string | string[] | undefined,
 ): boolean {
   try {
     const st = statSync(realFilePath);
     if (!st.isFile()) return false;
     const ct = getMimeType(realFilePath);
+    const compressible = COMPRESSIBLE_EXTENSIONS.has(extname(realFilePath).toLowerCase());
+    const variant = compressible
+      ? findPrecompressed(realFilePath, realBaseDir, st.mtimeMs, acceptedPrecompressedEncodings(acceptEncoding))
+      : null;
     // Headers already set on `res` (middleware's, for one) are merged by Node,
-    // with these taking precedence.
-    res.writeHead(200, {
+    // with these taking precedence, so an existing Vary is extended rather
+    // than replaced.
+    const headers: Record<string, string> = {
       'content-type': ct,
-      'content-length': st.size.toString(),
+      'content-length': (variant ? variant.size : st.size).toString(),
       'cache-control': cacheControl,
-    });
+    };
+    if (compressible) {
+      const vary = res.getHeader('vary');
+      headers.vary = vary ? `${Array.isArray(vary) ? vary.join(', ') : String(vary)}, Accept-Encoding` : 'Accept-Encoding';
+    }
+    if (variant) headers['content-encoding'] = variant.encoding;
+    res.writeHead(200, headers);
     if (method === 'HEAD') {
       res.end();
       return true;
     }
-    const stream = createReadStream(realFilePath);
+    const stream = createReadStream(variant ? variant.path : realFilePath);
     stream.pipe(res);
     stream.on('error', () => { if (!res.writableEnded) res.end(); });
     return true;
@@ -151,6 +216,9 @@ function sendStaticFile(
     return false;
   }
 }
+
+/** Client bundles `vura build` names after their content hash. */
+const HASHED_CLIENT_BUNDLE = /^\/_then\/pages\/.+\.[a-f0-9]{12}\.js$/;
 
 /**
  * Attempt to serve a static file from one of `staticDirs`.
@@ -173,6 +241,7 @@ export async function serveStaticIfFound(
   res: import('node:http').ServerResponse,
   globalIndexOffset = 0,
   privateResponse = false,
+  acceptEncoding?: string | string[],
 ): Promise<boolean> {
   if (method !== 'GET' && method !== 'HEAD') return false;
 
@@ -184,14 +253,16 @@ export async function serveStaticIfFound(
 
     const globalI = i + globalIndexOffset;
     // First dir overall (globalI === 0) = public/ → immutable (long-lived user assets)
-    // Others = dist/static → must-revalidate (SSG output, may redeploy)
-    const cacheControl = globalI === 0
+    // Others = dist/static → must-revalidate (SSG output, may redeploy),
+    // except the content-hashed client bundles, whose name changes with
+    // every change to their content.
+    const cacheControl = globalI === 0 || HASHED_CLIENT_BUNDLE.test(pathname)
       ? 'public, max-age=31536000, immutable'
       : 'public, max-age=0, must-revalidate';
 
     // Allow index.html fallback only for dirs beyond public/ (SSG-style dirs)
     const realFile = tryResolveStaticFile(dir, realDir, pathname, globalI > 0);
-    if (realFile && sendStaticFile(realFile, method, res, privateResponse ? 'private, no-store' : cacheControl)) return true;
+    if (realFile && sendStaticFile(realFile, realDir, method, res, privateResponse ? 'private, no-store' : cacheControl, acceptEncoding)) return true;
   }
 
   return false;
@@ -603,7 +674,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
 
       // ── Static files: public/ only (first dir, globalIndex 0) ──
       if (opts.staticDirs && opts.staticDirs.length > 0) {
-        if (await serveStaticIfFound([opts.staticDirs[0]!], url.pathname, nodeReq.method ?? 'GET', nodeRes, 0, privateResponse)) {
+        if (await serveStaticIfFound([opts.staticDirs[0]!], url.pathname, nodeReq.method ?? 'GET', nodeRes, 0, privateResponse, nodeReq.headers['accept-encoding'])) {
           return;
         }
       }
@@ -616,7 +687,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
 
       // ── Static files: dist/static and beyond (remaining dirs, globalIndex 1+) ──
       if (opts.staticDirs && opts.staticDirs.length > 1) {
-        if (await serveStaticIfFound(opts.staticDirs.slice(1), url.pathname, nodeReq.method ?? 'GET', nodeRes, 1, privateResponse)) {
+        if (await serveStaticIfFound(opts.staticDirs.slice(1), url.pathname, nodeReq.method ?? 'GET', nodeRes, 1, privateResponse, nodeReq.headers['accept-encoding'])) {
           return;
         }
       }

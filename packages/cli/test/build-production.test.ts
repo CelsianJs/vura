@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -21,7 +21,7 @@ afterEach(() => {
   }
 });
 
-async function buildCounterApp(config?: string): Promise<{ root: string; js: string; html: string }> {
+async function buildCounterApp(config?: string): Promise<{ root: string; js: string; html: string; bundlePath: string }> {
   const root = mkdtempSync(join(tmpdir(), 'vura-cli-build-production-'));
   tempRoots.add(root);
   mkdirSync(join(root, 'node_modules'));
@@ -51,7 +51,8 @@ export default function CounterProbe() {
 
   const html = readFileSync(join(root, 'dist', 'static', 'counter', 'index.html'), 'utf8');
   const script = html.match(/\/_then\/pages\/counter\.[a-f0-9]{12}\.js/)![0];
-  return { root, js: readFileSync(join(root, 'dist', 'static', script.slice(1)), 'utf8'), html };
+  const bundlePath = join(root, 'dist', 'static', script.slice(1));
+  return { root, js: readFileSync(bundlePath, 'utf8'), html, bundlePath };
 }
 
 describe('vura build production browser bundles', () => {
@@ -87,6 +88,17 @@ describe('vura build production browser bundles', () => {
       await window.happyDOM.close();
     }
   }, 30_000);
+
+  it('get brotli and gzip copies for the Node server, and none for an adapter or with build.precompress: false', async () => {
+    const node = await buildCounterApp();
+    expect(existsSync(node.bundlePath + '.br')).toBe(true);
+    expect(existsSync(node.bundlePath + '.gz')).toBe(true);
+
+    const adapter = await buildCounterApp(`export default { adapter: { name: 'probe', async buildEnd() {} } };\n`);
+    expect(existsSync(adapter.bundlePath + '.br')).toBe(false);
+    const optedOut = await buildCounterApp('export default { build: { precompress: false } };\n');
+    expect(existsSync(optedOut.bundlePath + '.gz')).toBe(false);
+  }, 60_000);
 
   it('keep production mode but skip minification with build.minify: false', async () => {
     const { js } = await buildCounterApp('export default { build: { minify: false } };\n');

@@ -58,6 +58,11 @@ export interface ThenConfig {
   build?: {
     /** Minify browser bundles (default: true). `vura dev` never minifies. */
     minify?: boolean;
+    /**
+     * Write brotli and gzip copies of compressible static assets for the
+     * built-in Node server to send (default: true). Ignored with an adapter.
+     */
+    precompress?: boolean;
   };
 }
 

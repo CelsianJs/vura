@@ -24,6 +24,7 @@ export default defineConfig({
 | `vite` | `Record<string, unknown>` | `{}` | Vite config overrides merged into the dev and build Vite config. Same keys as `vite.config.ts`; Vura's own settings take precedence over conflicting keys. |
 | `cache` | `VuraCacheConfig` | `undefined` | ISR/on-demand revalidation cache. See the cache sub-keys below. |
 | `build.minify` | `boolean` | `true` | Minify the browser bundles `vura build` writes. Set `false` to read or debug production bundles; they stay in What production mode either way. `vura dev` never minifies. |
+| `build.precompress` | `boolean` | `true` | Write brotli (`.br`) and gzip (`.gz`) copies next to each compressible file of 1 KiB or more in `dist/static` and `dist/public`. The built-in Node server sends the smallest copy the request's `Accept-Encoding` allows. Nothing is written when an `adapter` is set, because adapters serve static files their own way. |
 
 ## Cache sub-keys (`cache.*`)
 

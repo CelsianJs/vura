@@ -132,7 +132,12 @@ describe('S2: the build ships only the bundles it emitted', () => {
       }
     }
 
-    const orphans = bundles.filter((b) => !referenced.has(b));
+    // A brotli or gzip copy ships with the bundle it compresses, so it is an
+    // orphan exactly when that bundle is.
+    const orphans = bundles.filter((b) => !referenced.has(b.replace(/\.(br|gz)$/, '')));
     expect(orphans, `orphaned bundles left in dist: ${orphans.join(', ')}`).toEqual([]);
+    for (const b of referenced) {
+      expect(bundles, `compressed copies of ${b}`).toEqual(expect.arrayContaining([b, `${b}.br`, `${b}.gz`]));
+    }
   });
 });
