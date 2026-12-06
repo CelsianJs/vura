@@ -16,6 +16,7 @@
 
 // The build-time subset: the package root also loads the server runtime.
 import { buildManifest, build, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, pruneStaleOutputs, precompressStaticAssets } from '@celsian/vura-core/build';
+import type { Plugin } from 'esbuild';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { join as pathJoin, resolve as pathResolve, relative, sep } from 'node:path';
@@ -97,7 +98,7 @@ kill_timeout = "30s"
   min_machines_running = 1
 `;
 
-const nativeImport = (specifier: string): Promise<any> => import(/* @vite-ignore */ specifier);
+const nativeImport = (specifier: string): Promise<Record<string, unknown>> => import(/* @vite-ignore */ specifier);
 
 /**
  * Write dist/package.json.
@@ -291,7 +292,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
    * inside a component function" in every `static` and `hybrid` page. Loaders
    * escaped it only because `@celsian/vura-core` is not intercepted here.
    */
-  const packageExports = new Map<string, any>();
+  const packageExports = new Map<string, Record<string, { production?: unknown } | undefined> | null>();
   /**
    * The file a package's `production` export condition names for `subpath`,
    * or null. What Framework's packages map every entry point to a minified
@@ -300,7 +301,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
    */
   function productionExport(pkgDir: string, subpath: string): string | null {
     if (!packageExports.has(pkgDir)) {
-      let exportsMap: unknown = null;
+      let exportsMap: Record<string, { production?: unknown } | undefined> | null = null;
       try {
         exportsMap = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).exports ?? null;
       } catch { /* no readable package.json: fall back to the source entry */ }
@@ -312,10 +313,10 @@ export async function buildCommand(_args: string[]): Promise<void> {
     return existsSync(file) ? file : null;
   }
 
-  const makeEsmResolvePlugin = ({ inlineWhatFramework, production = false }: { inlineWhatFramework: boolean; production?: boolean }) => ({
+  const makeEsmResolvePlugin = ({ inlineWhatFramework, production = false }: { inlineWhatFramework: boolean; production?: boolean }): Plugin => ({
     name: 'esm-resolve',
-    setup(build: any) {
-      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, (args: any) => {
+    setup(build) {
+      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, (args) => {
         try {
           return { path: projectRequire.resolve(args.path) };
         } catch {
@@ -329,7 +330,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
       // imports { h, mount, hydrate } from 'what-framework'). The exports map
       // is import-condition-only, so require.resolve can't find it — resolve
       // to the package's ESM source entry directly.
-      build.onResolve({ filter: /^what-(framework|core)$/ }, (args: any) => {
+      build.onResolve({ filter: /^what-(framework|core)$/ }, (args) => {
         const pkgDir = findNodeModules(args.path);
         const productionFile = production ? productionExport(pkgDir, '') : null;
         if (productionFile) return { path: productionFile };
@@ -338,7 +339,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
         return null; // fall through to esbuild's default resolution
       });
 
-      build.onResolve({ filter: /^what-(framework|core)\// }, (args: any) => {
+      build.onResolve({ filter: /^what-(framework|core)\// }, (args) => {
         const parts = args.path.split('/');
         const pkg = parts[0];
         const subpath = parts.slice(1).join('/');
@@ -609,8 +610,8 @@ export async function buildCommand(_args: string[]): Promise<void> {
       plugins: [serverEsmResolvePlugin],
       external: sharedRuntimeExternals,
     });
-    const loadedModules = new Map<string, Promise<any>>();
-    const loadModule = (filePath: string): Promise<any> => {
+    const loadedModules = new Map<string, Promise<Record<string, unknown>>>();
+    const loadModule = (filePath: string): Promise<Record<string, unknown>> => {
       const outFile = prerenderOutputs.get(filePath);
       if (!outFile) throw new Error(`No build-time bundle for ${filePath}`);
       let mod = loadedModules.get(filePath);

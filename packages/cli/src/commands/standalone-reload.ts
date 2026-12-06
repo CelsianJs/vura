@@ -111,14 +111,14 @@ export async function sourceSnapshot(root: string, hooksFiles: readonly string[]
       const contents = await readFile(join(root, path));
       hash.update(path).update('\0').update(contents).update('\0');
       files.set(path, createHash('sha256').update(contents).digest('hex'));
-    } catch (err: any) {
-      if (err.code !== 'ENOENT') throw err;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
   }
   async function visit(path: string) {
     let entries;
     try { entries = await readdir(join(root, path), { withFileTypes: true }); }
-    catch (err: any) { if (err.code === 'ENOENT') return; throw err; }
+    catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return; throw err; }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const next = `${path}/${entry.name}`;

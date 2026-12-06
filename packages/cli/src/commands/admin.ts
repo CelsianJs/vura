@@ -303,7 +303,7 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
     }
 
     if (url.pathname === '/__admin/api/deployments' && method === 'GET') {
-      const deployments: any[] = [];
+      const deployments: Array<Record<string, unknown>> = [];
 
       // Hot server
       if (manifest.api.some(r => r.kind === 'hot') || manifest.pages.some(p => p.mode === 'server')) {
