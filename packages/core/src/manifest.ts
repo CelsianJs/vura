@@ -146,6 +146,12 @@ function replaceSegments(source: string, open: string, close: string, replace: (
   return parts.join('') + source.slice(cursor);
 }
 
+/** A readdir error that only means there is no such directory to scan. */
+function isMissingDir(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
 /**
  * Recursively scan a directory for route files.
  */
@@ -155,8 +161,9 @@ async function scanDir(dir: string, extensions: string[]): Promise<string[]> {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return files; // directory doesn't exist
+  } catch (err) {
+    if (isMissingDir(err)) return files;
+    throw err; // unreadable: a scan that silently skips routes is worse
   }
 
   for (const entry of entries) {
@@ -204,8 +211,9 @@ async function scanLayouts(
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return layouts;
+  } catch (err) {
+    if (isMissingDir(err)) return layouts;
+    throw err;
   }
 
   for (const entry of entries) {

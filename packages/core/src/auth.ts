@@ -148,6 +148,7 @@ export function cookieSession(opts: CookieSessionOpts): (req: any, reply: any) =
             }
             originalJson = JSON.stringify(data);
           } catch {
+            // A signed cookie whose body is not JSON is an empty session.
             data = Object.create(null);
           }
         }

@@ -21,8 +21,14 @@ import {
   bundlePagesModule,
   collectPageAssets,
   copyPageAssets,
+  resolveSecurityHeaders,
+  checkSecurityConfig,
+  withSecurityHeaders,
+  securityHeadersSource,
+  ON_RESPONSE_RUNNER_SOURCE,
+  HASHED_CLIENT_BUNDLE,
 } from '@celsian/vura-core';
-import type { ThenAdapter, AdapterBuildContext } from '@celsian/vura-core';
+import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { ApiRoute, HttpMethod, PageRoute } from '@celsian/vura-core';
 
 
@@ -269,14 +275,19 @@ export async function responseToResult(response: Response): Promise<APIGatewayPr
  *
  * export const handler = createLambdaHandler(app);
  * ```
+ *
+ * Responses get Vura's default security headers unless the app set its own;
+ * `options.security` takes the same value as vura.config `security`.
  */
 export function createLambdaHandler(
   app: { handle(request: Request): Promise<Response> | Response },
+  options: { security?: SecurityConfig } = {},
 ): (event: APIGatewayProxyEventV2, context: LambdaContext) => Promise<APIGatewayProxyResultV2> {
+  const securityHeaders = resolveSecurityHeaders(checkSecurityConfig(options.security, 'createLambdaHandler security'));
   return async (event: APIGatewayProxyEventV2, _context: LambdaContext): Promise<APIGatewayProxyResultV2> => {
     const request = eventToRequest(event);
     const response = await app.handle(request);
-    return responseToResult(response);
+    return responseToResult(withSecurityHeaders(response, securityHeaders));
   };
 }
 
@@ -528,13 +539,14 @@ confirm_changeset = true
  * server and the generated dist/functions/ entry both use. Passing null emits
  * an empty stand-in so no import is left dangling.
  */
-function generateHandlerFile(route: ApiRoute, globalHooksFile?: string | null): string {
+function generateHandlerFile(route: ApiRoute, globalHooksFile?: string | null, security?: SecurityConfig): string {
   const hooksImport = globalHooksFile
     ? "import * as globalHooksMod from './hooks.js';"
     : 'const globalHooksMod = {};';
   return `// Auto-generated — self-contained Lambda handler
 import * as routeMod from './route.js';
 ${hooksImport}
+${securityHeadersSource(resolveSecurityHeaders(security))}
 
 function eventToRequest(event) {
   const { rawPath, rawQueryString, headers, body, isBase64Encoded, requestContext } = event;
@@ -698,6 +710,8 @@ async function runHooks(hooks, ...args) {
   for (const hook of hooks) await hook(...args);
 }
 
+${ON_RESPONSE_RUNNER_SOURCE}
+
 async function runOnError(err, req, reply, lifecycleHooks) {
   if (!lifecycleHooks?.onError?.length) return { handled: false, error: err };
   let handled = false;
@@ -709,11 +723,16 @@ async function runOnError(err, req, reply, lifecycleHooks) {
 }
 
 const handlers = routeMod;
-const routeHooks = normalizeHooks(routeMod.hooks || { onRequest: routeMod.onRequest, onError: routeMod.onError, onResponse: routeMod.onResponse });
+const routeHooks = normalizeHooks(routeMod.hooks || routeMod);
 const lifecycleHooks = mergeHooks(normalizeHooks(globalHooksMod), routeHooks);
 const routeSchema = routeMod.schema;
 
 export async function handler(event, context) {
+  const result = await handleEvent(event, context);
+  return { ...result, headers: withSecurityHeaderRecord(result.headers) };
+}
+
+async function handleEvent(event, context) {
   // Detect EventBridge scheduled event (cron trigger)
   if (event.source === 'aws.events' || event['detail-type'] === 'Scheduled Event') {
     const taskHandler = handlers.POST;
@@ -807,7 +826,7 @@ export async function handler(event, context) {
     }
   } finally {
     const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-    try { await runHooks(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError }); } catch {}
+    await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
   }
 
   if (result instanceof Response) return responseToResult(result);
@@ -845,7 +864,7 @@ const PAGES_LOGICAL_ID = 'VuraPages';
  * The 404 body is byte-identical to what-fw's unmatched-route 404, which is
  * what the Node server answers with, so a missing page reads the same on both.
  */
-function generatePagesHandlerFile(hasServerPages: boolean): string {
+function generatePagesHandlerFile(hasServerPages: boolean, security?: SecurityConfig): string {
   const pagesImport = hasServerPages
     ? "import { matchesPage, handlePage } from './pages.js';"
     : 'const matchesPage = () => false;\nconst handlePage = null;';
@@ -855,8 +874,12 @@ import { join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 ${pagesImport}
+${securityHeadersSource(resolveSecurityHeaders(security))}
 
 const ASSET_ROOT = join(dirname(fileURLToPath(import.meta.url)), 'assets');
+// The Node server's policy: content-hashed client bundles never change under
+// their name; every other file, public/ included, revalidates.
+const HASHED_CLIENT_BUNDLE = ${HASHED_CLIENT_BUNDLE};
 
 const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>';
 
@@ -980,6 +1003,11 @@ async function responseToResult(response) {
 }
 
 export async function handler(event) {
+  const result = await handleEvent(event);
+  return { ...result, headers: withSecurityHeaderRecord(result.headers) };
+}
+
+async function handleEvent(event) {
   const pathname = event.rawPath || '/';
   const method = (event.requestContext?.http?.method || 'GET').toUpperCase();
 
@@ -994,7 +1022,10 @@ export async function handler(event) {
       const binary = isBinaryContentType(contentType);
       return {
         statusCode: 200,
-        headers: { 'content-type': contentType },
+        headers: {
+          'content-type': contentType,
+          'cache-control': HASHED_CLIENT_BUNDLE.test(pathname) ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate',
+        },
         body: method === 'HEAD' ? '' : (binary ? bytes.toString('base64') : bytes.toString('utf8')),
         isBase64Encoded: method !== 'HEAD' && binary,
       };
@@ -1103,7 +1134,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
           // Write the handler file and bundled route module.
           // The package.json marks the directory as an ES module so that
           // Lambda's Node.js runtime accepts the 'import' syntax in index.js.
-          const handlerCode = generateHandlerFile(route, globalHooksFile);
+          const handlerCode = generateHandlerFile(route, globalHooksFile, ctx.security);
           await writeFile(join(funcDir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
           await writeFile(join(funcDir, 'index.js'), handlerCode);
           await bundleRouteModule(route, ctx.projectRoot, join(funcDir, 'route.js'));
@@ -1147,7 +1178,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
         // A task function is invoked by EventBridge, never through the HTTP
         // lifecycle, so it gets no global hooks — the same rule core applies
         // when it emits dist/functions/ (hooks.js goes to serverless routes only).
-        const handlerCode = generateHandlerFile(route, null);
+        const handlerCode = generateHandlerFile(route, null, ctx.security);
         await writeFile(join(funcDir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
         await writeFile(join(funcDir, 'index.js'), handlerCode);
         await bundleRouteModule(route, ctx.projectRoot, join(funcDir, 'route.js'));
@@ -1259,7 +1290,7 @@ async function emitPagesFunction(
   await mkdir(funcDir, { recursive: true });
 
   await writeFile(join(funcDir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
-  await writeFile(join(funcDir, 'index.js'), generatePagesHandlerFile(serverPages.length > 0));
+  await writeFile(join(funcDir, 'index.js'), generatePagesHandlerFile(serverPages.length > 0, ctx.security));
   emitted.add(join(funcDir, 'package.json'));
   emitted.add(join(funcDir, 'index.js'));
 

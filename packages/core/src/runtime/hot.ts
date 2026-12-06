@@ -180,14 +180,15 @@ export function createHotPeer(
       msg = Array.isArray(data) ? Buffer.concat(data).toString() : (data as Buffer).toString();
     }
     for (const cb of messageListeners) {
-      try { cb(msg); } catch { /* handler errors must not crash the server */ }
+      // A handler error must not crash the server, nor vanish.
+      try { cb(msg); } catch (err) { console.error('[vura] WebSocket message handler threw:', err); }
     }
   });
 
   rawWs.on('close', (code: number, reason: Buffer) => {
     const reasonStr = Buffer.isBuffer(reason) ? reason.toString() : String(reason ?? '');
     for (const cb of closeListeners) {
-      try { cb(code, reasonStr); } catch { /* ignore */ }
+      try { cb(code, reasonStr); } catch (err) { console.error('[vura] WebSocket close handler threw:', err); }
     }
   });
 

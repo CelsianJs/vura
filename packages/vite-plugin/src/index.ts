@@ -46,6 +46,9 @@ import {
   createVuraRenderRoute,
   createVuraStreamRoute,
   isStreamingPage,
+  resolveSecurityHeaders,
+  setSecurityHeaders,
+  isSecurityHeader,
 } from '@celsian/vura-core';
 import type {
   RouteManifest,
@@ -54,6 +57,7 @@ import type {
   GlobalHooks,
   MiddlewareModule,
   RuntimePage,
+  SecurityConfig,
 } from '@celsian/vura-core';
 
 // CelsianApp type derived from createApiApp return — avoids needing @celsian/core as a direct dep
@@ -67,6 +71,8 @@ export interface ThenPluginOptions {
   root?: string;
   /** Largest API request body in bytes (vura.config `api.bodyLimit`). */
   bodyLimit?: number;
+  /** Default response security headers (vura.config `security`). */
+  security?: SecurityConfig;
 }
 
 type TaskAdminHeaders = {
@@ -182,7 +188,7 @@ async function buildApiApp(
 }
 
 function realPath(path: string): string {
-  try { return realpathSync(path); } catch { return resolve(path); }
+  try { return realpathSync(path); } catch { return resolve(path); } // not on disk: compare the resolved path
 }
 
 function isInside(directory: string, path: string): boolean {
@@ -208,6 +214,14 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
     },
 
     async configureServer(server: ViteDevServer) {
+      // First middleware: the production server's default security headers,
+      // so dev and prod agree. Anything written later replaces them.
+      const securityHeaders = resolveSecurityHeaders(options.security);
+      server.middlewares.use((_req, res, next) => {
+        setSecurityHeaders(res, securityHeaders);
+        next();
+      });
+
       // Scan routes on startup
       manifest = await buildManifest(projectRoot);
       console.log(`  [then] Scanned ${manifest.api.length} API routes, ${manifest.pages.length} pages`);
@@ -466,7 +480,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           }
           // Apply to the Node response, not a Celsian fast-response snapshot.
           for (const [name, value] of outcome.headers ?? []) {
-            if (!res.hasHeader(name)) res.setHeader(name, value);
+            if (!res.hasHeader(name) || isSecurityHeader(securityHeaders, name)) res.setHeader(name, value);
           }
           next();
         } catch (err) {

@@ -183,9 +183,16 @@ async function resolveToken(options: VuraAdapterOptions): Promise<string | null>
     const raw = await readFile(credPath, 'utf-8');
     const creds: VuraCredentials = JSON.parse(raw);
     return creds.token;
-  } catch {
+  } catch (err) {
+    warnUnreadable('~/.vura/credentials', err);
     return null;
   }
+}
+
+/** A missing file means "not set"; a file that is there but unreadable is worth a word. */
+function warnUnreadable(file: string, err: unknown): void {
+  if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return;
+  console.warn(`[vura] ignoring ${file}: ${err instanceof Error ? err.message : String(err)}`);
 }
 
 async function resolveProjectId(options: VuraAdapterOptions, projectRoot: string): Promise<string | null> {
@@ -200,7 +207,8 @@ async function resolveProjectId(options: VuraAdapterOptions, projectRoot: string
     const raw = await readFile(linkPath, 'utf-8');
     const link: VuraProjectLink = JSON.parse(raw);
     return link.projectId;
-  } catch {
+  } catch (err) {
+    warnUnreadable('.vura/project.json', err);
     return null;
   }
 }
@@ -218,7 +226,7 @@ async function getGitInfo(projectRoot: string): Promise<{ ref?: string; sha?: st
       message: messageResult.stdout.trim().slice(0, 200), // Truncate long messages
     };
   } catch {
-    return {};
+    return {}; // not a git checkout, or no git: the deploy carries no commit info
   }
 }
 

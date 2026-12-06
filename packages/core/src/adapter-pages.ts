@@ -293,3 +293,29 @@ export async function copyPageAssets(assets: PageAsset[], destDir: string): Prom
   }
   return written;
 }
+
+/**
+ * Add the default security headers to a static-assets directory's
+ * `_headers` file (the Cloudflare Workers Static Assets format), which is how
+ * they reach files the platform answers before any Worker code runs. A header
+ * the project's own `public/_headers` already names anywhere is left to it,
+ * because the platform joins two rules' values for one header with a comma.
+ *
+ * @returns the file written, or null when there was nothing to add.
+ */
+export async function writeAssetSecurityHeaders(
+  assetsDir: string,
+  list: ReadonlyArray<readonly [string, string]>,
+): Promise<string | null> {
+  const file = join(assetsDir, '_headers');
+  const existing = existsSync(file) ? await readFile(file, 'utf8') : '';
+  const named = new Set(
+    existing.split('\n').map(line => /^\s+([^:\s]+)\s*:/.exec(line)?.[1]?.toLowerCase()).filter(Boolean),
+  );
+  const missing = list.filter(([name]) => !named.has(name));
+  if (missing.length === 0) return null;
+  const block = ['/*', ...missing.map(([name, value]) => `  ${name}: ${value}`)].join('\n');
+  await mkdir(assetsDir, { recursive: true });
+  await writeFile(file, existing ? `${existing.replace(/\n*$/, '\n\n')}${block}\n` : `${block}\n`);
+  return file;
+}

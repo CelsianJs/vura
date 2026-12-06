@@ -525,9 +525,22 @@ export const config = {
 
 export default function middleware(ctx: MiddlewareContext) {
   ctx.headers.set('x-vura-middleware', 'ran');
+  // Replaces the default Referrer-Policy: the app's own value wins.
+  ctx.headers.set('referrer-policy', 'no-referrer');
   if (ctx.cookies.get('session') !== 'letmein') {
     return ctx.redirect('/login', 302);
   }
+}
+`;
+
+/** src/api/framed.ts — a route that sets its own X-Frame-Options. */
+const FRAMED_API = `import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
+
+export const route = { kind: 'serverless' };
+
+export function GET(_req: CelsianRequest, reply: CelsianReply) {
+  reply.header('x-frame-options', 'DENY');
+  return reply.json({ framed: false });
 }
 `;
 
@@ -824,6 +837,11 @@ async function _scaffoldAndBuild(): Promise<{
   await writeFile(join(dir, 'src', 'pages', 'guarded', 'index.tsx'), GUARDED_PAGE);
   await writeFile(join(dir, 'src', 'pages', 'guarded', 'static.tsx'), INDEX_PAGE);
   await writeFile(join(dir, 'src', 'api', 'guarded.ts'), GUARDED_API);
+  await writeFile(join(dir, 'src', 'api', 'framed.ts'), FRAMED_API);
+
+  // public/: copied to dist/public and served first.
+  await mkdir(join(dir, 'public'), { recursive: true });
+  await writeFile(join(dir, 'public', 'robots.txt'), 'User-agent: *\nAllow: /\n');
 
   // Server actions, and the hybrid page that imports them.
   await mkdir(join(dir, 'src', 'actions'), { recursive: true });
@@ -906,6 +924,7 @@ export async function buildVariant(
   const dir = await mkdtemp(join(tmpdir(), 'vura-selfhost-audit-variant-'));
   for (const file of ['package.json', 'tsconfig.json']) await cp(join(app.dir, file), join(dir, file));
   await cp(join(app.dir, 'src'), join(dir, 'src'), { recursive: true });
+  if (existsSync(join(app.dir, 'public'))) await cp(join(app.dir, 'public'), join(dir, 'public'), { recursive: true });
   await symlink(join(app.dir, 'node_modules'), join(dir, 'node_modules'), 'junction');
   await writeFile(join(dir, 'vura.config.js'), `import { defineConfig } from '@celsian/vura-core';\nexport default defineConfig(${config});\n`);
   const result = spawnSync(process.execPath, [app.cliBin, 'build'], {
@@ -975,14 +994,14 @@ export async function startSinkhole(): Promise<{
 
 // ─── Server boot ─────────────────────────────────────────────────────────────
 
-export async function bootServer(env: Record<string, string>): Promise<{
+export async function bootServer(env: Record<string, string>, appDir?: string): Promise<{
   port: number;
   url: string;
   wsUrl: string;
   kill: () => Promise<void>;
   stdout: () => string;
 }> {
-  const { dir } = await scaffoldAndBuild();
+  const dir = appDir ?? (await scaffoldAndBuild()).dir;
   const entryPath = join(dir, 'dist', 'server', 'entry.js');
 
   // Merge provided env over a clean base (no parent VURA_* unless explicitly passed)

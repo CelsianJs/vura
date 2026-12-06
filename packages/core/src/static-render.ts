@@ -329,7 +329,7 @@ function _renderVuraBootError(root, err, dev) {
   console.error('[vura] page failed to ${boot}:', err);
   const message = err && err.message ? String(err.message) : String(err);
   const stack = dev && err && err.stack ? String(err.stack) : '';
-  try { root.innerHTML = ''; } catch (_) {}
+  try { root.innerHTML = ''; } catch (_) { /* the panel below still renders */ }
   const box = document.createElement('div');
   box.setAttribute('role', 'alert');
   box.style.cssText = 'margin:2rem auto;max-width:42rem;padding:1.25rem 1.5rem;border:1px solid #f3b0b0;border-radius:8px;background:#fff5f5;color:#7f1d1d;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace';

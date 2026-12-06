@@ -35,7 +35,7 @@ async function listFiles(dir: string): Promise<string[]> {
   try {
     entries = await readdir(dir, { withFileTypes: true });
   } catch {
-    return [];
+    return []; // no such directory: nothing to compress
   }
   const files: string[] = [];
   for (const entry of entries) {
