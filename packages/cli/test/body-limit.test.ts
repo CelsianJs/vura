@@ -5,13 +5,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildManifest } from '@celsian/vura-core';
 import { buildCommand } from '../src/commands/build.js';
 import { startStandaloneServer } from '../src/commands/dev.js';
+import { listeningPort } from '../../core/test/listening-port.js';
 import { loadConfig } from '../src/config-loader.js';
 
 const FILES: Record<string, string> = {
@@ -35,16 +35,6 @@ function writeProject(files: Record<string, string>): string {
   return dir;
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
-    });
-  });
-}
-
 function post(base: string, bytes: number): Promise<Response> {
   return fetch(`${base}/api/echo`, {
     method: 'POST',
@@ -66,25 +56,12 @@ beforeAll(async () => {
     process.chdir(cwd);
   }
 
-  const port = await freePort();
-  prodBase = `http://127.0.0.1:${port}`;
-  let output = '';
   prod = spawn(process.execPath, ['dist/server/entry.js'], {
     cwd: root,
-    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', NODE_ENV: 'production' },
+    env: { ...process.env, PORT: '0', HOST: '127.0.0.1', NODE_ENV: 'production' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  prod.stdout!.on('data', (chunk) => { output += chunk; });
-  prod.stderr!.on('data', (chunk) => { output += chunk; });
-  for (let i = 0; ; i++) {
-    try {
-      await fetch(prodBase + '/');
-      break;
-    } catch {
-      if (i > 100 || prod.exitCode !== null) throw new Error(`server did not start:\n${output}`);
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
+  prodBase = `http://127.0.0.1:${await listeningPort(prod)}`;
 }, 60_000);
 
 afterAll(async () => {
