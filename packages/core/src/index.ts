@@ -25,6 +25,7 @@ export type {
 
 export {
   defineConfig,
+  checkBodyLimit,
 } from './config.js';
 
 export type {
@@ -81,6 +82,8 @@ export type { PageAsset } from './adapter-pages.js';
 
 export {
   renderStaticPages,
+  clientLayoutPayload,
+  layoutExportsLoader,
   wrapDocument,
   escapeHtml,
   generateClientPageEntry,

@@ -14,7 +14,7 @@
  * has to be able to read them.
  */
 
-import { buildManifest, build, renderStaticPages, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, pruneStaleOutputs, precompressStaticAssets } from '@celsian/vura-core';
+import { buildManifest, build, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, pruneStaleOutputs, precompressStaticAssets } from '@celsian/vura-core';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { join as pathJoin, resolve as pathResolve, relative, sep } from 'node:path';
@@ -586,10 +586,21 @@ export async function buildCommand(_args: string[]): Promise<void> {
     // it prerenders) is bundled in one esbuild call and imported once. A
     // layout shared by fifty pages is one module instance at build time, as it
     // is in the production server, instead of fifty bundles and fifty imports.
-    // Client pages render only a shell, so their layouts are not loaded.
+    // Client pages render only a shell, so of their layouts only those with a
+    // loader are loaded, to run it. A layout without one may touch browser
+    // globals at module scope, and nothing here needs to import it.
+    const layoutLoaders = new Map<string, boolean>();
+    const layoutHasLoader = (layoutPath: string): boolean => {
+      let hasLoader = layoutLoaders.get(layoutPath);
+      if (hasLoader === undefined) {
+        hasLoader = layoutExportsLoader(root, layoutPath);
+        layoutLoaders.set(layoutPath, hasLoader);
+      }
+      return hasLoader;
+    };
     const prerenderModules = [...new Set(staticPages.flatMap((page) => [
       page.filePath,
-      ...(page.mode === 'client' ? [] : page.layouts ?? []),
+      ...(page.mode === 'client' ? (page.layouts ?? []).filter(layoutHasLoader) : page.layouts ?? []),
     ]))];
     const prerenderOutputs = new Map(prerenderModules.map((filePath, index) => [filePath, join(tmpDir, `page-${index}.mjs`)]));
     await esbuild({
@@ -624,7 +635,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
     };
 
     const outDir = join(root, 'dist');
-    const rendered = await renderStaticPages(staticPages, loadModule, outDir, { clientScripts, clientPreloads });
+    const rendered = await renderStaticPages(staticPages, loadModule, outDir, { clientScripts, clientPreloads, layoutHasLoader });
 
     for (const page of rendered) {
       console.log(`    ◆ ${page.urlPattern} → ${page.outputPath.replace(root + '/', '')}`);

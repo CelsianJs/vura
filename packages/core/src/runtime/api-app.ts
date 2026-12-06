@@ -15,6 +15,7 @@ import { dispatchAction, issueActionToken, type ActionRequestLike } from './acti
 import { applyThenCompat } from '../compat.js';
 import { getErrorMode, isHttpError } from '../errors.js';
 import type { ApiRoute, HttpMethod } from '../manifest.js';
+import { checkBodyLimit } from '../config.js';
 
 export interface RuntimeApiRoute extends ApiRoute {
   /** Loaded module exports: GET/POST/... handlers, optional schema/hooks exports */
@@ -49,6 +50,12 @@ export interface ApiAppOptions {
    * endpoint at all, so a probe for it gets a 404 rather than a 403.
    */
   enableActions?: boolean;
+  /**
+   * Celsian's `bodyLimit`: the largest request body in bytes, answered with a
+   * 413 when exceeded. Unset keeps Celsian's default (1 MiB); `0` disables it.
+   * Server action arguments keep their own 1 MiB cap.
+   */
+  bodyLimit?: number;
 }
 
 /** Flatten a Web `Headers` into the lower-cased record the action layer reads. */
@@ -112,7 +119,8 @@ const METHOD_REGISTRARS: Record<HttpMethod, 'get' | 'post' | 'put' | 'delete' | 
 export function createApiApp(opts: ApiAppOptions): CelsianApp {
   // logger: false — silent no-op logger; serverless runtimes handle their own
   // logging and we don't want console noise in unit tests.
-  const app = createApp({ logger: false });
+  const bodyLimit = checkBodyLimit(opts.bodyLimit, 'createApiApp bodyLimit');
+  const app = createApp(bodyLimit === undefined ? { logger: false } : { logger: false, bodyLimit });
 
 
   // ─── Global hooks ───

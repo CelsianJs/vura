@@ -266,7 +266,16 @@ describe('A1.4 success metric', () => {
     //   shared chunk, static-render.ts (+3) passes them through, server.ts (+5)
     //   also treats esbuild's 8-character hash as a content hash, and config.ts
     //   (+7) documents `build.splitting`. Measured: actual 11336, ceiling 11400.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11400);
+    // Client page layout loaders (2026-12-06): static-render.ts (+93) runs the
+    //   layout loaders of a client page at build time and serializes them for
+    //   the browser entry (`clientLayoutPayload`, shared with both dev
+    //   servers), reads from source whether a layout has a loader so others
+    //   are never imported, and moves the build-time notFound()/redirect()
+    //   error into one helper the static path also uses. Measured: actual
+    //   11360, ceiling 11420.
+    // Both together on candidate/vura-round2 (2026-12-06): measured actual
+    //   11420, ceiling 11480.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11480);
 
   });
 });

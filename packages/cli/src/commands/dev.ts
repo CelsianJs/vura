@@ -15,6 +15,7 @@
 
 import { renderToString as builtinRenderToString } from 'what-framework/server';
 import { importBundle } from './shared.js';
+import { loadConfig } from '../config-loader.js';
 import { createDevBundler, type DevBuildOptions, type DevBundle } from './dev-bundles.js';
 import { changedFiles, createStandaloneReload, sourceSnapshot, watchStandaloneSource } from './standalone-reload.js';
 import {
@@ -25,6 +26,8 @@ import {
   matchApiPath,
   getLogger,
   wrapDocument,
+  clientLayoutPayload,
+  layoutExportsLoader,
   escapeHtml,
   parseNodeBody,
   reportError,
@@ -59,6 +62,8 @@ interface DevOptions {
   port: number;
   host: string;
   projectRoot: string;
+  /** vura.config `api.bodyLimit`. */
+  bodyLimit?: number;
 }
 
 export function parseDevOptions(args: string[], projectRoot: string = process.cwd()): DevOptions {
@@ -147,6 +152,8 @@ export async function devCommand(args: string[]): Promise<void> {
   // Load .env files (.env.local > .env.{NODE_ENV} > .env)
   await loadEnvFiles(opts.projectRoot);
 
+  opts.bodyLimit = (await loadConfig(opts.projectRoot)).api?.bodyLimit;
+
   // Scan routes for initial info
   const manifest = await buildManifest(opts.projectRoot);
   console.log(`  Found ${manifest.api.length} API routes, ${manifest.pages.length} pages`);
@@ -165,7 +172,7 @@ export async function devCommand(args: string[]): Promise<void> {
         host: opts.host,
       },
       plugins: [
-        thenPlugin({ root: opts.projectRoot }),
+        thenPlugin({ root: opts.projectRoot, bodyLimit: opts.bodyLimit }),
       ],
     });
 
@@ -437,7 +444,7 @@ export async function startStandaloneServer(
     const compiledApiRoutes = compileRoutes(routes);
 
     return {
-      app: createApiApp({ routes, globalHooks: mergedHooks, enableActions: hasActions }),
+      app: createApiApp({ routes, globalHooks: mergedHooks, enableActions: hasActions, bodyLimit: opts.bodyLimit }),
       compiledApiRoutes,
       internalPaths: hasActions ? [ACTION_ENDPOINT] : [],
       actionModules,
@@ -788,13 +795,21 @@ export async function startStandaloneServer(
           // Client pages render entirely in the browser: serve the shell +
           // bundle. SSR'ing them here would call hooks (useSignal, useState)
           // outside a component context and 500.
+          // Its layouts' loaders run as `vura build` runs them, with no
+          // request, so a layout reads the same data here as in production.
           if (pageMatch.page.mode === 'client') {
+            const layoutModules = await Promise.all(
+              (pageMatch.page.layouts ?? []).map((layoutPath) =>
+                layoutExportsLoader(opts.projectRoot, layoutPath) ? loadHandlerCached(layoutPath, requestModules) : undefined,
+              ),
+            );
             const html = wrapDocument('<div id="loading">Loading...</div>', {
               title: pageConfig.title ?? 'Vura App',
               meta: pageConfig.meta ?? [],
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(pageMatch.page), reloadScript],
               head: pageConfig.head ?? '',
+              bodyEnd: await clientLayoutPayload(pageMatch.page, layoutModules),
             });
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
             res.end(method === 'HEAD' ? '' : html);
