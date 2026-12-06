@@ -5,31 +5,25 @@
  * with project configuration and deployment providers.
  */
 
-import { buildCommand } from './commands/build.js';
-import { manifestCommand } from './commands/manifest.js';
-import { deployCommand } from './commands/deploy.js';
-import { devCommand } from './commands/dev.js';
-import { adminCommand } from './commands/admin.js';
-import { tasksCommand } from './commands/tasks.js';
-import { routesCommand } from './commands/routes.js';
-import { runtimeCommand } from './commands/runtime.js';
-import { loginCommand } from './commands/login.js';
-import { teamsCommand } from './commands/teams.js';
-import { projectsCommand } from './commands/projects.js';
 import { commandHelp, globalHelp, unknownFlag } from './usage.js';
 
-const COMMANDS: Record<string, (args: string[]) => Promise<void>> = {
-  build: buildCommand,
-  manifest: manifestCommand,
-  deploy: deployCommand,
-  dev: devCommand,
-  admin: adminCommand,
-  tasks: tasksCommand,
-  routes: routesCommand,
-  runtime: runtimeCommand,
-  login: loginCommand,
-  teams: teamsCommand,
-  projects: projectsCommand,
+type Handler = (args: string[]) => Promise<void>;
+
+// Each command's module is imported only when that command runs, so
+// `vura build` does not load the dev server, deploy or admin code, and
+// `vura --help` loads none of them.
+const COMMANDS: Record<string, () => Promise<Handler>> = {
+  build: async () => (await import('./commands/build.js')).buildCommand,
+  manifest: async () => (await import('./commands/manifest.js')).manifestCommand,
+  deploy: async () => (await import('./commands/deploy.js')).deployCommand,
+  dev: async () => (await import('./commands/dev.js')).devCommand,
+  admin: async () => (await import('./commands/admin.js')).adminCommand,
+  tasks: async () => (await import('./commands/tasks.js')).tasksCommand,
+  routes: async () => (await import('./commands/routes.js')).routesCommand,
+  runtime: async () => (await import('./commands/runtime.js')).runtimeCommand,
+  login: async () => (await import('./commands/login.js')).loginCommand,
+  teams: async () => (await import('./commands/teams.js')).teamsCommand,
+  projects: async () => (await import('./commands/projects.js')).projectsCommand,
 };
 
 export async function run(args: string[]): Promise<void> {
@@ -40,8 +34,8 @@ export async function run(args: string[]): Promise<void> {
     return;
   }
 
-  const handler = COMMANDS[command];
-  if (!handler) {
+  const load = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
+  if (!load) {
     console.error(`Unknown command: ${command}`);
     printHelp();
     process.exit(1);
@@ -58,6 +52,7 @@ export async function run(args: string[]): Promise<void> {
     process.exit(1);
   }
 
+  const handler = await load();
   await handler(args.slice(1));
 }
 
