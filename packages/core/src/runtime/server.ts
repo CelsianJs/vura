@@ -217,8 +217,12 @@ function sendStaticFile(
   }
 }
 
-/** Client bundles `vura build` names after their content hash. */
-const HASHED_CLIENT_BUNDLE = /^\/_then\/pages\/.+\.[a-f0-9]{12}\.js$/;
+/**
+ * Client bundles `vura build` names after their content hash: 12 hex digits
+ * for a self-contained bundle, esbuild's 8-character hash for the entries and
+ * shared chunks of a split build.
+ */
+const HASHED_CLIENT_BUNDLE = /^\/_then\/pages\/.+\.(?:[a-f0-9]{12}|[A-Z2-7]{8})\.js$/;
 
 /**
  * Attempt to serve a static file from one of `staticDirs`.

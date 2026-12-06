@@ -27,7 +27,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { build } from 'esbuild';
 import { join } from 'node:path';
-import { scaffoldAndBuild, bootServer } from './helpers.js';
+import { scaffoldAndBuild, bootServer, pageModules, BUNDLE_HASH } from './helpers.js';
 
 let app: Awaited<ReturnType<typeof scaffoldAndBuild>>;
 let server: Awaited<ReturnType<typeof bootServer>>;
@@ -130,14 +130,13 @@ describe('L4: a hybrid page keeps its loader data across hydration', () => {
     expect(html).toContain('SITE:AUDIT-SITE');
     expect(payloadOf(html)['layout:0'].site).toBe('AUDIT-SITE');
     expect(payloadOf(html).page.greeting).toBe('ISLAND-LOADED');
-    expect(html).toMatch(/<script type="module" src="\/_then\/pages\/loaders\/island\.[a-f0-9]+\.js">/);
+    expect(html).toMatch(new RegExp(`<script type="module" src="/_then/pages/loaders/island\\.${BUNDLE_HASH}\\.js">`));
   });
 
   it('re-opens the loader scope in the browser bundle', async () => {
-    const dir = join(app.dir, 'dist', 'static', '_then', 'pages', 'loaders');
-    const bundleName = readdirSync(dir).find(f => f.startsWith('island.') && f.endsWith('.js'));
-    expect(bundleName, 'island client bundle should exist').toBeTruthy();
-    const bundle = readFileSync(join(dir, bundleName!), 'utf8');
+    const modules = pageModules(app.dir, '/loaders/island');
+    expect([...modules.keys()].some(url => url.startsWith('/_then/pages/loaders/island.')), 'island client bundle should exist').toBe(true);
+    const bundle = [...modules.values()].join('\n');
 
     // The generated entry reads the serialized payload and hydrates inside the
     // provider. Without this the component throws on hydrate and the user sees

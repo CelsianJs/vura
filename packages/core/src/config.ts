@@ -59,6 +59,14 @@ export interface ThenConfig {
     /** Minify browser bundles (default: true). `vura dev` never minifies. */
     minify?: boolean;
     /**
+     * Move modules that several pages' browser bundles share, What Framework
+     * among them, into content-hashed chunks that each page preloads
+     * (default: false, one self-contained bundle per client or hybrid page).
+     * Fewer bytes across a visit, more requests on the first page, so it pays
+     * off behind HTTP/2. `vura dev` never splits.
+     */
+    splitting?: boolean;
+    /**
      * Write brotli and gzip copies of compressible static assets for the
      * built-in Node server to send (default: true). Ignored with an adapter.
      */

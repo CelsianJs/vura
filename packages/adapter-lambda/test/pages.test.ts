@@ -50,9 +50,11 @@ function scaffold(pageSource = SERVER_PAGE): { root: string; ctx: AdapterBuildCo
   writeFileSync(join(root, 'src', 'pages', 'posts.tsx'), pageSource);
   writeFileSync(join(root, 'src', 'pages', 'index.tsx'), "export const page = { mode: 'static' };\nexport default function Home() { return null; }\n");
 
-  mkdirSync(join(root, 'dist', 'static', '_then', 'pages'), { recursive: true });
+  mkdirSync(join(root, 'dist', 'static', '_then', 'pages', '_chunks'), { recursive: true });
   writeFileSync(join(root, 'dist', 'static', 'index.html'), '<!DOCTYPE html><h1>PRERENDERED HOME</h1>');
   writeFileSync(join(root, 'dist', 'static', '_then', 'pages', 'dashboard.abc.js'), '/* client bundle */');
+  // A split build's shared chunk, one directory further down.
+  writeFileSync(join(root, 'dist', 'static', '_then', 'pages', '_chunks', 'chunk.ABCD2345.js'), '/* shared chunk */');
 
   const outDir = join(root, 'dist');
   const manifest: RouteManifest = {
@@ -167,6 +169,10 @@ function compressed() {
       const bundle = invoke(handlerPath, '/_then/pages/dashboard.abc.js');
       expect(bundle.statusCode).toBe(200);
       expect(bundle.headers['content-type']).toContain('text/javascript');
+
+      const chunk = invoke(handlerPath, '/_then/pages/_chunks/chunk.ABCD2345.js');
+      expect(chunk.statusCode).toBe(200);
+      expect(chunk.headers['content-type']).toContain('text/javascript');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

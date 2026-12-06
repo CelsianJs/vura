@@ -13,6 +13,9 @@ let root: string;
 let server: Server;
 let port: number;
 const BUNDLE = '/_then/pages/app.0123456789ab.js';
+// A split build's entry and chunk, named with esbuild's 8-character hash.
+const SPLIT_ENTRY = '/_then/pages/app.AB23CD45.js';
+const CHUNK = '/_then/pages/_chunks/chunk.ZZ7Q2MXA.js';
 const bundleSource = `export const app = ${JSON.stringify('x'.repeat(4000))};\n`;
 const pageSource = `<!doctype html><html><body>${'<p>static page</p>'.repeat(200)}</body></html>`;
 
@@ -32,10 +35,13 @@ beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'vura-static-precompressed-'));
   const publicDir = join(root, 'dist', 'public');
   const staticDir = join(root, 'dist', 'static');
-  mkdirSync(join(staticDir, '_then', 'pages'), { recursive: true });
+  mkdirSync(join(staticDir, '_then', 'pages', '_chunks'), { recursive: true });
   mkdirSync(join(staticDir, 'about'), { recursive: true });
   mkdirSync(publicDir, { recursive: true });
   writeFileSync(join(staticDir, BUNDLE.slice(1)), bundleSource);
+  for (const file of [SPLIT_ENTRY, CHUNK, '/_then/pages/_chunks/chunk.zz7q2mxa.js', '/_then/pages/_chunks/notes.js']) {
+    writeFileSync(join(staticDir, file.slice(1)), bundleSource);
+  }
   writeFileSync(join(staticDir, 'about', 'index.html'), pageSource);
   writeFileSync(join(staticDir, 'tiny.js'), 'export {};\n');
   writeFileSync(join(staticDir, 'edited.js'), bundleSource);
@@ -121,6 +127,16 @@ describe('precompressed static assets', () => {
     expect(page.headers['cache-control']).toBe('public, max-age=0, must-revalidate');
     expect(brotliDecompressSync(page.body).toString()).toBe(pageSource);
     expect((await get('/tiny.js', 'br')).headers['cache-control']).toBe('public, max-age=0, must-revalidate');
+  });
+
+  it('caches the entries and chunks of a split build for a year, and only names that carry a hash', async () => {
+    expect((await get(SPLIT_ENTRY, 'br')).headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    const chunk = await get(CHUNK, 'br');
+    expect(chunk.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(chunk.headers['content-encoding']).toBe('br');
+    // esbuild's hash is upper-case base32; anything else is an ordinary file.
+    expect((await get('/_then/pages/_chunks/chunk.zz7q2mxa.js')).headers['cache-control']).toBe('public, max-age=0, must-revalidate');
+    expect((await get('/_then/pages/_chunks/notes.js')).headers['cache-control']).toBe('public, max-age=0, must-revalidate');
   });
 
   it('never serves a compressed copy older than its file', async () => {

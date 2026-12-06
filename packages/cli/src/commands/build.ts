@@ -17,7 +17,7 @@
 import { buildManifest, build, renderStaticPages, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, pruneStaleOutputs, precompressStaticAssets } from '@celsian/vura-core';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
-import { join as pathJoin, resolve as pathResolve, relative } from 'node:path';
+import { join as pathJoin, resolve as pathResolve, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from '../config-loader.js';
 import { clientEntriesPlugin, clientEntryPoint, clientEntryText } from './client-entries.js';
@@ -404,6 +404,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
   // nothing ever boots the component.
   const browserPages = manifest.pages.filter(p => p.mode === 'client' || p.mode === 'hybrid');
   const clientScripts: Record<string, string> = {};
+  const clientPreloads: Record<string, string[]> = {};
   if (browserPages.length > 0) {
     console.log(`  Bundling ${browserPages.length} browser page entries...`);
     const clientPagesDir = join(root, 'dist', 'static', '_then', 'pages');
@@ -414,6 +415,16 @@ export async function buildCommand(_args: string[]): Promise<void> {
     const emittedBundles = new Set<string>();
 
     // One esbuild call for every entry; see client-entries.ts.
+    //
+    // With `build.splitting: true` esbuild moves every module that more than
+    // one entry imports, What Framework first among them, into shared chunks
+    // under `_chunks/`, and names entries and chunks after their content. A
+    // page's HTML then lists each chunk its entry imports as a modulepreload,
+    // so the browser fetches them alongside the entry instead of after parsing
+    // it. Without splitting (the default) every entry is its own
+    // self-contained bundle with its own copy of what-framework. A split build
+    // is named by esbuild and keeps the entry's `?<n>` suffix, which only an
+    // unminified build prints.
     const { dirname, basename } = await import('node:path');
     const entries = browserPages.map((page) => {
       const absPath = resolve(root, page.filePath);
@@ -431,6 +442,8 @@ export async function buildCommand(_args: string[]): Promise<void> {
         ),
       };
     });
+
+    const splitting = config.build?.splitting === true;
     const result = await esbuild({
       entryPoints: entries.map((entry, index) => ({
         in: clientEntryPoint(index),
@@ -440,6 +453,9 @@ export async function buildCommand(_args: string[]): Promise<void> {
       write: false,
       bundle: true,
       format: 'esm',
+      ...(splitting
+        ? { splitting: true, metafile: true, entryNames: '[dir]/[name].[hash]', chunkNames: '_chunks/[name].[hash]' }
+        : {}),
       target: 'es2022',
       platform: 'browser',
       // Production output. What's contract for a production build: define
@@ -467,22 +483,59 @@ export async function buildCommand(_args: string[]): Promise<void> {
       ],
       external: [],
     });
-    const outputs = new Map(result.outputFiles.map((file) => [file.path, file.text]));
+    if (splitting) {
+      const urlOf = (absPath: string) => `/_then/pages/${relative(clientPagesDir, absPath).replace(/\\/g, '/')}`;
+      // esbuild named every file after its content, so each is written as it
+      // came out. Only JavaScript: a CSS file a page imports was never written
+      // and nothing references it.
+      for (const file of result.outputFiles) {
+        if (!file.path.endsWith('.js')) continue;
+        await mkdir(dirname(file.path), { recursive: true });
+        await writeFile(file.path, file.contents);
+        emittedBundles.add(file.path);
+      }
+      const metaOutputs = result.metafile!.outputs;
+      // The chunks an output loads before it runs: its static imports and
+      // theirs. A dynamic import() is fetched when it runs, not preloaded.
+      const staticImports = (output: string, seen: Set<string>): Set<string> => {
+        for (const imported of metaOutputs[output]?.imports ?? []) {
+          if (imported.kind !== 'import-statement' || imported.external || seen.has(imported.path)) continue;
+          seen.add(imported.path);
+          staticImports(imported.path, seen);
+        }
+        return seen;
+      };
+      for (const [output, meta] of Object.entries(metaOutputs)) {
+        const index = Number(meta.entryPoint?.match(/\?(\d+)$/)?.[1]);
+        const entry = entries[index];
+        if (!entry || !output.endsWith('.js')) continue;
+        const scriptPath = urlOf(resolve(root, output));
+        clientScripts[entry.page.filePath] = scriptPath;
+        clientPreloads[entry.page.filePath] = [...staticImports(output, new Set())].map((chunk) => urlOf(resolve(root, chunk)));
+        console.log(`    ◇ ${entry.page.urlPattern} → dist/static${scriptPath}`);
+      }
+      for (const entry of entries) {
+        if (!clientScripts[entry.page.filePath]) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
+      }
+      const chunks = result.outputFiles.filter((file) => file.path.startsWith(join(clientPagesDir, '_chunks') + sep) && file.path.endsWith('.js')).length;
+      console.log(`    ◇ ${chunks} shared chunk${chunks === 1 ? '' : 's'} → dist/static/_then/pages/_chunks/`);
+    } else {
+      const outputs = new Map(result.outputFiles.map((file) => [file.path, file.text]));
+      for (const [index, entry] of entries.entries()) {
+        const text = outputs.get(join(clientPagesDir, entry.outFile));
+        if (text === undefined) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
+        const bundle = Buffer.from(clientEntryText(text, index), 'utf8');
+        const bundleHash = createHash('sha256').update(bundle).digest('hex').slice(0, 12);
+        const hashedOutFile = entry.outFile.replace(/\.js$/, `.${bundleHash}.js`);
+        const hashedPath = join(clientPagesDir, hashedOutFile);
+        await mkdir(dirname(hashedPath), { recursive: true });
+        await writeFile(hashedPath, bundle);
+        emittedBundles.add(hashedPath);
 
-    for (const [index, entry] of entries.entries()) {
-      const text = outputs.get(join(clientPagesDir, entry.outFile));
-      if (text === undefined) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
-      const bundle = Buffer.from(clientEntryText(text, index), 'utf8');
-      const bundleHash = createHash('sha256').update(bundle).digest('hex').slice(0, 12);
-      const hashedOutFile = entry.outFile.replace(/\.js$/, `.${bundleHash}.js`);
-      const hashedPath = join(clientPagesDir, hashedOutFile);
-      await mkdir(dirname(hashedPath), { recursive: true });
-      await writeFile(hashedPath, bundle);
-      emittedBundles.add(hashedPath);
-
-      const scriptPath = `/_then/pages/${hashedOutFile.replace(/\\/g, '/')}`;
-      clientScripts[entry.page.filePath] = scriptPath;
-      console.log(`    ◇ ${entry.page.urlPattern} → dist/static${scriptPath}`);
+        const scriptPath = `/_then/pages/${hashedOutFile.replace(/\\/g, '/')}`;
+        clientScripts[entry.page.filePath] = scriptPath;
+        console.log(`    ◇ ${entry.page.urlPattern} → dist/static${scriptPath}`);
+      }
     }
 
     // Drop bundles left behind by earlier builds. The filename carries a
@@ -571,7 +624,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
     };
 
     const outDir = join(root, 'dist');
-    const rendered = await renderStaticPages(staticPages, loadModule, outDir, { clientScripts });
+    const rendered = await renderStaticPages(staticPages, loadModule, outDir, { clientScripts, clientPreloads });
 
     for (const page of rendered) {
       console.log(`    ◆ ${page.urlPattern} → ${page.outputPath.replace(root + '/', '')}`);
