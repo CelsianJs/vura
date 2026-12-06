@@ -14,7 +14,8 @@
  * has to be able to read them.
  */
 
-import { buildManifest, build, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, pruneStaleOutputs, precompressStaticAssets } from '@celsian/vura-core';
+// The build-time subset: the package root also loads the server runtime.
+import { buildManifest, build, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, pruneStaleOutputs, precompressStaticAssets } from '@celsian/vura-core/build';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { join as pathJoin, resolve as pathResolve, relative, sep } from 'node:path';

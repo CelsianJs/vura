@@ -1,8 +1,8 @@
 /**
  * The built CLI (`bin.js` -> `dist/`), run as a user runs it: help, errors and
  * exit codes, and which modules each command loads. `vura --help` must load no
- * command module, and `vura build` must not load the dev server, deploy or
- * admin.
+ * command module, and `vura build` must not load the dev server, deploy, admin
+ * or the server runtime behind `@celsian/vura-core`'s package root.
  *
  * Needs `pnpm build` first, like every test that runs `dist/`.
  */
@@ -130,7 +130,7 @@ describe('errors', () => {
 });
 
 describe('vura build', () => {
-  it('builds an empty project loading only the build command', () => {
+  it('builds an empty project loading only the build command and the build-time half of core', () => {
     const { code, stdout, stderr, modules } = vura(['build']);
     expect(stderr).not.toContain('✘');
     expect(code).toBe(0);
@@ -141,5 +141,9 @@ describe('vura build', () => {
     for (const other of ['dev.js', 'dev-bundles.js', 'standalone-reload.js', 'deploy.js', 'admin.js', 'login.js', 'teams.js', 'projects.js', 'tasks.js', 'routes.js', 'runtime.js', 'manifest.js']) {
       expect(loaded, other).not.toContain(other);
     }
+    // The package root re-exports the server runtime: Celsian, JWT, ISR.
+    expect(modules.filter((url) => CORE_DIST.test(url)).length).toBeGreaterThan(0);
+    expect(modules.filter((url) => CORE_DIST.test(url) && url.endsWith('/dist/index.js'))).toEqual([]);
+    expect(modules.filter((url) => /\/(@celsian\/core|jose|what-isr)\//.test(url))).toEqual([]);
   });
 });

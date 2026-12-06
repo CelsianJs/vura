@@ -1,0 +1,18 @@
+/**
+ * `@celsian/vura-core/build`: the build-time subset of `@celsian/vura-core`.
+ *
+ * `vura build` imports from here instead of the package root. The root also
+ * re-exports the server runtime (Celsian, JWT verification, ISR), about 120
+ * more modules that a build never calls. Every name here is the same binding
+ * the root exports, from the same module, so there is still one copy.
+ */
+
+export { buildManifest } from './manifest.js';
+export { checkBodyLimit } from './config.js';
+export { build, pruneStaleOutputs } from './build.js';
+export { precompressStaticAssets } from './precompress.js';
+export { vuraBrowserResolvePlugin } from './runtime-shim.js';
+export { renderStaticPages, layoutExportsLoader, generateClientPageEntry } from './static-render.js';
+export { vuraActionsStubPlugin } from './actions-build.js';
+
+export type { ThenConfig } from './config.js';
