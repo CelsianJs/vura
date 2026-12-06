@@ -1,8 +1,8 @@
 /**
  * Errors from user code that the runtime survives are reported, not dropped:
  * a custom error page or global error handler that throws, an SSE onClose
- * callback, a WebSocket message or close handler, and a routes directory the
- * scan cannot read.
+ * callback, a WebSocket message or close handler, a routes directory the
+ * scan cannot read, and a child task step.waitForTask cannot start in local dev.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
@@ -13,6 +13,7 @@ import { renderErrorPage, reportError, setGlobalErrorHandler } from '../src/erro
 import { createSSEChannel } from '../src/streaming.js';
 import { createHotPeer } from '../src/runtime/hot.js';
 import { buildManifest } from '../src/manifest.js';
+import { createTaskStep } from '../src/runtime/steps.js';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -95,5 +96,17 @@ describe('reported errors', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('step.waitForTask off-platform: a child task that cannot be started is logged, and the step continues', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const step = createTaskStep({
+      completed: {},
+      newSteps: {},
+      hasPlatform: false,
+      enqueueFn: async () => { throw new Error('queue down'); },
+    });
+    await expect(step.waitForTask('child', 'send-email', { to: 'a' })).resolves.toEqual({ ok: true });
+    expect(warn).toHaveBeenCalledWith('[vura] step.waitForTask could not start child task send-email:', expect.objectContaining({ message: 'queue down' }));
   });
 });
