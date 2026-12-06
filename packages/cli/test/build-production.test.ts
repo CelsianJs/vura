@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { Window } from 'happy-dom';
 import { buildCommand } from '../src/commands/build.js';
 
@@ -91,8 +92,10 @@ describe('vura build production browser bundles', () => {
 
   it('get brotli and gzip copies for the Node server, and none for an adapter or with build.precompress: false', async () => {
     const node = await buildCounterApp();
-    expect(existsSync(node.bundlePath + '.br')).toBe(true);
-    expect(existsSync(node.bundlePath + '.gz')).toBe(true);
+    // Copies of the bundle as written, not of an earlier pass over it.
+    const bundle = readFileSync(node.bundlePath);
+    expect(brotliDecompressSync(readFileSync(node.bundlePath + '.br')).equals(bundle)).toBe(true);
+    expect(gunzipSync(readFileSync(node.bundlePath + '.gz')).equals(bundle)).toBe(true);
 
     const adapter = await buildCounterApp(`export default { adapter: { name: 'probe', async buildEnd() {} } };\n`);
     expect(existsSync(adapter.bundlePath + '.br')).toBe(false);

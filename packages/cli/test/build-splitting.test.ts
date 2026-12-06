@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { buildCommand } from '../src/commands/build.js';
 
 const WHAT_FRAMEWORK = fileURLToPath(new URL('../node_modules/what-framework', import.meta.url));
@@ -188,8 +189,9 @@ describe('vura build and build.splitting', () => {
     const big = readdirSync(chunksDir).filter((f) => f.endsWith('.js') && readFileSync(join(chunksDir, f)).length >= 1024);
     expect(big.length).toBeGreaterThan(0);
     for (const chunk of big) {
-      expect(existsSync(join(chunksDir, chunk + '.br')), chunk).toBe(true);
-      expect(existsSync(join(chunksDir, chunk + '.gz')), chunk).toBe(true);
+      const bytes = readFileSync(join(chunksDir, chunk));
+      expect(brotliDecompressSync(readFileSync(join(chunksDir, chunk + '.br'))).equals(bytes), chunk).toBe(true);
+      expect(gunzipSync(readFileSync(join(chunksDir, chunk + '.gz'))).equals(bytes), chunk).toBe(true);
     }
   }, 60_000);
 

@@ -367,17 +367,17 @@ describe('global error handler', () => {
   });
 
   it('reportError is safe with no handler', () => {
-    // Should not throw
-    reportError(new Error('no handler'));
+    expect(() => reportError(new Error('no handler'))).not.toThrow();
   });
 
   it('reportError absorbs handler errors', () => {
-    setGlobalErrorHandler(() => {
+    const handler = vi.fn(() => {
       throw new Error('handler itself broke');
     });
+    setGlobalErrorHandler(handler);
 
-    // Should not throw
-    reportError(new Error('original'));
+    expect(() => reportError(new Error('original'))).not.toThrow();
+    expect(handler).toHaveBeenCalledOnce();
   });
 });
 

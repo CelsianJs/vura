@@ -2,9 +2,27 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Logger, ChildLogger, createLogger, getLogger, setDefaultLogger } from '../src/logger.js';
 
 describe('Logger', () => {
-  it('creates with default config', () => {
-    const logger = createLogger();
-    expect(logger).toBeInstanceOf(Logger);
+  it('defaults to info level, pretty output, and JSON when NODE_ENV is production', () => {
+    vi.stubEnv('THEN_LOG_LEVEL', undefined);
+    vi.stubEnv('THEN_LOG_FORMAT', undefined);
+    vi.stubEnv('NODE_ENV', 'development');
+    try {
+      const output: string[] = [];
+      const logger = createLogger({ write: (s) => output.push(s) });
+      expect(logger).toBeInstanceOf(Logger);
+      logger.debug('hidden');
+      logger.info('shown');
+      expect(output).toHaveLength(1);
+      expect(output[0]).toContain('INFO');
+      expect(() => JSON.parse(output[0]!)).toThrow();
+
+      vi.stubEnv('NODE_ENV', 'production');
+      const prod: string[] = [];
+      createLogger({ write: (s) => prod.push(s) }).info('shown');
+      expect(JSON.parse(prod[0]!)).toMatchObject({ level: 'info', msg: 'shown' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('logs in JSON format', () => {

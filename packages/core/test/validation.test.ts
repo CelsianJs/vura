@@ -129,14 +129,13 @@ describe('defineSchema', () => {
   });
 
   it('supports all three schema targets', () => {
-    const schema = defineSchema({
-      body: objectSchema({ name: { type: 'string' } }),
-      query: objectSchema({ page: { type: 'string', required: false } }),
-      params: objectSchema({ id: { type: 'string' } }),
-    });
-    expect(schema.body).toBeDefined();
-    expect(schema.query).toBeDefined();
-    expect(schema.params).toBeDefined();
+    const body = objectSchema({ name: { type: 'string' } });
+    const query = objectSchema({ page: { type: 'string', required: false } });
+    const params = objectSchema({ id: { type: 'string' } });
+    const schema = defineSchema({ body, query, params });
+    expect(schema.body).toBe(body);
+    expect(schema.query).toBe(query);
+    expect(schema.params).toBe(params);
   });
 
   it('allows partial schema definition', () => {
