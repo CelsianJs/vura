@@ -45,6 +45,9 @@ jobs:
         # that breaks them fails here, not in the production sync.
         run: node --test docs-site/test/docs-search.check.mjs
 
+      - name: Verify llms.txt and the Markdown pages it links
+        run: node --test docs-site/test/llms-txt.check.mjs
+
       - name: Link check
         # Skip external GitHub URLs — their tree/ paths only resolve after the
         # PR is merged to main, so CI on a feature branch would always 404.

@@ -1,0 +1,46 @@
+# Vura
+
+> Vura is a full-stack TypeScript framework: file-routed What Framework pages that render at build time, per request, in the browser or both, file-based API routes on Celsian, server actions and background tasks. `vura build` turns a project into one Node server, or into output for Cloudflare Workers, AWS Lambda or the Vura Platform.
+
+Start a project with `npm create vura@latest my-app`. It writes an AGENTS.md with the project's commands, layout and rules. Pages live in `src/pages/` and set `export const page = { mode }` (static, server, client or hybrid), API routes live in `src/api/`, and server actions in `src/actions/`. In a production build every page, layout, API route and action file is its own bundle, so module-level state is not shared between them. The links below are the Markdown sources of the docs at https://vura.io.
+
+## Build an app
+
+- [Create an app](https://vura.io/ladder/0-create.md): scaffold a project, the files it writes, `vura dev` and `vura build`
+- [Static page](https://vura.io/ladder/1-static.md): a page rendered at build time that ships no JavaScript
+- [Server page and cache](https://vura.io/ladder/2-cache.md): per-request rendering, `revalidate` and cache tags
+- [API route](https://vura.io/ladder/3-api.md): a backend endpoint in `src/api/`, with dynamic segments
+- [Hot route](https://vura.io/ladder/4-hot.md): WebSockets and in-memory state on dedicated compute
+- [Background task](https://vura.io/ladder/5-tasks.md): task routes, cron schedules and retries
+- [Deploy](https://vura.io/ladder/6-deploy.md): getting a build to production
+
+## Reference
+
+- [Page modes](https://vura.io/reference/page-modes.md): static, server, client and hybrid, and when to use each
+- [Data fetching](https://vura.io/reference/data-fetching.md): `loader` and `useLoaderData` on the server, What's data hooks in the browser
+- [Server actions](https://vura.io/reference/actions.md): functions in `src/actions/` called from pages, their security model
+- [Route kinds](https://vura.io/reference/route-kinds.md): API route exports, `kind` and compute classes
+- [Middleware](https://vura.io/reference/middleware.md): `src/middleware.ts`, its matcher, what it runs before
+- [Lifecycle hooks](https://vura.io/reference/hooks.md): code around every API request in `src/api/_hooks.ts`
+- [Error handling](https://vura.io/reference/errors.md): `HttpError` helpers and the JSON error response
+- [Auth](https://vura.io/reference/auth.md): signed cookie sessions and JWT helpers
+- [Tasks](https://vura.io/reference/tasks.md): typed task inputs, retries, enqueueing and cron
+- [Streaming](https://vura.io/reference/streaming.md): streamed API responses and Server-Sent Events
+- [Logging](https://vura.io/reference/logging.md): the structured request logger
+- [vura.config](https://vura.io/reference/config.md): every config key and its default
+- [CLI](https://vura.io/reference/cli.md): every `vura` and `create-vura` command and flag
+- [Build output](https://vura.io/reference/build-output.md): what `vura build` writes to `dist/`, and why each server module is a separate bundle
+- [Programmatic server](https://vura.io/reference/server.md): embedding the Vura server in another Node process
+- [Adapters](https://vura.io/reference/adapters.md): Cloudflare, Lambda and Vura Platform build targets
+
+## Optional
+
+- [Self-host overview](https://vura.io/self-host.md): what runs where without the Vura Platform
+- [Node / VPS](https://vura.io/self-host/node-vps.md): systemd and Caddy on a Linux server
+- [Docker](https://vura.io/self-host/docker.md): the generated Dockerfile
+- [Fly.io](https://vura.io/self-host/fly.md): persistent machines for hot routes
+- [Railway](https://vura.io/self-host/railway.md): deploying the `dist/` directory
+- [Cloudflare Workers](https://vura.io/self-host/cloudflare.md): the Cloudflare adapter
+- [AWS Lambda](https://vura.io/self-host/lambda.md): the Lambda adapter with AWS SAM
+- [Vura Platform services](https://vura.io/platform/services.md): long-running processes on the Vura Platform
+- [Headers and redirects](https://vura.io/platform/headers-and-redirects.md): static headers, redirects and 404 pages on the Vura Platform

@@ -338,6 +338,20 @@ function copyAsset(rel) {
   });
 }
 
+// The page's Markdown source next to its HTML, at `<route>.md`, which is
+// what llms.txt links to: an agent reads the docs without the site chrome.
+function writeMarkdown(routePath, src) {
+  const rel = `${routePath.replace(/^\//, '')}.md`;
+  writeFileSync(join(STATIC_DIR, rel), src);
+  manifestPages.push({
+    filePath: rel,
+    urlPattern: `/${rel}`,
+    mode: 'static',
+    hasGetServerData: false,
+    config: { staticKey: rel },
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Synchronous recursive walk of pages/
 // ---------------------------------------------------------------------------
@@ -365,6 +379,7 @@ function walkPagesSync(dir, routeBase) {
         .replace(/<\/table>/g, '</table></div>');
       const html = renderDocPage({ title, route, contentHtml });
       write(route, html);
+      writeMarkdown(route, src);
       count++;
       console.log(`  ✓ ${route}`);
     }
@@ -378,7 +393,7 @@ function walkPagesSync(dir, routeBase) {
 rmSync(DIST, { recursive: true, force: true });
 mkdirSync(DIST, { recursive: true });
 
-for (const a of ['styles.css', 'theme.js']) copyAsset(a);
+for (const a of ['styles.css', 'theme.js', 'llms.txt']) copyAsset(a);
 console.log('✓ assets copied');
 
 let total = 0;
