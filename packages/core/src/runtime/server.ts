@@ -59,40 +59,7 @@ import {
   setSecurityHeaders,
   type SecurityConfig,
 } from '../security-headers.js';
-
-const MIME_TYPES: Record<string, string> = {
-  '.html': 'text/html',
-  '.css': 'text/css',
-  '.js': 'application/javascript',
-  '.mjs': 'application/javascript',
-  '.json': 'application/json',
-  '.txt': 'text/plain',
-  '.xml': 'application/xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.avif': 'image/avif',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mp3': 'audio/mpeg',
-  '.ogg': 'audio/ogg',
-  '.wav': 'audio/wav',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.otf': 'font/otf',
-  '.pdf': 'application/pdf',
-  '.zip': 'application/zip',
-  '.wasm': 'application/wasm',
-};
-
-function getMimeType(filePath: string): string {
-  return MIME_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream';
-}
+import { getMimeType } from '../streaming-headers.js';
 
 export function shouldStartInProcessTaskCron(registeredTasks: Array<{ schedule?: string }>, env: { VURA_DISABLE_IN_PROCESS_CRON?: string } = process.env): boolean {
   return !/^(1|true|yes)$/i.test((env.VURA_DISABLE_IN_PROCESS_CRON ?? '').trim()) && registeredTasks.some((task) => task.schedule);

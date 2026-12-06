@@ -14,6 +14,7 @@
 
 import type { ThenReply } from './handler.js';
 import type { Logger } from './logger.js';
+import { escapeHtml } from './document.js';
 
 // ─── Error Codes ───
 
@@ -437,15 +438,4 @@ export function reportError(
       console.error('[vura] global error handler threw:', handlerError);
     }
   }
-}
-
-// ─── Internal ───
-
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
