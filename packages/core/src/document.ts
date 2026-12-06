@@ -19,6 +19,12 @@ export interface DocumentOptions {
   meta: Array<Record<string, string>>;
   styles: string[];
   scripts: string[];
+  /**
+   * Modules the scripts import, written as `<link rel="modulepreload">` so
+   * the browser fetches them in parallel with the scripts instead of after
+   * parsing each one.
+   */
+  preloads?: string[];
   head: string;
   /**
    * Markup appended after the app root and before the script tags.
@@ -51,6 +57,11 @@ export function documentShell(opts: DocumentOptions): { open: string; close: str
     .map(s => `<script type="module" src="${s}"></script>`)
     .join('\n    ');
 
+  // Each tag ends its own line, so a page without preloads keeps its markup.
+  const preloadTags = (opts.preloads ?? [])
+    .map(href => `<link rel="modulepreload" href="${href}">\n    `)
+    .join('');
+
   const open = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -59,7 +70,7 @@ export function documentShell(opts: DocumentOptions): { open: string; close: str
     <title>${escapeHtml(opts.title)}</title>
     ${metaTags}
     ${styleTags}
-    ${opts.head}
+    ${preloadTags}${opts.head}
 </head>
 <body>
     <div id="app">`;

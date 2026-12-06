@@ -17,7 +17,7 @@
  *   "[vura] listening on port N" stdout line, returns { port, kill, stdout }.
  */
 
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -29,6 +29,38 @@ import * as net from 'node:net';
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/**
+ * The content hash in a client bundle's name: 12 hex digits for a
+ * self-contained bundle (`build.splitting: false`), esbuild's 8 characters for
+ * the entries and chunks of a split build.
+ */
+export const BUNDLE_HASH = '(?:[a-f0-9]{12}|[A-Z2-7]{8})';
+
+/**
+ * The JavaScript a built page runs: each `/_then/` module script in its HTML
+ * and every module those import, read from `dist/static`, keyed by URL.
+ *
+ * A split build moves code that several pages share into chunks, so "the
+ * page's bundle" is this graph and not one file. An assertion about what a page
+ * ships has to read all of it.
+ */
+export function pageModules(appDir: string, pagePath: string): Map<string, string> {
+  const staticDir = join(appDir, 'dist', 'static');
+  const html = readFileSync(join(staticDir, pagePath === '/' ? '' : pagePath.slice(1), 'index.html'), 'utf8');
+  const modules = new Map<string, string>();
+  const queue = [...html.matchAll(/<script type="module" src="(\/_then\/[^"]+)"/g)].map((m) => m[1]!);
+  while (queue.length > 0) {
+    const url = queue.shift()!;
+    if (modules.has(url)) continue;
+    const source = readFileSync(join(staticDir, url.slice(1)), 'utf8');
+    modules.set(url, source);
+    for (const m of source.matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[\w$*{},\s]*?from\s*)?["'](\.{1,2}\/[^"']+)["']/g)) {
+      queue.push(new URL(m[1]!, `http://x${url}`).pathname);
+    }
+  }
+  return modules;
+}
 const LINK_LOCAL_SCRIPT = join(REPO_ROOT, 'scripts', 'link-local-packages.mjs');
 
 /** The what-framework range @celsian/vura-core itself declares. */
@@ -860,6 +892,30 @@ async function _scaffoldAndBuild(): Promise<{
   }
 
   return { dir, cliBin, readManifest };
+}
+
+/**
+ * The audit app built again in its own directory with a different
+ * `vura.config.js`: the same sources and the same installed tarballs (its
+ * `node_modules` is a link to the audit app's), so only the config differs.
+ */
+export async function buildVariant(
+  app: { dir: string; cliBin: string },
+  config: string,
+): Promise<{ dir: string }> {
+  const dir = await mkdtemp(join(tmpdir(), 'vura-selfhost-audit-variant-'));
+  for (const file of ['package.json', 'tsconfig.json']) await cp(join(app.dir, file), join(dir, file));
+  await cp(join(app.dir, 'src'), join(dir, 'src'), { recursive: true });
+  await symlink(join(app.dir, 'node_modules'), join(dir, 'node_modules'), 'junction');
+  await writeFile(join(dir, 'vura.config.js'), `import { defineConfig } from '@celsian/vura-core';\nexport default defineConfig(${config});\n`);
+  const result = spawnSync(process.execPath, [app.cliBin, 'build'], {
+    cwd: dir,
+    encoding: 'utf8',
+    stdio: 'pipe',
+    env: { ...process.env, NODE_ENV: 'production' },
+  });
+  if (result.status !== 0) throw new Error(`vura build failed in ${dir}:\n${result.stdout}\n${result.stderr}`);
+  return { dir };
 }
 
 function readFileSync_sync(p: string): string {

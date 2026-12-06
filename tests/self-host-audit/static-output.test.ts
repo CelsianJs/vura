@@ -13,9 +13,9 @@
  */
 
 import { describe, it, expect, beforeAll } from 'vitest';
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { scaffoldAndBuild } from './helpers.js';
+import { scaffoldAndBuild, buildVariant, pageModules } from './helpers.js';
 
 let app: Awaited<ReturnType<typeof scaffoldAndBuild>>;
 
@@ -136,8 +136,51 @@ describe('S2: the build ships only the bundles it emitted', () => {
     // orphan exactly when that bundle is.
     const orphans = bundles.filter((b) => !referenced.has(b.replace(/\.(br|gz)$/, '')));
     expect(orphans, `orphaned bundles left in dist: ${orphans.join(', ')}`).toEqual([]);
+    // Precompression skips a file under 1 KiB (the saving is below one
+    // packet), and a split build emits chunks that small.
     for (const b of referenced) {
-      expect(bundles, `compressed copies of ${b}`).toEqual(expect.arrayContaining([b, `${b}.br`, `${b}.gz`]));
+      if (statSync(join(root, b)).size >= 1024) {
+        expect(bundles, `compressed copies of ${b}`).toEqual(expect.arrayContaining([b, `${b}.br`, `${b}.gz`]));
+      } else {
+        expect(bundles, `${b} is under 1 KiB`).toContain(b);
+        expect(bundles, `${b} is under 1 KiB`).not.toEqual(expect.arrayContaining([`${b}.br`]));
+      }
     }
+  });
+});
+
+describe('S3: with build.splitting, a page preloads exactly the modules its bundle imports', () => {
+  let split: { dir: string };
+  beforeAll(async () => {
+    split = await buildVariant(app, '{ build: { splitting: true } }');
+  }, 120_000);
+
+  it('the default build writes no shared chunks and no modulepreload', () => {
+    expect(existsSync(join(app.dir, 'dist', 'static', '_then', 'pages', '_chunks'))).toBe(false);
+    for (const page of ['widget', 'mixed', 'todos', 'todos-node16', 'loaders/island']) {
+      const html = staticPage(...page.split('/'), 'index.html');
+      expect(html, page).not.toContain('modulepreload');
+      expect([...pageModules(app.dir, `/${page}`).keys()], page).toHaveLength(1);
+    }
+  });
+
+  it('lists each imported chunk as a modulepreload, and nothing else', () => {
+    // A split build moves shared code into chunks the entry imports. Without a
+    // modulepreload for each, the browser finds them only after downloading
+    // and parsing the entry: one extra round trip per level of imports.
+    let chunks = 0;
+    for (const page of ['/widget', '/mixed', '/todos', '/todos-node16', '/loaders/island']) {
+      const html = readFileSync(join(split.dir, 'dist', 'static', page.slice(1), 'index.html'), 'utf8');
+      const scripts = [...html.matchAll(/<script type="module" src="(\/_then\/[^"]+)"/g)].map(m => m[1]);
+      const preloads = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map(m => m[1]);
+      const imported = [...pageModules(split.dir, page).keys()].filter(url => !scripts.includes(url));
+      expect(scripts, page).toHaveLength(1);
+      expect(new Set(preloads).size, `${page} lists a preload twice`).toBe(preloads.length);
+      expect([...preloads].sort(), page).toEqual([...imported].sort());
+      chunks += imported.length;
+    }
+    // Five client and hybrid pages share What Framework, so a split build has
+    // chunks to preload. Zero would pass the equality above for nothing.
+    expect(chunks).toBeGreaterThan(0);
   });
 });

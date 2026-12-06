@@ -16,12 +16,25 @@ dist/
     index.html          prerendered static and hybrid pages
     <route>/index.html
     _then/pages/*.js    browser bundles for client and hybrid pages, content-hashed
+    _then/pages/_chunks/*.js  code those bundles share (only with build.splitting)
   functions/**          per-route bundles for serverless targets
   package.json          { "type": "module" } + pinned runtime dependencies
 ```
 
 Run the server with `node dist/server/entry.js`; that is what a Dockerfile's
 `CMD` points at too. `dist/static/` is what a CDN serves.
+
+Each client or hybrid page gets one self-contained browser bundle, named after
+its content so it can be cached forever; the built-in server sends it as
+`immutable`.
+
+With `build.splitting: true`, a module that more than one page's entry imports
+goes into a shared chunk under `_then/pages/_chunks/`, and each page's HTML
+preloads the chunks its entry needs (`<link rel="modulepreload">`). A visit then
+downloads fewer bytes in total, since What Framework arrives once for the whole
+site, but the first page makes one request per chunk instead of one. Turn it
+on when your server or CDN speaks HTTP/2 or HTTP/3; the built-in Node server
+speaks HTTP/1.1.
 
 ---
 

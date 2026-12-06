@@ -37,6 +37,8 @@ export interface PageRenderResult {
 export interface StaticRenderOptions {
   /** Browser module paths keyed by page filePath, emitted relative to dist/static root. */
   clientScripts?: Record<string, string>;
+  /** Shared chunks each page's browser module imports, keyed like `clientScripts`. */
+  clientPreloads?: Record<string, string[]>;
 }
 
 /**
@@ -95,6 +97,7 @@ async function renderOnePage(
     let bodyHtml: string;
     let loaderPayload = '';
     const scripts = [...(pageConfig.scripts ?? [])];
+    const preloads = options.clientPreloads?.[page.filePath] ?? [];
 
     if (page.mode === 'client') {
       // Client mode: minimal shell, JS does the rendering
@@ -186,6 +189,7 @@ async function renderOnePage(
       meta: pageConfig.meta ?? [],
       styles: pageConfig.styles ?? [],
       scripts,
+      preloads,
       head: pageConfig.head ?? '',
       bodyEnd: loaderPayload,
     });
