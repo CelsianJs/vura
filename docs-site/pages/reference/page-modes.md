@@ -21,7 +21,7 @@ Page URLs follow paths relative to `pages.dir`. API URLs follow paths relative t
 | `src/pages/(marketing)/pricing.tsx` | `/pricing`: a folder in parentheses groups files without adding a segment |
 | `src/api/orders/[id].ts` | `/api/orders/:id`, read as `req.params.id` |
 
-When several files match a URL, the one with fewer dynamic segments wins and a catch-all comes after every other route. So `src/pages/items/item-03.tsx` answers `/items/item-03` even though `src/pages/items/[id].tsx` matches it too. `vura dev` and the production server rank routes the same way.
+When several files match a URL, the one with fewer dynamic segments wins and a catch-all comes after every other route. So `src/pages/items/item-03.tsx` answers `/items/item-03` even though `src/pages/items/[id].tsx` matches it too. `vura dev` and the production server rank routes the same way. Standalone development, Vite and the built Node server accept a final slash on page URLs such as `/about/` and API URLs such as `/api/items/`.
 
 ## Layouts
 

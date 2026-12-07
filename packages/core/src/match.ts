@@ -153,6 +153,12 @@ export function compileRoutes(routes: ApiRoute[]): CompiledRoute[] {
   });
 }
 
+// Celsian accepts one terminal slash. Keep root and repeated slashes intact.
+function withoutTrailingSlash(pathname: string): string {
+  return pathname.length > 1 && pathname.endsWith('/') && pathname.at(-2) !== '/'
+    ? pathname.slice(0, -1) : pathname;
+}
+
 // ─── API Path Existence Check (method-agnostic) ───
 
 /**
@@ -170,8 +176,9 @@ export function matchApiPath(
       ? (routes as CompiledRoute[])
       : compileRoutes(routes as ApiRoute[]);
 
+  const path = withoutTrailingSlash(pathname);
   for (const { regex } of compiled) {
-    if (regex.test(pathname)) return true;
+    if (regex.test(path) || (path !== pathname && regex.test(pathname))) return true;
   }
   return false;
 }
@@ -203,8 +210,10 @@ export function matchPageRoute(
       ? (pages as CompiledPageRoute[])
       : compilePageRoutes(pages as PageRoute[]);
 
+  const path = withoutTrailingSlash(pathname);
   for (const { page, regex, paramNames } of compiled) {
-    const match = pathname.match(regex);
+    // The raw path still matches an explicit slash, including an empty catch-all.
+    const match = path.match(regex) ?? (path === pathname ? null : pathname.match(regex));
     if (match) {
       const params: Record<string, string> = {};
       for (let i = 0; i < paramNames.length; i++) {

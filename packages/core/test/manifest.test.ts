@@ -175,8 +175,12 @@ describe('extractPageConfig', () => {
 });
 
 describe('fileToUrlPattern', () => {
-  it('converts index to root', () => {
+  it('uses the prefix for an index file', () => {
     expect(fileToUrlPattern('index', '/api')).toBe('/api');
+  });
+
+  it('uses the root URL for an index file with an empty prefix', () => {
+    expect(fileToUrlPattern('index.tsx', '')).toBe('/');
   });
 
   it('converts simple file', () => {

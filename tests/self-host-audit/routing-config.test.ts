@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { RouteManifest } from '@celsian/vura-core';
 import { bootDevServer, bootServer, pageModules, scaffoldAndBuild } from './helpers.js';
@@ -264,6 +264,75 @@ it.each(['api', 'src/api'])('serves public API assets before handlers with api.d
         const ready = await fetch(server.url + '/api/ready');
         expect(ready.status).toBe(200);
         expect(await ready.json()).toEqual({ ready: true });
+      } finally {
+        await server.kill();
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
+it('keeps ordinary trailing-slash page and API routes aligned in standalone dev, Vite and production', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vura-trailing-slash-'));
+  try {
+    const files = {
+      'package.json': '{ "type": "module" }',
+      'tsconfig.json': JSON.stringify({ compilerOptions: { jsx: 'react-jsx', jsxImportSource: 'what-framework' } }),
+      'vura.config.js': "export default { api: { dir: 'api' } };",
+      'src/pages/about.tsx': 'export default () => <h1>About us</h1>;',
+      'src/pages/work/featured.tsx': `
+        export const page = { mode: 'server', streaming: true };
+        export default () => <h1>Featured work</h1>;
+      `,
+      'src/pages/work/[slug].tsx': `
+        import { useLoaderData } from '@celsian/vura-core';
+        export const page = { mode: 'server' };
+        export function loader({ params }) { return params.slug; }
+        export default () => <h1>Work: {useLoaderData()}</h1>;
+      `,
+      'api/filter.ts': 'export function GET(req) { return { tags: req.query.tag }; }',
+      'api/work/featured.ts': "export function GET() { return { route: 'featured' }; }",
+      'api/work/[slug].ts': 'export function GET(req) { return { slug: req.params.slug }; }',
+      'api/status.ts': "export function GET() { return { route: 'status' }; }",
+      'public/api/status': 'public status',
+      'public/guide winter.txt': 'public guide',
+    };
+    for (const [path, contents] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), contents);
+    }
+    const modules = join(dir, 'node_modules');
+    symlinkSync(join(app.dir, 'node_modules'), modules, 'junction');
+    const build = spawnSync(process.execPath, [app.cliBin, 'build'], { cwd: dir, encoding: 'utf8', timeout: 30_000 });
+    expect(build.status, build.stdout + build.stderr).toBe(0);
+    for (const mode of ['production', 'standalone', 'vite'] as const) {
+      if (mode === 'vite') {
+        unlinkSync(modules);
+        symlinkSync(join(viteApp.dir, 'node_modules'), modules, 'junction');
+      }
+      const server = mode === 'production'
+        ? await bootServer({ NODE_ENV: 'production', HOST: '127.0.0.1', PORT: '0' }, dir)
+        : await bootDevServer({}, { dir, cliBin: mode === 'vite' ? viteApp.cliBin : app.cliBin });
+      try {
+        expect(server.stdout().includes('[vura] Scanned'), mode + ' mode').toBe(mode === 'vite');
+        const cases = [
+          ['/about/', '<h1>About us</h1>'],
+          ['/work/featured/', '>Featured work</h1>'],
+          ['/work/caf%C3%A9/', '<h1>Work: café</h1>'],
+          ['/api/filter/?tag=first&tag=second', { tags: ['first', 'second'] }],
+          ['/api/work/featured/', { route: 'featured' }],
+          ['/api/work/caf%C3%A9/', { slug: 'café' }],
+          ['/api/status/', 'public status'],
+          ['/guide%20winter.txt', 'public guide'],
+        ] as const;
+        for (const [path, expected] of cases) {
+          const response = await fetch(server.url + path, { redirect: 'manual' });
+          const body = await response.text();
+          expect.soft(response.status, mode + ' ' + path).toBe(200);
+          if (typeof expected === 'string') expect.soft(body, mode + ' ' + path).toContain(expected);
+          else if (response.ok) expect.soft(JSON.parse(body), mode + ' ' + path).toEqual(expected);
+        }
       } finally {
         await server.kill();
       }
