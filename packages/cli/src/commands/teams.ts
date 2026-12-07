@@ -10,6 +10,7 @@
  *   --token <t>       API token (else VURA_TOKEN, else ~/.vura/credentials)
  *   --api-url <url>   API base URL (else VURA_API_URL, else https://api.vura.io)
  *   --slug <slug>     (create only) Explicit slug instead of deriving one from <name>.
+ *   --json            (list only) Print the teams as JSON alone.
  */
 
 import { announceAuth, formatApiError, resolveApiUrl, resolveToken, slugify, vuraApiRequest } from '../vura-client.js';
@@ -19,6 +20,7 @@ interface TeamsFlags {
   token?: string;
   apiUrl?: string;
   slug?: string;
+  json?: boolean;
 }
 
 function parseFlags(args: string[]): { flags: TeamsFlags; positionals: string[] } {
@@ -35,6 +37,9 @@ function parseFlags(args: string[]): { flags: TeamsFlags; positionals: string[] 
         break;
       case '--slug':
         flags.slug = args[++i];
+        break;
+      case '--json':
+        flags.json = true;
         break;
       default:
         if (!arg.startsWith('--')) positionals.push(arg);
@@ -58,9 +63,11 @@ function printTeamsTable(teams: { name: string; slug: string; role?: string; pla
   console.log();
 }
 
-async function listCommand(apiUrl: string, token: string): Promise<void> {
+async function listCommand(apiUrl: string, token: string, json: boolean): Promise<void> {
   const teams = await listTeams(apiUrl, token);
-  printTeamsTable(teams);
+  // `--json` prints the list and nothing else on stdout, so it can be piped.
+  if (json) console.log(JSON.stringify({ teams }, null, 2));
+  else printTeamsTable(teams);
 }
 
 async function createCommand(apiUrl: string, token: string, name: string, slugFlag?: string): Promise<void> {
@@ -98,7 +105,7 @@ export async function teamsCommand(args: string[]): Promise<void> {
 
   try {
     if (subcommand === 'list') {
-      await listCommand(apiUrl, token);
+      await listCommand(apiUrl, token, flags.json === true);
       return;
     }
 
@@ -120,7 +127,7 @@ export async function teamsCommand(args: string[]): Promise<void> {
 
   console.error(`  Unknown subcommand: vura teams ${subcommand ?? ''}`);
   console.error('  Usage:');
-  console.error('    vura teams list');
+  console.error('    vura teams list [--json]');
   console.error('    vura teams create <name> [--slug <slug>]');
   process.exitCode = 1;
 }

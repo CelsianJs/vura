@@ -18,6 +18,7 @@
  *   --token <t>       API token (else VURA_TOKEN, else ~/.vura/credentials)
  *   --api-url <url>   API base URL (else VURA_API_URL, else https://api.vura.io)
  *   --team <id|slug>  Team to operate in (else the caller's only team)
+ *   --json            (list only) Print the team and its projects as JSON alone
  */
 
 import { existsSync } from 'node:fs';
@@ -31,6 +32,7 @@ interface ProjectsFlags {
   token?: string;
   apiUrl?: string;
   team?: string;
+  json?: boolean;
 }
 
 interface ProjectSummary {
@@ -55,6 +57,9 @@ function parseFlags(args: string[]): { flags: ProjectsFlags; positionals: string
         break;
       case '--team':
         flags.team = args[++i];
+        break;
+      case '--json':
+        flags.json = true;
         break;
       default:
         if (!arg.startsWith('--')) positionals.push(arg);
@@ -82,12 +87,15 @@ function printProjectsTable(projects: ProjectSummary[]): void {
   console.log();
 }
 
-async function listCommand(apiUrl: string, token: string, teamFlag: string | undefined): Promise<void> {
+async function listCommand(apiUrl: string, token: string, teamFlag: string | undefined, json: boolean): Promise<void> {
   const team = await resolveTeam(apiUrl, token, teamFlag);
   const body = (await vuraApiRequest(apiUrl, `/v1/projects?teamId=${encodeURIComponent(team.id)}`, { token })) as {
     data?: ProjectSummary[];
   };
-  printProjectsTable(body?.data ?? []);
+  const projects = body?.data ?? [];
+  // `--json` prints the list and nothing else on stdout, so it can be piped.
+  if (json) console.log(JSON.stringify({ team, projects }, null, 2));
+  else printProjectsTable(projects);
 }
 
 async function createCommand(
@@ -138,7 +146,7 @@ export async function projectsCommand(args: string[], projectRoot: string = proc
 
   try {
     if (subcommand === 'list') {
-      await listCommand(apiUrl, token, flags.team);
+      await listCommand(apiUrl, token, flags.team, flags.json === true);
       return;
     }
 
@@ -164,7 +172,7 @@ export async function projectsCommand(args: string[], projectRoot: string = proc
 
   console.error(`  Unknown subcommand: vura projects ${subcommand ?? ''}`);
   console.error('  Usage:');
-  console.error('    vura projects list [--team <id-or-slug>]');
+  console.error('    vura projects list [--team <id-or-slug>] [--json]');
   console.error('    vura projects create <name> [--team <id-or-slug>]');
   process.exitCode = 1;
 }

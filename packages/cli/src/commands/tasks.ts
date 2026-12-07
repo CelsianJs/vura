@@ -1,7 +1,8 @@
 /**
  * `vura tasks list|run <name>` — CLI interface for task routes.
  *
- * list   Scan the project's task routes and print their names and schedules.
+ * list   Scan the project's task routes and print their names and schedules
+ *        (`--json`: as JSON alone).
  * run    Invoke a task by name immediately, with optional JSON input, using
  *        the same runTaskOnce semantics as the server (retry + timeout).
  *
@@ -28,9 +29,21 @@ export function taskNameFromPattern(urlPattern: string): string {
 
 // ─── Subcommands ─────────────────────────────────────────────────────────────
 
-async function listTasks(projectRoot: string): Promise<void> {
+async function listTasks(projectRoot: string, json: boolean): Promise<void> {
   const manifest = await buildManifest(projectRoot);
   const taskRoutes = manifest.api.filter((r) => r.kind === 'task');
+
+  // `--json` prints the list and nothing else, so it can be piped.
+  if (json) {
+    const tasks = taskRoutes.map((route) => ({
+      name: taskNameFromPattern(route.urlPattern),
+      urlPattern: route.urlPattern,
+      filePath: route.filePath,
+      schedule: (route.config.schedule as string | undefined) ?? null,
+    }));
+    console.log(JSON.stringify({ tasks }, null, 2));
+    return;
+  }
 
   if (taskRoutes.length === 0) {
     console.log('  No task routes found in src/api/');
@@ -154,7 +167,7 @@ export async function tasksCommand(args: string[], projectRoot?: string): Promis
   const subcommand = args[0];
 
   if (subcommand === 'list') {
-    await listTasks(root);
+    await listTasks(root, args.includes('--json'));
     return;
   }
 
@@ -182,7 +195,7 @@ export async function tasksCommand(args: string[], projectRoot?: string): Promis
   // Unknown subcommand
   console.error(`  Unknown subcommand: vura tasks ${subcommand ?? ''}`);
   console.error('  Usage:');
-  console.error('    vura tasks list');
+  console.error('    vura tasks list [--json]');
   console.error("    vura tasks run <name> [--input '<json>']");
   process.exitCode = 1;
 }
