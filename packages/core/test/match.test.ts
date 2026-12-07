@@ -188,10 +188,11 @@ describe('route ranking', () => {
 });
 
 describe('ROUTE_PARAMS_SOURCE', () => {
-  const { compileRoutePattern, routeParamsFromMatch } = new Function(
-    `${ROUTE_PARAMS_SOURCE}\nreturn { compileRoutePattern, routeParamsFromMatch };`,
+  const { compileRoutePattern, matchRoutePath, routeParamsFromMatch } = new Function(
+    `${ROUTE_PARAMS_SOURCE}\nreturn { compileRoutePattern, matchRoutePath, routeParamsFromMatch };`,
   )() as {
     compileRoutePattern: (pattern: string) => { regex: RegExp; paramNames: string[] };
+    matchRoutePath: (regex: RegExp, pathname: string) => RegExpExecArray | null;
     routeParamsFromMatch: (names: string[], match: RegExpMatchArray) => Record<string, string> | null;
   };
 
@@ -202,6 +203,20 @@ describe('ROUTE_PARAMS_SOURCE', () => {
       expect(generated.regex.source).toBe(typed.regex.source);
       expect(generated.paramNames).toEqual(typed.paramNames);
     }
+  });
+
+  it.each([
+    ['/', '/', {}],
+    ['/api/files/*rest', '/api/files/', { rest: '' }],
+    ['/api/files/*rest', '/api/files/a/b/', { rest: 'a/b' }],
+    ['/api/files/*rest', '/api/files/a/b//', { rest: 'a/b//' }],
+    ['/api/:id/', '/api/a%2Fb/', { id: 'a/b' }],
+  ] as const)('matches %s against %s with the same captures as the runtime', (pattern, pathname, expected) => {
+    const page = { ...pageRoutes[0], urlPattern: pattern };
+    const { regex, paramNames } = compileRoutePattern(pattern);
+    const match = matchRoutePath(regex, pathname);
+    expect(match && routeParamsFromMatch(paramNames, match)).toEqual(expected);
+    expect(matchPageRoute([page], pathname)?.params).toEqual(expected);
   });
 
   it('decodes params and gives null for a malformed escape', () => {

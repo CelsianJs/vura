@@ -311,7 +311,7 @@ const compiledRoutes = routes.map(route => ({ route, ...compileRoutePattern(rout
 function matchRoute(pathname, method) {
   for (const { route, regex, paramNames } of compiledRoutes) {
     if (!route.methods.includes(method)) continue;
-    const match = pathname.match(regex);
+    const match = matchRoutePath(regex, pathname);
     if (match) return { route, params: routeParamsFromMatch(paramNames, match) };
   }
   return null;

@@ -379,7 +379,7 @@ ${ROUTE_PARAMS_SOURCE}
 const routePattern = compileRoutePattern(${JSON.stringify(route.urlPattern)});
 // The platform chose this function, so a path the pattern does not match gets {}.
 function routeParams(pathname) {
-  const match = pathname.match(routePattern.regex);
+  const match = matchRoutePath(routePattern.regex, pathname);
   return match ? routeParamsFromMatch(routePattern.paramNames, match) : {};
 }
 ${VALIDATE_REQUEST_SOURCE}

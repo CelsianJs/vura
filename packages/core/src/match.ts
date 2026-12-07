@@ -80,13 +80,7 @@ function compilePattern(pattern: string): { regex: RegExp; paramNames: string[] 
   };
 }
 
-/**
- * Route params as JavaScript source, for the function entry and the Cloudflare
- * Worker. `compileRoutePattern` builds `compilePattern`'s regex (a test holds
- * them equal); `routeParamsFromMatch` decodes as the Node server's router
- * (Celsian) does, and gives null for a malformed escape, which it answers with
- * a 400 (`MALFORMED_URI_BODY`).
- */
+/** API route matching and param decoding for self-contained functions and Workers. */
 export const ROUTE_PARAMS_SOURCE: string = `function compileRoutePattern(pattern) {
   const paramNames = [];
   const source = pattern.replace(/\\/:(\\w*)|\\*(\\w*)|[.+?^\${}()|[\\]\\\\]/g, (token, param, rest) => {
@@ -95,6 +89,13 @@ export const ROUTE_PARAMS_SOURCE: string = `function compileRoutePattern(pattern
     return '\\\\' + token;
   });
   return { regex: new RegExp('^' + source + '$'), paramNames };
+}
+function matchRoutePath(regex, pathname) {
+  if (pathname.length > 1 && pathname.endsWith('/') && pathname.at(-2) !== '/') {
+    // Prefer the normalized capture. Fall back for patterns that require the slash.
+    return regex.exec(pathname.slice(0, -1)) ?? regex.exec(pathname);
+  }
+  return regex.exec(pathname);
 }
 function routeParamsFromMatch(paramNames, match) {
   const params = {};

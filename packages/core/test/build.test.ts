@@ -318,7 +318,7 @@ describe('generateFunctionEntry', () => {
     expect(entry).toContain('const req = request');
   });
 
-  it('hands the handler params only for a path the pattern matches exactly', async () => {
+  it('decodes params for matching paths with or without a single final slash', async () => {
     const route: ApiRoute = {
       filePath: 'src/api/users/[id].ts', urlPattern: '/api/users/:id', methods: ['GET'], kind: 'serverless', config: {},
     };
@@ -329,6 +329,8 @@ describe('generateFunctionEntry', () => {
     const params = async (path: string) => (await (await entry.fetch(new Request(`https://fn.test${path}`))).json()).params;
 
     expect(await params('/api/users/a%20b')).toEqual({ id: 'a b' });
+    expect(await params('/api/users/a%20b/')).toEqual({ id: 'a b' });
+    expect(await params('/api/users/a%20b//')).toEqual({});
     expect(await params('/api/users/42/extra')).toEqual({});
     expect(await params('/api/posts/42')).toEqual({});
     expect(await params('/api/users')).toEqual({});

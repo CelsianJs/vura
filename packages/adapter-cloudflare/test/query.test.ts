@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { cloudflareAdapter } from '../src/index.js';
 
 describe('query in the emitted worker', () => {
-  it('hands the route every value of a repeated key', async () => {
+  it('preserves repeated query values with or without a single final slash', async () => {
     const root = mkdtempSync(join(tmpdir(), 'vura-cf-query-'));
     try {
       mkdirSync(join(root, 'src', 'api'), { recursive: true });
@@ -25,10 +25,15 @@ describe('query in the emitted worker', () => {
       const out = execFileSync(process.execPath, ['--input-type=module', '-e', `
 const mod = await import(${JSON.stringify(pathToFileURL(entryPath).href)});
 const ctx = { waitUntil: () => {}, passThroughOnException: () => {} };
-const response = await mod.default.fetch(new Request('https://example.com/api/echo?tag=a&tag=b&page=2'), {}, ctx);
-console.log(JSON.stringify({ status: response.status, body: await response.json() }));
+const results = [];
+for (const path of ['/api/echo', '/api/echo/', '/api/echo//']) {
+  const response = await mod.default.fetch(new Request('https://example.com' + path + '?tag=a&tag=b&page=2'), {}, ctx);
+  results.push({ status: response.status, body: response.ok ? await response.json() : null });
+}
+console.log(JSON.stringify(results));
 `], { encoding: 'utf8' });
-      expect(JSON.parse(out)).toEqual({ status: 200, body: { query: { tag: ['a', 'b'], page: '2' } } });
+      const matched = { status: 200, body: { query: { tag: ['a', 'b'], page: '2' } } };
+      expect(JSON.parse(out)).toEqual([matched, matched, { status: 404, body: null }]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
