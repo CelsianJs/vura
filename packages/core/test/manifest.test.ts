@@ -234,6 +234,19 @@ describe('buildManifest', () => {
     expect(manifest.layouts.map((layout) => layout.dirPattern).sort()).toEqual(['', 'blog']);
   });
 
+  it('skips _-prefixed directories, so private components and helpers never become routes', async () => {
+    const root = createManifestFixture();
+    writeFixtureFile(root, 'src/pages/index.tsx', `export const page = { mode: 'static' };\nexport default function Home() {}`);
+    writeFixtureFile(root, 'src/pages/_components/Button.tsx', 'export default function Button() {}');
+    writeFixtureFile(root, 'src/api/_lib/db.ts', 'export function GET() { return {}; }');
+    writeFixtureFile(root, 'src/api/health.ts', 'export function GET() { return { ok: true }; }');
+
+    const manifest = await buildManifest(root);
+
+    expect(manifest.pages.map((page) => page.urlPattern)).toEqual(['/']);
+    expect(manifest.api.map((route) => route.urlPattern)).toEqual(['/api/health']);
+  });
+
   it('preserves array tags in page config', async () => {
     const root = createManifestFixture();
     writeFixtureFile(root, 'src/pages/posts.tsx', `

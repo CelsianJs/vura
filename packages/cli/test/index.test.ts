@@ -11,7 +11,7 @@ vi.mock('../src/commands/deploy.js', () => ({ deployCommand }));
 vi.mock('../src/commands/teams.js', () => ({ teamsCommand }));
 
 import { run } from '../src/index.js';
-import { USAGE, subcommandProblem, subcommands } from '../src/usage.js';
+import { USAGE, subcommandProblem, subcommands, unknownFlag } from '../src/usage.js';
 
 afterEach(() => {
   deployCommand.mockClear();
@@ -127,6 +127,18 @@ describe('subcommands', () => {
     expect(subcommands('tasks')).toEqual(['list', 'run']);
     expect(subcommands('dev')).toEqual([]);
     expect(subcommands('mcp' in USAGE ? 'mcp' : 'build')).toEqual([]);
+  });
+
+  it('treats a flag where the subcommand belongs as a missing subcommand', () => {
+    expect(subcommandProblem('teams', ['--token', 'x'])).toBe('vura teams needs a subcommand: list or create');
+    expect(subcommandProblem('teams', [])).toBe('vura teams needs a subcommand: list or create');
+    expect(subcommandProblem('teams', ['lsit'])).toBe('Unknown subcommand for vura teams: lsit. It takes list or create.');
+  });
+
+  it('refuses single-dash flags a command does not take, but not a bare -', () => {
+    expect(unknownFlag('build', ['-x'])).toBe('Unknown flag for vura build: -x');
+    expect(unknownFlag('build', ['-'])).toBeNull();
+    expect(unknownFlag('dev', ['--port', '-1'])).toBeNull();
   });
 
   it('accepts every subcommand the usage table lists', () => {

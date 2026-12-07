@@ -318,6 +318,22 @@ describe('generateFunctionEntry', () => {
     expect(entry).toContain('const req = request');
   });
 
+  it('hands the handler params only for a path the pattern matches exactly', async () => {
+    const route: ApiRoute = {
+      filePath: 'src/api/users/[id].ts', urlPattern: '/api/users/:id', methods: ['GET'], kind: 'serverless', config: {},
+    };
+    const routeSource = 'export function GET(req, reply) { return reply.json({ params: req.params }); }';
+    const routeUrl = `data:text/javascript;base64,${Buffer.from(routeSource).toString('base64')}`;
+    const source = generateFunctionEntry(route, '/project').replace(/from '\.\/route\.js';/, `from '${routeUrl}';`);
+    const entry = (await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default;
+    const params = async (path: string) => (await (await entry.fetch(new Request(`https://fn.test${path}`))).json()).params;
+
+    expect(await params('/api/users/a%20b')).toEqual({ id: 'a b' });
+    expect(await params('/api/users/42/extra')).toEqual({});
+    expect(await params('/api/posts/42')).toEqual({});
+    expect(await params('/api/users')).toEqual({});
+  });
+
   it('loads global hooks and keeps route validation in the Function lifecycle', () => {
     const route: ApiRoute = {
       filePath: 'src/api/echo.ts',

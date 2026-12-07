@@ -6,6 +6,7 @@ import {
   withSecurityHeaders,
   setSecurityHeaders,
   isSecurityHeader,
+  securityHeadersSource,
 } from '../src/security-headers.js';
 import { generateFunctionEntry, generateServerEntry } from '../src/build.js';
 import type { ApiRoute, RouteManifest } from '../src/manifest.js';
@@ -32,6 +33,11 @@ describe('checkSecurityConfig', () => {
     [{ headers: { 'x-frame-options': true } }, /security\.headers\["x-frame-options"\]/],
     [{ headers: { 'x-frame-options': '' } }, /security\.headers\["x-frame-options"\]/],
     [{ headers: { 'x-evil': 'a\r\nset-cookie: b' } }, /security\.headers\["x-evil"\]/],
+    // Each line break and NUL on its own: Node rejects a bare \n in a value at
+    // send time, not at config time, so the check is the only early refusal.
+    [{ headers: { 'x-evil': 'a\nset-cookie: b' } }, /security\.headers\["x-evil"\]/],
+    [{ headers: { 'x-evil': 'a\rb' } }, /security\.headers\["x-evil"\]/],
+    [{ headers: { 'x-evil': 'a\0b' } }, /security\.headers\["x-evil"\]/],
     [{ headers: { 'bad name': 'x' } }, /invalid header name "bad name"/],
   ])('rejects %j naming the key', (value, message) => {
     expect(() => checkSecurityConfig(value, 'vura.config security')).toThrow(message);
@@ -83,6 +89,35 @@ describe('applying the headers', () => {
     });
     expect(isSecurityHeader(DEFAULTS, 'X-Frame-Options')).toBe(true);
     expect(isSecurityHeader(DEFAULTS, 'x-vura-middleware')).toBe(false);
+  });
+});
+
+describe('securityHeadersSource, the copy inlined into generated entries', () => {
+  // The Lambda and Cloudflare handlers cannot import core, so they run this
+  // source text instead of the helpers above. Evaluate it the way they do.
+  const inlined = new Function(`${securityHeadersSource(DEFAULTS)}\nreturn { withSecurityHeaders, withSecurityHeaderRecord };`)() as {
+    withSecurityHeaders(response: Response): Response;
+    withSecurityHeaderRecord(headers: Record<string, string> | undefined): Record<string, string>;
+  };
+
+  it('withSecurityHeaderRecord keeps an app header whatever its case, and adds the rest', () => {
+    expect(inlined.withSecurityHeaderRecord({ 'X-Frame-Options': 'DENY', 'content-type': 'text/plain' })).toEqual({
+      'X-Frame-Options': 'DENY',
+      'content-type': 'text/plain',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'strict-origin-when-cross-origin',
+    });
+    expect(inlined.withSecurityHeaderRecord({ 'x-frame-options': 'DENY' })['x-frame-options']).toBe('DENY');
+    expect(inlined.withSecurityHeaderRecord(undefined)).toEqual(Object.fromEntries(DEFAULTS));
+  });
+
+  it('withSecurityHeaders keeps an app header and copies an immutable response', () => {
+    const kept = inlined.withSecurityHeaders(new Response('x', { headers: { 'X-Frame-Options': 'DENY' } }));
+    expect(kept.headers.get('x-frame-options')).toBe('DENY');
+    expect(kept.headers.get('x-content-type-options')).toBe('nosniff');
+    const copied = inlined.withSecurityHeaders(Response.redirect('https://example.com/next', 302));
+    expect(copied.headers.get('location')).toBe('https://example.com/next');
+    expect(copied.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
   });
 });
 

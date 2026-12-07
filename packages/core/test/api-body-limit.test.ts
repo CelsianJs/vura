@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createApiApp } from '../src/runtime/api-app.js';
+import { checkBodyLimit } from '../src/config.js';
 
 const echo = {
   urlPattern: '/api/echo', methods: ['POST'] as const, kind: 'serverless' as const,
@@ -43,5 +44,17 @@ describe('createApiApp bodyLimit', () => {
     expect(() => createApiApp({ routes: [echo as any], bodyLimit: bodyLimit as number })).toThrow(
       /createApiApp bodyLimit must be a whole number of bytes, 0 or more/,
     );
+  });
+});
+
+describe('checkBodyLimit (vura.config api.bodyLimit)', () => {
+  it('accepts unset, 0 (no limit) and any whole number of bytes', () => {
+    expect(checkBodyLimit(undefined, 'vura.config api.bodyLimit')).toBeUndefined();
+    for (const value of [0, 1, 1024, Number.MAX_SAFE_INTEGER]) expect(checkBodyLimit(value, 'vura.config api.bodyLimit')).toBe(value);
+  });
+
+  it.each([[-1], [1.5], [Number.NaN], [Number.POSITIVE_INFINITY], [2 ** 53], ['1024'], [null]])('rejects %j naming the key', (value) => {
+    expect(() => checkBodyLimit(value, 'vura.config api.bodyLimit'))
+      .toThrow(/\[vura\] vura\.config api\.bodyLimit must be a whole number of bytes, 0 or more/);
   });
 });
