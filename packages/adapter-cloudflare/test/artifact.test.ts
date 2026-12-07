@@ -149,7 +149,7 @@ console.log(JSON.stringify({
 }));
 `);
     expect(result.invalid.status).toBe(400);
-    expect(result.invalid.body.code).toBe('VALIDATION_ERROR');
+    expect(result.invalid.body.code).toBe('VALIDATION_FAILED');
     expect(result.blocked.status).toBe(500);
     expect(result.ok).toEqual({ status: 307, location: '/target', body: 'Redirecting to /target' });
   } finally {
@@ -261,7 +261,7 @@ console.log(JSON.stringify({
     expect(result.ok.body.validatedQuery).toEqual({ page: 2 });
     // invalid query → 400 unchanged
     expect(result.invalid.status).toBe(400);
-    expect(result.invalid.body.code).toBe('VALIDATION_ERROR');
+    expect(result.invalid.body.code).toBe('VALIDATION_FAILED');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

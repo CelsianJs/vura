@@ -40,7 +40,9 @@ standalone Worker entry for Cloudflare Workers.
 Export a `schema` object from the route file and Vura validates the request
 automatically before your handler runs. Validation failures return a
 `400 VALIDATION_FAILED` response with structured details — you never see
-invalid input inside the handler:
+invalid input inside the handler. The body is the same on every target (the
+Node server, `vura dev`, the function entry, Lambda and Cloudflare): the first
+failing part of the request (body, then query, then params) and its issues.
 
 ```ts
 // src/api/orders.ts
@@ -68,6 +70,21 @@ export async function POST(req: CelsianRequest, reply: CelsianReply) {
   // req.query holds the same validated values (req.query.page === 2).
   const order = await db.orders.create(req.parsedBody);
   return reply.status(201).json(order);
+}
+```
+
+For `{ "item": "", "qty": -1 }` the route answers:
+
+```json
+{
+  "error": "Validation failed",
+  "message": "Validation failed: • item: String must contain at least 1 character(s) • qty: Number must be greater than 0",
+  "statusCode": 400,
+  "code": "VALIDATION_FAILED",
+  "issues": [
+    { "message": "String must contain at least 1 character(s)", "path": ["item"] },
+    { "message": "Number must be greater than 0", "path": ["qty"] }
+  ]
 }
 ```
 

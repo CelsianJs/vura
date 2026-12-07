@@ -384,7 +384,7 @@ console.log(JSON.stringify({
 `);
     expect(invalidEcho.status).toBe(400);
     expect(invalidEcho.hook).toBe('true');
-    expect(invalidEcho.body).toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(invalidEcho.body).toMatchObject({ code: 'VALIDATION_FAILED', statusCode: 400 });
 
     const dynamic = buildResult.functions.find((fn) => fn.route.urlPattern === '/api/users/:id')!;
     const dynamicResult = runModuleJson(dynamic.entryPath, `

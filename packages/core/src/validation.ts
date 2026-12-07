@@ -394,46 +394,57 @@ function formatValidationResponse(errors: ValidationError[]): {
 
 /**
  * Source for the generated entries that cannot import core (`dist/functions/`,
- * the Lambda and Cloudflare handlers): `validateRequest(req, schema)` with the
- * same coercion rules on the plain request object those entries build. It
- * returns null on success, or a 400 result with a VALIDATION_ERROR body.
+ * the Lambda and Cloudflare handlers): `validateRequest(req, schema)` on the
+ * plain request object those entries build. It returns null on success, or a
+ * 400 result whose body is exactly what the Node server answers for the same
+ * route and request. That body comes from `@celsian/core`'s ValidationError:
+ * the first failing target (body, then query, then params) and its issues, as
+ * `{ error, message, statusCode, code: 'VALIDATION_FAILED', issues }`. A
+ * client therefore sees one validation error shape on every target.
  */
-export const VALIDATE_REQUEST_SOURCE = `function validationIssues(target, error) {
+export const VALIDATE_REQUEST_SOURCE = `function validationFailure(error) {
   const issues = error && Array.isArray(error.issues)
-    ? error.issues
-    : [{ path: [], message: error?.message || 'Invalid value' }];
-  return { target, issues: issues.map((issue) => ({
-      path: Array.isArray(issue.path) ? issue.path.join('.') : String(issue.path || ''),
-      message: issue.message || 'Invalid value',
-      ...(issue.code ? { code: issue.code } : {}),
-  })) };
+    ? error.issues.map((issue) => ({
+        message: issue.message,
+        // Symbol path segments do not survive JSON, as in @celsian/schema.
+        path: Array.isArray(issue.path)
+          ? issue.path.map((segment) => (typeof segment === 'symbol' ? segment.toString() : segment))
+          : undefined,
+      }))
+    : [{ message: 'Zod schema reported a failed parse without an error object.' }];
+  const bullets = issues.map((issue) =>
+    '\\u2022 ' + (issue.path && issue.path.length ? issue.path.join('.') + ': ' : '') + issue.message);
+  return {
+    statusCode: 400,
+    body: {
+      error: 'Validation failed',
+      message: issues.length ? 'Validation failed: ' + bullets.join(' ') : 'Validation failed',
+      statusCode: 400,
+      code: 'VALIDATION_FAILED',
+      issues,
+    },
+  };
 }
 
 function validateRequest(req, schema) {
-  const errors = [];
   if (schema.body) {
     const result = schema.body.safeParse(req.parsedBody);
-    if (!result.success) errors.push(validationIssues('body', result.error));
-    else { req.parsedBody = result.data; req.body = result.data; }
+    if (!result.success) return validationFailure(result.error);
+    req.parsedBody = result.data;
+    req.body = result.data;
   }
   if (schema.query) {
     const result = schema.query.safeParse(req.query);
-    if (!result.success) errors.push(validationIssues('query', result.error));
-    // Match the celsian runtime: the validated+coerced output replaces
-    // req.query, so reading it never hands back input that skipped the schema.
-    // req.parsedQuery is the explicitly-typed alias.
-    else { req.parsedQuery = result.data; req.query = result.data; }
+    if (!result.success) return validationFailure(result.error);
+    // The validated, coerced output replaces req.query, so reading it never
+    // hands back input that skipped the schema. req.parsedQuery is the alias.
+    req.parsedQuery = result.data;
+    req.query = result.data;
   }
   if (schema.params) {
     const result = schema.params.safeParse(req.params);
-    if (!result.success) errors.push(validationIssues('params', result.error));
-    else req.params = result.data;
-  }
-  if (errors.length) {
-    const issueCount = errors.reduce((count, error) => count + error.issues.length, 0);
-    const message = 'Validation failed: ' + issueCount + ' issue' + (issueCount > 1 ? 's' : '')
-      + ' in ' + errors.map((error) => error.target).join(', ');
-    return { statusCode: 400, body: { error: message, code: 'VALIDATION_ERROR', details: errors } };
+    if (!result.success) return validationFailure(result.error);
+    req.params = result.data;
   }
   req.validated = {
     body: req.parsedBody,
