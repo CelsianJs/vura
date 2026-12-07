@@ -343,10 +343,10 @@ describe('global error handler', () => {
     const err = new Error('test');
     reportError(err, { method: 'GET', path: '/api/test' });
 
-    expect(handler).toHaveBeenCalledWith(err, {
+    expect(handler.mock.calls).toEqual([[err, {
       method: 'GET',
       path: '/api/test',
-    });
+    }]]);
   });
 
   it('reportError logs with logger', () => {
@@ -511,6 +511,6 @@ describe('the global error handler survives the bundle split', () => {
     const err = new Error('from a route bundle');
     routeCopy.reportError(err, { path: '/api/report' });
 
-    expect(handler).toHaveBeenCalledWith(err, { path: '/api/report' });
+    expect(handler.mock.calls).toEqual([[err, { path: '/api/report' }]]);
   });
 });

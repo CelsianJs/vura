@@ -172,7 +172,7 @@ describe('HookRegistry', () => {
 
       await registry.runOnError(error, req, reply);
 
-      expect(capturedError).toHaveBeenCalledWith('Something broke', '/api/fail');
+      expect(capturedError.mock.calls).toEqual([['Something broke', '/api/fail']]);
     });
 
     it('marks error as handled when hook runs', async () => {
@@ -261,11 +261,11 @@ describe('HookRegistry', () => {
         hadError: false,
       });
 
-      expect(captured).toHaveBeenCalledWith({
+      expect(captured.mock.calls).toEqual([[{
         statusCode: 200,
         durationMs: 42.5,
         hadError: false,
-      });
+      }]]);
     });
 
     it('catches and logs errors in response hooks', async () => {
@@ -427,7 +427,7 @@ describe('executeWithHooks', () => {
     const reply = createReply();
 
     await executeWithHooks(registry, req, reply, handler);
-    expect(responseCalled).toHaveBeenCalledWith(true);
+    expect(responseCalled.mock.calls).toEqual([[true]]);
   });
 
   it('includes route-level hooks', async () => {
@@ -454,14 +454,18 @@ describe('executeWithHooks', () => {
       capturedDuration = info.durationMs;
     });
 
-    const handler = async () => {
-      await new Promise(resolve => setTimeout(resolve, 50));
-    };
+    // The clock reads 1000 when the request starts and 1050.256 when the
+    // handler is done: the hook gets the difference, to two decimals.
+    const now = vi.spyOn(performance, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1050.256);
     const req = createRequest();
     const reply = createReply();
 
-    await executeWithHooks(registry, req, reply, handler);
-    expect(capturedDuration).toBeGreaterThanOrEqual(40); // allow some jitter
+    try {
+      await executeWithHooks(registry, req, reply, () => ({ ok: true }));
+    } finally {
+      now.mockRestore();
+    }
+    expect(capturedDuration).toBe(50.26);
   });
 
   it('returns statusCode 500 when error is unhandled', async () => {

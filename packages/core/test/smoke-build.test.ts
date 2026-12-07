@@ -277,7 +277,7 @@ console.log(JSON.stringify({ status: response.status, body: await response.json(
   // ── 2. Bundled entry is valid ESM ──
 
   it('bundled server entry is parseable JavaScript (ESM)', () => {
-    execFileSync(process.execPath, ['--check', buildResult.serverEntry]);
+    expect(() => execFileSync(process.execPath, ['--check', buildResult.serverEntry], { stdio: 'pipe' })).not.toThrow();
   });
 
   // ── 3. ESM format — no CommonJS ──

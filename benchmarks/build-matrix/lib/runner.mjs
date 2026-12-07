@@ -103,15 +103,28 @@ export async function ensureCliBuilt(repoRoot, { timeoutMs = DEFAULT_BOOTSTRAP_T
   }
 }
 
+/**
+ * The checkout's commit and whether tracked files differ from it. A source
+ * export without `.git` (or a machine without git) has neither, so both are
+ * null rather than the run failing.
+ */
+export async function resolveGitRevision(repoRoot, env = process.env) {
+  try {
+    const [commitResult, statusResult] = await Promise.all([
+      execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, env }),
+      execFileAsync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: repoRoot, env }),
+    ]);
+    return { gitCommit: commitResult.stdout.trim(), dirty: statusResult.stdout.trim().length > 0 };
+  } catch {
+    return { gitCommit: null, dirty: null };
+  }
+}
+
 async function resolveToolRevision(repoRoot) {
-  const [commitResult, statusResult, versions] = await Promise.all([
-    execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot }),
-    execFileAsync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: repoRoot }),
-    resolveToolVersions(repoRoot),
-  ]);
+  const [{ gitCommit, dirty }, versions] = await Promise.all([resolveGitRevision(repoRoot), resolveToolVersions(repoRoot)]);
   return {
-    gitCommit: commitResult.stdout.trim(),
-    dirty: statusResult.stdout.trim().length > 0,
+    gitCommit,
+    dirty,
     cliVersion: versions.cli,
     coreVersion: versions.core,
     whatFrameworkVersion: versions.whatFramework,
