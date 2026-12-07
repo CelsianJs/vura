@@ -9,13 +9,13 @@
  *   - routes: array of objects with `.path` (string) and `.page` (config object)
  *   - render: async (routeMatch) => { html, status, tags, path }
  *   - routeMatch shape: { path, query, config, route, params, request }
- *     where config === route.page (set at core.js line 183)
+ *     where config === route.page
  *   - Cache-Control: private, no-store is set by core.js when config.mode === 'server'
  *     (the streaming path bypasses core.js and must set it itself)
  *
  * what-router compilePath syntax (verified against packages/router/src/match.js):
  *   - :param → named segment
- *   - *:name → named catch-all (compilePath line 23: `segment.startsWith('*:')`)
+ *   - *:name → named catch-all
  *   - bare * → catch-all named 'rest'
  *
  * Vura urlPattern uses *name (no colon), so we convert *name → *:name.
@@ -51,10 +51,6 @@ import type { PageRoute } from '../manifest.js';
 
 // ─── Runtime Types ───
 
-/**
- * A PageRoute extended with the loaded module and optional layout modules,
- * needed at request time.
- */
 /** A page or layout module's default export. */
 export type PageComponent = Component<Record<string, unknown>>;
 
@@ -64,6 +60,10 @@ export interface PageModuleConfig extends Partial<Pick<DocumentOptions, 'title' 
   [key: string]: unknown;
 }
 
+/**
+ * A PageRoute extended with the loaded module and optional layout modules,
+ * needed at request time.
+ */
 export interface RuntimePage extends PageRoute {
   module: {
     default: PageComponent;
@@ -185,11 +185,11 @@ const pendingRedirects = new WeakMap<Request, { location: string; status: number
 /**
  * Create the vura render callback for createRequestHandler's `render` option.
  *
- * routeMatch (from core.js line 184):
+ * routeMatch, as what-server's core.js passes it:
  *   { path, query, config, route, params, request }
  *   where config = route.page (the WhatPageRoute.page object)
  *
- * Expected return (from core.js line 54-59):
+ * Expected return:
  *   { html, status, tags, path }
  */
 export interface RenderRouteOptions {
