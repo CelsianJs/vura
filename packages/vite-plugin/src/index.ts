@@ -73,7 +73,8 @@ import type {
 // CelsianApp type derived from createApiApp return — avoids needing @celsian/core as a direct dep
 type CelsianApp = ReturnType<typeof createApiApp>;
 import type { Plugin, ViteDevServer } from 'vite';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export interface VuraPluginOptions extends Pick<VuraConfig, 'pages' | 'api'> {
@@ -103,7 +104,7 @@ async function buildApiApp(
   server: ViteDevServer,
   actionNamespace: string,
   bodyLimit?: number,
-): Promise<{ app: CelsianApp; actionModules: Record<string, Record<string, unknown>> }> {
+) {
   // Load each non-task route module
   const routes: RuntimeApiRoute[] = [];
   for (const route of manifest.api) {
@@ -167,7 +168,10 @@ async function buildApiApp(
     if (!id) return;
     req.headers.set('x-vura-action', actionIds.has(id) ? `${actionNamespace}/${id}` : `${actionNamespace}/unregistered`);
   });
-  return { app: createApiApp({ routes, globalHooks: mergedHooks, enableActions, bodyLimit }), actionModules };
+  const app = createApiApp({ routes, globalHooks: mergedHooks, enableActions, bodyLimit });
+  const registered = new Set(app.getRoutes().map(route => route.url));
+  const compiledRoutes = compileRoutes(routes.filter(route => registered.has(route.urlPattern)));
+  return { app, actionModules, compiledRoutes };
 }
 
 function realPath(path: string): string {
@@ -177,6 +181,15 @@ function realPath(path: string): string {
 function isInside(directory: string, path: string): boolean {
   const rel = relative(directory, path);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function isDirectoryOrMissing(path: string): boolean {
+  try {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    return !entry || entry.isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
@@ -231,7 +244,11 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       const initialApp = await buildApiApp(manifest, projectRoot, server, `${actionServerId}:0`, bodyLimit);
       commitActions(initialApp.actionModules);
       apiApp = initialApp.app;
-      compiledApiRoutes = compileRoutes(manifest.api.filter(r => r.kind !== 'task'));
+      compiledApiRoutes = initialApp.compiledRoutes;
+
+      function apiForPath(pathname: string): CelsianApp | null {
+        return matchApiPath(compiledApiRoutes, pathname) ? apiApp : null;
+      }
 
       // ── Browser page bundles (client/hybrid) — on-demand esbuild, dev cache ──
       // Mirrors the standalone dev server and `vura build`: each client/hybrid
@@ -292,8 +309,9 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       // Watch route, action, middleware and shared browser dependencies.
       const srcDir = resolve(projectRoot, 'src');
       const { pagesDir, apiDir } = routingOptions(projectRoot, options);
-      const sourceRoots = [...new Set([srcDir, resolve(projectRoot, pagesDir), resolve(projectRoot, apiDir)])];
-      const privateRoots = [join(srcDir, 'actions'), join(srcDir, 'api'), resolve(projectRoot, apiDir)];
+      const apiRoot = resolve(projectRoot, apiDir);
+      const sourceRoots = [...new Set([srcDir, resolve(projectRoot, pagesDir), apiRoot])];
+      const privateRoots = [join(srcDir, 'actions'), join(srcDir, 'api'), apiRoot];
       server.watcher.add(sourceRoots);
 
       // Open ws connection count — used by the rescan notice below.
@@ -310,13 +328,12 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
           try {
             const nextManifest = await buildManifest(projectRoot, options);
             const nextApp = await buildApiApp(nextManifest, projectRoot, server, `${actionServerId}:${revision}`, bodyLimit);
-            const nextApiRoutes = compileRoutes(nextManifest.api.filter(r => r.kind !== 'task'));
             if (closed) return;
             if (revision !== sourceRevision) continue;
             commitActions(nextApp.actionModules);
             apiApp = nextApp.app;
             manifest = nextManifest;
-            compiledApiRoutes = nextApiRoutes;
+            compiledApiRoutes = nextApp.compiledRoutes;
             browserBundleCache.clear();
             // The rebuilt app has a NEW wsRegistry; peers connected before this
             // rescan stay in the old one, so broadcasts split until reconnect.
@@ -350,7 +367,8 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         // Requests arriving during an edit observe one fully committed source
         // generation, including action deletions and shared dependency edits.
         if (rebuild) await rebuild;
-        let pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+        const requestPath = new URL(req.url ?? '/', 'http://localhost').pathname;
+        let pathname = requestPath;
         try {
           // Nested escaping must never turn a private-source path into a
           // fallback to Vite's less restrictive URL decoding.
@@ -382,6 +400,15 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         if (candidates.some(candidate => privateDirectories.some(dir => isInside(dir, candidate)) || privateFiles.includes(candidate) ||
           /^middleware\.(?:tsx?|jsx?|mts|mjs)$/.test(relative(realPath(srcDir), candidate))) ||
           privateRoots.some(dir => isInside(dir, resolve(source)))) {
+          const matched = apiForPath(requestPath);
+          // A route in api.dir may share its URL with that directory. Only a
+          // registered route without a source file or alias can dispatch here,
+          // and its response never falls through to Vite's source server.
+          if (matched && !pathname.startsWith('/@fs/') && isInside(apiRoot, source) &&
+              [source, ...candidates].every(path => !privateFiles.includes(path) && isDirectoryOrMissing(path))) {
+            const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+            return runProjectMiddleware(req, res, () => serveApi(matched, req, res, url));
+          }
           res.statusCode = 403;
           res.setHeader('Cache-Control', 'private, no-store');
           res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -448,7 +475,11 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       // Middleware runs before Vura routes and Vite's static serving. Build a
       // headers-only Request: converting/reading a POST body here would consume
       // the stream before Celsian's API/action handler gets it.
-      server.middlewares.use(async (req, res, next) => {
+      async function runProjectMiddleware(
+        req: IncomingMessage,
+        res: ServerResponse,
+        next: () => void | Promise<void>,
+      ) {
         try {
           if (!manifest.middleware) return next();
           const mod = await server.ssrLoadModule(`/${manifest.middleware}`);
@@ -467,7 +498,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
           for (const [name, value] of outcome.headers ?? []) {
             if (!res.hasHeader(name) || isSecurityHeader(securityHeaders, name)) res.setHeader(name, value);
           }
-          next();
+          return next();
         } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method: req.method ?? 'GET', path: req.url ?? '/' }, logger);
@@ -479,7 +510,8 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
             res.end('Middleware failed');
           }
         }
-      });
+      }
+      server.middlewares.use(runProjectMiddleware);
 
       // ─── Task management middleware ───
       server.middlewares.use(async (req, res, next) => {
@@ -580,31 +612,11 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       });
 
       // ─── API route middleware (served by CelsianApp.handle) ───
-      server.middlewares.use(async (req, res, next) => {
-        const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
-
-        // Only handle /api/* routes (and /__vura/revalidate which createApiApp registers)
-        if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/__vura/')) {
-          return next();
-        }
-
-        if (!apiApp) return next();
-
-        // Route-existence pre-check (method-agnostic): if no manifest API route
-        // pattern matches this pathname, skip celsian entirely and let next()
-        // handle it. This avoids an unnecessary handle() call AND correctly
-        // distinguishes "no route" (next()) from a route handler intentionally
-        // returning 404 (pass the response through regardless of status).
-        const isActionEndpoint = url.pathname === ACTION_ENDPOINT && (manifest.actions?.length ?? 0) > 0;
-        if (!isActionEndpoint && !matchApiPath(compiledApiRoutes, url.pathname)) {
-          return next();
-        }
-
+      async function serveApi(app: CelsianApp, req: IncomingMessage, res: ServerResponse, url: URL) {
         try {
           const webReq = nodeToWebRequest(req, url);
-          const webRes = await apiApp.handle(webReq);
-          // A matched route's response is always delivered — including intentional
-          // 404s from the handler. The pre-check above guarantees the route exists.
+          const webRes = await app.handle(webReq);
+          // Once a route matches, its response is final, including 404 and 405.
           await writeWebResponse(res, webRes);
         } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
@@ -615,6 +627,13 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
             res.end(JSON.stringify({ error: error.message }));
           }
         }
+      }
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+        const isAction = url.pathname === ACTION_ENDPOINT && (manifest.actions?.length ?? 0) > 0;
+        const matched = isAction ? apiApp : apiForPath(url.pathname);
+        if (!matched) return next();
+        return serveApi(matched, req, res, url);
       });
 
       // ─── Browser page bundle middleware (client/hybrid) ───

@@ -7,10 +7,12 @@ import type { RouteManifest } from '@celsian/vura-core';
 import { bootDevServer, bootServer, pageModules, scaffoldAndBuild } from './helpers.js';
 
 let app: Awaited<ReturnType<typeof scaffoldAndBuild>>;
+let viteApp: typeof app;
 let root: string;
 
 beforeAll(async () => {
   app = await scaffoldAndBuild();
+  viteApp = await scaffoldAndBuild({ '@celsian/vura-vite-plugin': '*', vite: '^8.2.4' });
   root = mkdtempSync(join(tmpdir(), 'vura-routing-config-'));
   symlinkSync(join(app.dir, 'node_modules'), join(root, 'node_modules'), 'junction');
   writeFileSync(join(root, 'package.json'), '{ "type": "module" }');
@@ -45,6 +47,7 @@ beforeAll(async () => {
 afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });
   if (app) rmSync(app.dir, { recursive: true, force: true });
+  if (viteApp) rmSync(viteApp.dir, { recursive: true, force: true });
 });
 
 function cli(args: string[], status = 0) {
@@ -136,5 +139,82 @@ it('preserves the conventional defaults and reports invalid settings by file and
   ] as const) {
     writeFileSync(join(root, 'vura.config.js'), `export default ${JSON.stringify(config)};`);
     expect(cli(['manifest', '--json'], 1).stderr).toContain(`vura.config.js ${key}`);
+  }
+});
+
+it('dispatches packed Vite API routes under a colliding api directory and keeps source private', async () => {
+  for (const dir of ['api/accounts', 'public/api/accounts']) mkdirSync(join(root, dir), { recursive: true });
+  const routing = { api: { dir: 'api' } };
+  writeFileSync(join(root, 'vura.config.js'), `export default ${JSON.stringify(routing)};`);
+  writeFileSync(join(root, 'api/index.ts'), 'export function GET() { return { index: true }; }');
+  writeFileSync(join(root, 'api/status.ts'), `
+    export function GET(req, reply) {
+      if (new URL(req.url).searchParams.has('missing')) return reply.status(404).json({ intentional: true });
+      return { alive: true };
+    }
+  `);
+  writeFileSync(join(root, 'api/accounts/[name].ts'), 'export function GET(req) { return { name: req.params.name }; }');
+  writeFileSync(join(root, 'api/socket.ts'), "export const kind = 'hot'; export function websocket() {}");
+  const privateFile = join(root, 'api/accounts/_private.ts');
+  writeFileSync(privateFile, 'export const internal = 42;');
+  symlinkSync(privateFile, join(root, 'public/api/accounts/alias'));
+  writeFileSync(join(root, 'src/middleware.ts'), `
+    export default function middleware({ request }) {
+      if (new URL(request.url).pathname === '/api/status' && request.headers.has('x-deny')) {
+        return new Response('denied by middleware', { status: 401 });
+      }
+    }
+  `);
+
+  cli(['build']);
+  const manifest: RouteManifest = JSON.parse(readFileSync(join(root, 'dist/manifest.json'), 'utf8'));
+  expect(manifest.api).toContainEqual(expect.objectContaining({
+    urlPattern: '/api/socket', hasWebsocket: true, methods: [],
+  }));
+  const production = await bootServer({ NODE_ENV: 'production', PORT: '0', HOST: '127.0.0.1' }, root);
+  try {
+    const response = await fetch(production.url + '/api/status');
+    const body = await response.text();
+    expect(response.status, body).toBe(200);
+    expect(JSON.parse(body)).toEqual({ alive: true });
+  } finally {
+    await production.kill();
+  }
+
+  const vite = await bootDevServer({}, { dir: root, cliBin: viteApp.cliBin });
+  try {
+    expect(vite.stdout()).toContain('[vura] Scanned');
+    const base = vite.url;
+    for (const [path, body] of [
+      ['/api/status', { alive: true }], ['/api', { index: true }], ['/api/accounts/sam', { name: 'sam' }],
+    ] as const) {
+      const response = await fetch(base + path);
+      expect(response.status, path).toBe(200);
+      expect(await response.json()).toEqual(body);
+    }
+    const head = await fetch(base + '/api/status', { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe('');
+    const missing = await fetch(base + '/api/status?missing=1');
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ intentional: true });
+    const wrongMethod = await fetch(base + '/api/status', { method: 'POST' });
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.get('allow')).toContain('GET');
+    const denied = await fetch(base + '/api/status', { headers: { 'x-deny': 'yes' } });
+    expect(denied.status).toBe(401);
+    expect(await denied.text()).toBe('denied by middleware');
+
+    for (const path of [
+      '/api/status/unregistered', '/api/socket', '/api/status.ts', '/api/status.ts?raw', '/api/status.ts?import',
+      '/api/accounts/_private.ts?raw', '/api/accounts/%5fprivate.ts?raw',
+      '/api/accounts/alias', '/@fs' + privateFile + '?raw',
+    ]) {
+      const response = await fetch(base + path);
+      expect(response.status, path).toBe(403);
+      expect(await response.text()).toBe('Server-only source');
+    }
+  } finally {
+    await vite.kill();
   }
 });

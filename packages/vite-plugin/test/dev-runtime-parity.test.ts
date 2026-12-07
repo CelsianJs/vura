@@ -323,27 +323,27 @@ describe('real Vite dev runtime parity', () => {
   });
 });
 
-it('watches configured routes and keeps custom API sources private', async () => {
+it.each(['services', 'api'])('watches routes and protects source in api.dir=%s', async (apiDir) => {
   const project = await mkdtemp(join(fixtures, '.custom-routing-'));
   let customServer: ViteDevServer | undefined;
   try {
     await mkdir(join(project, 'site/pages'), { recursive: true });
-    await mkdir(join(project, 'services'));
+    await mkdir(join(project, apiDir));
     await writeFile(join(project, 'tsconfig.json'), JSON.stringify({
       compilerOptions: { jsx: 'react-jsx', jsxImportSource: 'what-framework' },
-      include: ['site', 'services'],
+      include: ['site', apiDir],
     }));
     const page = join(project, 'site/pages/home.tsx');
-    const route = join(project, 'services/count.ts');
+    const route = join(project, apiDir, 'count.ts');
     await writeFile(page, 'export default () => <p>configured page</p>;');
     await writeFile(route, 'export function GET() { return { first: true }; }');
-    await writeFile(join(project, 'services/_private.ts'), 'export const internal = 42;');
+    await writeFile(join(project, apiDir, '_private.ts'), 'export const internal = 42;');
     customServer = await createServer({
       root: project, configFile: false, logLevel: 'silent',
       server: { host: '127.0.0.1', port: 0 },
       plugins: [vuraPlugin({
         pages: { dir: 'site/pages', defaultMode: 'client' },
-        api: { dir: 'services', defaultKind: 'hot' },
+        api: { dir: apiDir, defaultKind: 'hot' },
       })],
     });
     await customServer.listen();
@@ -351,7 +351,7 @@ it('watches configured routes and keeps custom API sources private', async () =>
     const html = await (await fetch(url + '/home')).text();
     expect(html).toContain('Loading...');
     expect(await (await fetch(url + '/api/count')).json()).toEqual({ first: true });
-    expect((await fetch(url + '/services/_private.ts?raw')).status).toBe(403);
+    expect((await fetch(`${url}/${apiDir}/_private.ts?raw`)).status).toBe(403);
     await writeFile(route, 'export function GET() { return { refreshed: true }; }');
     await expect.poll(async () => (await fetch(url + '/api/count')).json(), {
       timeout: 5000, interval: 50,
