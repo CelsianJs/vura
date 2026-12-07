@@ -39,6 +39,10 @@
     "dependencies": {
       "what-framework": "^0.15.0"
     },
+    "devDependencies": {
+      "@types/node": "^22.0.0",
+      "typescript": "^6.0.0"
+    },
     "vuraPackages": [
       "@celsian/vura-core",
       "@celsian/vura-cli",

@@ -11,6 +11,7 @@ interface CreateVuraPackageMetadata {
   version?: string;
   vuraScaffold?: {
     dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
     vuraPackages?: string[];
   };
 }
@@ -73,6 +74,21 @@ function getScaffoldDependencyVersions(): Record<string, string> {
   }
 
   return dependencies;
+}
+
+/**
+ * TypeScript and the Node types, so `npm run typecheck` works and a docs
+ * sample that reads `process.env` compiles in a new app.
+ */
+function getScaffoldDevDependencies(): Record<string, string> {
+  const packageJsonPath = findPackageJson(path.dirname(fileURLToPath(import.meta.url)));
+  const devDependencies = packageJsonPath
+    ? readJsonFile<CreateVuraPackageMetadata>(packageJsonPath)?.vuraScaffold?.devDependencies
+    : undefined;
+  if (!devDependencies?.typescript || !devDependencies['@types/node']) {
+    throw new Error(`${packageJsonPath ?? 'create-vura package.json'} must define vuraScaffold.devDependencies for typescript and @types/node`);
+  }
+  return { ...devDependencies };
 }
 
 // ─── Colors ──────────────────────────────────────────────────────────
@@ -265,8 +281,10 @@ function getBaseFiles(projectName: string): Record<string, string> {
         scripts: {
           dev: 'vura dev',
           build: 'vura build',
+          typecheck: 'tsc --noEmit',
         },
         dependencies: getScaffoldDependencyVersions(),
+        devDependencies: getScaffoldDevDependencies(),
       },
       null,
       2
@@ -288,6 +306,7 @@ export default defineConfig({});
           strict: true,
           esModuleInterop: true,
           skipLibCheck: true,
+          types: ['node'],
           outDir: 'dist',
           rootDir: 'src',
         },
@@ -313,6 +332,7 @@ A [Vura](https://vura.io) app: What Framework pages plus file-based API routes.
 \`\`\`sh
 npm run dev     # http://127.0.0.1:3000
 npm run build   # writes dist/ (pages, Functions, manifest.json)
+npm run typecheck  # tsc --noEmit
 \`\`\`
 
 ## What deploys where
