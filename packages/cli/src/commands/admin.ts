@@ -14,6 +14,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, join } from 'node:path';
 import { buildManifest, type RouteManifest } from '@celsian/vura-core';
 import { loadConfig } from '../config-loader.js';
+import { parseEnvFile } from './shared.js';
 import { renderDashboardHtml } from './admin-dashboard.js';
 
 export { renderDashboardHtml };
@@ -134,25 +135,6 @@ interface AdminRequest {
   project: AdminProject;
   req: IncomingMessage;
   res: ServerResponse;
-}
-
-/** `KEY=value` lines of an env file; blank lines, comments and lines without a key are skipped. */
-function parseEnvFile(content: string): Array<{ key: string; value: string }> {
-  const vars: Array<{ key: string; value: string }> = [];
-  for (const line of content.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eqIdx = trimmed.indexOf('=');
-    if (eqIdx > 0) {
-      const key = trimmed.slice(0, eqIdx).trim();
-      let value = trimmed.slice(eqIdx + 1).trim();
-      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-        value = value.slice(1, -1);
-      }
-      vars.push({ key, value });
-    }
-  }
-  return vars;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

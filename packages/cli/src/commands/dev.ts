@@ -1,12 +1,10 @@
 /**
- * `vura dev` — Start the local development server.
+ * `vura dev`: start the local development server.
  *
- * Uses Vite under the hood with @celsian/vura-vite-plugin for:
- * - API route hot-reloading (CelsianJS-compatible req/reply)
- * - Server-mode page rendering (SSR with getServerData)
- * - Task management endpoints (/__tasks/*)
- * - File-based routing with automatic route scanning
- * - TypeScript compilation via Vite's esbuild transform
+ * With Vite and @celsian/vura-vite-plugin installed, it runs Vite with that
+ * plugin. Otherwise it runs the standalone Node server in this file: esbuild
+ * bundles each route (dev-bundles.ts), and a file watcher rebuilds what
+ * changed and reloads the browser (standalone-reload.ts).
  *
  * Usage:
  *   vura dev              — Start dev server on port 3000
@@ -15,7 +13,7 @@
 
 import { renderToString as builtinRenderToString } from 'what-framework/server';
 import type { PluginOption } from 'vite';
-import { importBundle } from './shared.js';
+import { importBundle, parseEnvFile } from './shared.js';
 import { loadConfig } from '../config-loader.js';
 import { createDevBundler, type DevBuildOptions, type DevBundle } from './dev-bundles.js';
 import { changedFiles, createStandaloneReload, emptiedFiles, sourceSnapshot, watchStandaloneSource } from './standalone-reload.js';
@@ -136,25 +134,14 @@ async function loadEnvFiles(projectRoot: string): Promise<void> {
   for (const envFile of envFiles) {
     try {
       const content = await rf(pjoin(projectRoot, envFile), 'utf-8');
-      for (const line of content.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const eqIndex = trimmed.indexOf('=');
-        if (eqIndex === -1) continue;
-        const key = trimmed.slice(0, eqIndex).trim();
-        let value = trimmed.slice(eqIndex + 1).trim();
-        // Strip surrounding quotes
-        if ((value.startsWith('"') && value.endsWith('"')) ||
-            (value.startsWith("'") && value.endsWith("'"))) {
-          value = value.slice(1, -1);
-        }
+      for (const { key, value } of parseEnvFile(content)) {
         // Don't override existing env vars (earlier files take precedence)
         if (process.env[key] === undefined) {
           process.env[key] = value;
         }
       }
     } catch {
-      // File doesn't exist — skip silently
+      // A missing or unreadable file is skipped.
     }
   }
 }

@@ -148,7 +148,7 @@ export function isSecureRequest(req: ActionRequestLike): boolean {
 /** The shape issueCsrfToken produces: 32 random bytes as hex. */
 const CSRF_TOKEN = /^[0-9a-f]{64}$/;
 
-export function issueCsrfToken(): string {
+function issueCsrfToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
