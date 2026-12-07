@@ -154,7 +154,7 @@ describe('CLI admin server on an OS-assigned port', () => {
       port: 0,
       host: '127.0.0.1',
       projectRoot: process.cwd(),
-    } as any);
+    });
   }, 30_000);
 
   afterAll(async () => {
