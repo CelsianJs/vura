@@ -15,7 +15,7 @@
  *   tests do) rather than relying on in-process signal delivery.
  */
 
-import { createServer as createHttpServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import { createServer as createHttpServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import {
   createMiddlewareRunner,
   type MiddlewareModule,
@@ -88,8 +88,8 @@ const REQUEST_ID = /^[\w.:-]{1,128}$/;
  * query string, which can carry tokens.
  */
 function logAccess(
-  req: import('node:http').IncomingMessage,
-  res: import('node:http').ServerResponse,
+  req: IncomingMessage,
+  res: ServerResponse,
   startTime: number,
 ): void {
   const sent = req.headers['x-request-id'];
@@ -323,7 +323,7 @@ function sendStaticFile(
   file: { path: string; stats: Stats },
   realBaseDir: string,
   method: string,
-  res: import('node:http').ServerResponse,
+  res: ServerResponse,
   cacheControl: string,
   requestHeaders: IncomingHttpHeaders,
 ): boolean {
@@ -381,7 +381,7 @@ function serveFromRoots(
   roots: readonly StaticRoot[],
   pathname: string,
   method: string,
-  res: import('node:http').ServerResponse,
+  res: ServerResponse,
   privateResponse: boolean,
   requestHeaders: IncomingHttpHeaders,
   publicCacheControl: string,
@@ -424,7 +424,7 @@ export async function serveStaticIfFound(
   staticDirs: string[],
   pathname: string,
   method: string,
-  res: import('node:http').ServerResponse,
+  res: ServerResponse,
   globalIndexOffset = 0,
   privateResponse = false,
   acceptEncoding?: string | string[],
@@ -640,6 +640,174 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
   let inFlight = 0;
   let shuttingDown = false;
 
+  /**
+   * The task admin endpoints: `GET /__tasks` lists the tasks, `POST /__tasks/<name>`
+   * starts a run, `GET /__tasks/<id>` reports one. Local or token-authorized requests only.
+   */
+  async function serveTaskAdmin(nodeReq: IncomingMessage, nodeRes: ServerResponse, url: URL): Promise<void> {
+    const remoteAddr = nodeReq.socket?.remoteAddress ?? '';
+    const normalised = remoteAddr.startsWith('::ffff:') ? remoteAddr.slice(7) : remoteAddr;
+    const webHeaders = new Headers(nodeReq.headers as Record<string, string>);
+    if (!isTaskAdminAuthorized(webHeaders, normalised)) {
+      nodeRes.writeHead(403, { 'content-type': 'application/json' });
+      nodeRes.end(JSON.stringify({ error: 'Forbidden' }));
+      return;
+    }
+
+    const method = (nodeReq.method ?? 'GET').toUpperCase();
+
+    // GET /__tasks → list registered tasks
+    if (url.pathname === '/__tasks' && method === 'GET') {
+      nodeRes.writeHead(200, { 'content-type': 'application/json' });
+      nodeRes.end(JSON.stringify({ tasks: registeredTasks }));
+      return;
+    }
+
+    // POST /__tasks/:name → trigger task immediately
+    if (url.pathname.startsWith('/__tasks/') && method === 'POST') {
+      const taskName = url.pathname.slice('/__tasks/'.length);
+      const taskRoute = taskRoutes.find(
+        (r) => taskNameFromPattern(r.urlPattern) === taskName,
+      );
+      if (!taskRoute) {
+        nodeRes.writeHead(404, { 'content-type': 'application/json' });
+        nodeRes.end(JSON.stringify({ error: `Task not found: ${taskName}` }));
+        return;
+      }
+
+      const handler = taskHandlerOf(taskRoute.module);
+      if (typeof handler !== 'function') {
+        nodeRes.writeHead(400, { 'content-type': 'application/json' });
+        nodeRes.end(JSON.stringify({ error: 'Task must export POST handler' }));
+        return;
+      }
+
+      // The optional JSON body, capped at 64 KB.
+      const bodyResult = await readOptionalJsonBody(nodeReq);
+      if (!bodyResult.ok) {
+        nodeRes.writeHead(bodyResult.status, { 'content-type': 'application/json' });
+        nodeRes.end(JSON.stringify({ error: bodyResult.message }));
+        return;
+      }
+
+      // ── Platform dispatch header protocol ──
+      // The Vura control-plane (cron scheduler + manual-run API) POSTs a
+      // WRAPPER body `{ taskId, input, attempt }` and sets headers:
+      //   X-Vura-Task-Id: <id>  → platform dispatch; the real payload is
+      //                           `body.input`, not the body itself.
+      //   X-Vura-Cron: true     → synthetic input (scheduled runs, and
+      //                           today's platform manual runs); SKIP input
+      //                           validation, exactly like in-process cron.
+      // A raw local/manual trigger (no headers) posts the payload AS the
+      // body and is validated as-is. The upcoming enqueue() path sends
+      // X-Vura-Task-Id with a real user payload at `.input` and IS validated.
+      const isPlatformDispatch = (webHeaders.get('x-vura-task-id') ?? '') !== '';
+      const isPlatformCron = (webHeaders.get('x-vura-cron') ?? '').toLowerCase() === 'true';
+      const wrapper = isPlatformDispatch && bodyResult.value && typeof bodyResult.value === 'object'
+        ? (bodyResult.value as { input?: unknown; runId?: unknown; steps?: unknown })
+        : undefined;
+      const rawPayload = isPlatformDispatch ? wrapper?.input : bodyResult.value;
+      // The platform wrapper also carries `runId` and `steps` for durable
+      // replay. Either may be absent; missing steps mean `{}`.
+      const runId = typeof wrapper?.runId === 'string' ? wrapper.runId : undefined;
+      const dispatchSteps: Record<string, StepRecord> =
+        wrapper?.steps && typeof wrapper.steps === 'object'
+          ? (wrapper.steps as Record<string, StepRecord>)
+          : {};
+
+      // Validate the payload against the task's optional `input`
+      // schema before accepting the run — unless this is a cron/synthetic
+      // dispatch. A failure short-circuits with 400 (no job, no attempts).
+      const inputSchema = (taskRoute.module as Record<string, unknown>).input;
+      let runInput: unknown = rawPayload;
+      if (!isPlatformCron) {
+        const validation = validateTaskInput(rawPayload, inputSchema);
+        if (!validation.ok) {
+          nodeRes.writeHead(validation.status, { 'content-type': 'application/json' });
+          nodeRes.end(JSON.stringify(validation.body));
+          return;
+        }
+        runInput = validation.value;
+      }
+
+      const def: TaskRunDefinition = {
+        name: taskName,
+        config: {
+          retries: typeof taskRoute.config.retries === 'number' ? taskRoute.config.retries : 0,
+          timeout: typeof taskRoute.config.timeout === 'number' ? taskRoute.config.timeout : 30000,
+        },
+        handler,
+      };
+      const runOptions = {
+        input: runInput,
+        runId,
+        steps: dispatchSteps,
+        hasPlatform: isPlatformDispatch ? true : undefined,
+        localChildDispatch,
+      };
+
+      // Function runtimes cannot expose the dedicated runtime's in-memory
+      // polling store across invocations. When explicitly enabled, execute
+      // the same task runner inline and return the same terminal envelope as
+      // the generated serverless task entry. Dedicated runtimes keep the
+      // established 202 + job-id contract unless this exact flag is set.
+      if (process.env.VURA_TASK_SYNC === '1') {
+        const runResult = await runTaskOnce(def, runOptions);
+        const envelope = buildTaskEnvelope(taskName, runResult);
+        nodeRes.writeHead(envelope.ok ? 200 : 500, { 'content-type': 'application/json' });
+        nodeRes.end(JSON.stringify(envelope));
+        return;
+      }
+
+      const jobId = taskStore.nextId();
+      const job: TaskAdminJob = { id: jobId, taskName, status: 'running', startedAt: Date.now() };
+      taskStore.add(job);
+
+      // Kick off in background; return jobId immediately. Input was validated
+      // above (or exempted for cron), so the run uses the resolved value.
+      // Hand on the dispatch's runId and persisted steps for durable
+      // replay; a platform dispatch implies a durable platform (suspend on
+      // waits), otherwise fall back to env detection + local child dispatch.
+      runTaskOnce(def, runOptions).then((runResult) => {
+        job.status = runResult.status;
+        job.result = runResult.result;
+        job.error = runResult.error;
+        job.ok = runResult.status !== 'failed';
+        job.attempts = runResult.attemptRecords;
+        job.suspended = runResult.suspended;
+        job.steps = runResult.steps;
+        job.completedAt = Date.now();
+      }).catch((err) => {
+        console.error(`[vura] task ${taskName} failed unexpectedly:`, err);
+        job.status = 'failed';
+        job.error = 'unexpected error';
+        job.ok = false;
+        job.completedAt = Date.now();
+      });
+
+      nodeRes.writeHead(202, { 'content-type': 'application/json' });
+      nodeRes.end(JSON.stringify({ id: jobId, status: 'running' }));
+      return;
+    }
+
+    // GET /__tasks/:id → job status
+    if (url.pathname.startsWith('/__tasks/') && method === 'GET') {
+      const jobId = url.pathname.slice('/__tasks/'.length);
+      const job = taskStore.results.get(jobId);
+      if (!job) {
+        nodeRes.writeHead(404, { 'content-type': 'application/json' });
+        nodeRes.end(JSON.stringify({ error: `Job not found: ${jobId}` }));
+        return;
+      }
+      nodeRes.writeHead(200, { 'content-type': 'application/json' });
+      nodeRes.end(JSON.stringify(job));
+      return;
+    }
+
+    nodeRes.writeHead(404, { 'content-type': 'application/json' });
+    nodeRes.end(JSON.stringify({ error: 'Not found' }));
+  }
+
   // ── HTTP server ──
   const server = createHttpServer(async (nodeReq, nodeRes) => {
     // First, so every reply below carries them, and anything the app or a
@@ -678,169 +846,8 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
         return;
       }
 
-      // ── Task admin endpoints ──
       if (url.pathname === '/__tasks' || url.pathname.startsWith('/__tasks/')) {
-        const remoteAddr = nodeReq.socket?.remoteAddress ?? '';
-        const normalised = remoteAddr.startsWith('::ffff:') ? remoteAddr.slice(7) : remoteAddr;
-        const webHeaders = new Headers(nodeReq.headers as Record<string, string>);
-        if (!isTaskAdminAuthorized(webHeaders, normalised)) {
-          nodeRes.writeHead(403, { 'content-type': 'application/json' });
-          nodeRes.end(JSON.stringify({ error: 'Forbidden' }));
-          return;
-        }
-
-        const method = (nodeReq.method ?? 'GET').toUpperCase();
-
-        // GET /__tasks → list registered tasks
-        if (url.pathname === '/__tasks' && method === 'GET') {
-          nodeRes.writeHead(200, { 'content-type': 'application/json' });
-          nodeRes.end(JSON.stringify({ tasks: registeredTasks }));
-          return;
-        }
-
-        // POST /__tasks/:name → trigger task immediately
-        if (url.pathname.startsWith('/__tasks/') && method === 'POST') {
-          const taskName = url.pathname.slice('/__tasks/'.length);
-          const taskRoute = taskRoutes.find(
-            (r) => taskNameFromPattern(r.urlPattern) === taskName,
-          );
-          if (!taskRoute) {
-            nodeRes.writeHead(404, { 'content-type': 'application/json' });
-            nodeRes.end(JSON.stringify({ error: `Task not found: ${taskName}` }));
-            return;
-          }
-
-          const handler = taskHandlerOf(taskRoute.module);
-          if (typeof handler !== 'function') {
-            nodeRes.writeHead(400, { 'content-type': 'application/json' });
-            nodeRes.end(JSON.stringify({ error: 'Task must export POST handler' }));
-            return;
-          }
-
-          // The optional JSON body, capped at 64 KB.
-          const bodyResult = await readOptionalJsonBody(nodeReq);
-          if (!bodyResult.ok) {
-            nodeRes.writeHead(bodyResult.status, { 'content-type': 'application/json' });
-            nodeRes.end(JSON.stringify({ error: bodyResult.message }));
-            return;
-          }
-
-          // ── Platform dispatch header protocol ──
-          // The Vura control-plane (cron scheduler + manual-run API) POSTs a
-          // WRAPPER body `{ taskId, input, attempt }` and sets headers:
-          //   X-Vura-Task-Id: <id>  → platform dispatch; the real payload is
-          //                           `body.input`, not the body itself.
-          //   X-Vura-Cron: true     → synthetic input (scheduled runs, and
-          //                           today's platform manual runs); SKIP input
-          //                           validation, exactly like in-process cron.
-          // A raw local/manual trigger (no headers) posts the payload AS the
-          // body and is validated as-is. The upcoming enqueue() path sends
-          // X-Vura-Task-Id with a real user payload at `.input` and IS validated.
-          const isPlatformDispatch = (webHeaders.get('x-vura-task-id') ?? '') !== '';
-          const isPlatformCron = (webHeaders.get('x-vura-cron') ?? '').toLowerCase() === 'true';
-          const wrapper = isPlatformDispatch && bodyResult.value && typeof bodyResult.value === 'object'
-            ? (bodyResult.value as { input?: unknown; runId?: unknown; steps?: unknown })
-            : undefined;
-          const rawPayload = isPlatformDispatch ? wrapper?.input : bodyResult.value;
-          // The platform wrapper also carries `runId` and `steps` for durable
-          // replay. Either may be absent; missing steps mean `{}`.
-          const runId = typeof wrapper?.runId === 'string' ? wrapper.runId : undefined;
-          const dispatchSteps: Record<string, StepRecord> =
-            wrapper?.steps && typeof wrapper.steps === 'object'
-              ? (wrapper.steps as Record<string, StepRecord>)
-              : {};
-
-          // Validate the payload against the task's optional `input`
-          // schema before accepting the run — unless this is a cron/synthetic
-          // dispatch. A failure short-circuits with 400 (no job, no attempts).
-          const inputSchema = (taskRoute.module as Record<string, unknown>).input;
-          let runInput: unknown = rawPayload;
-          if (!isPlatformCron) {
-            const validation = validateTaskInput(rawPayload, inputSchema);
-            if (!validation.ok) {
-              nodeRes.writeHead(validation.status, { 'content-type': 'application/json' });
-              nodeRes.end(JSON.stringify(validation.body));
-              return;
-            }
-            runInput = validation.value;
-          }
-
-          const def: TaskRunDefinition = {
-            name: taskName,
-            config: {
-              retries: typeof taskRoute.config.retries === 'number' ? taskRoute.config.retries : 0,
-              timeout: typeof taskRoute.config.timeout === 'number' ? taskRoute.config.timeout : 30000,
-            },
-            handler,
-          };
-          const runOptions = {
-            input: runInput,
-            runId,
-            steps: dispatchSteps,
-            hasPlatform: isPlatformDispatch ? true : undefined,
-            localChildDispatch,
-          };
-
-          // Function runtimes cannot expose the dedicated runtime's in-memory
-          // polling store across invocations. When explicitly enabled, execute
-          // the same task runner inline and return the same terminal envelope as
-          // the generated serverless task entry. Dedicated runtimes keep the
-          // established 202 + job-id contract unless this exact flag is set.
-          if (process.env.VURA_TASK_SYNC === '1') {
-            const runResult = await runTaskOnce(def, runOptions);
-            const envelope = buildTaskEnvelope(taskName, runResult);
-            nodeRes.writeHead(envelope.ok ? 200 : 500, { 'content-type': 'application/json' });
-            nodeRes.end(JSON.stringify(envelope));
-            return;
-          }
-
-          const jobId = taskStore.nextId();
-          const job: TaskAdminJob = { id: jobId, taskName, status: 'running', startedAt: Date.now() };
-          taskStore.add(job);
-
-          // Kick off in background; return jobId immediately. Input was validated
-          // above (or exempted for cron), so the run uses the resolved value.
-          // Hand on the dispatch's runId and persisted steps for durable
-          // replay; a platform dispatch implies a durable platform (suspend on
-          // waits), otherwise fall back to env detection + local child dispatch.
-          runTaskOnce(def, runOptions).then((runResult) => {
-            job.status = runResult.status;
-            job.result = runResult.result;
-            job.error = runResult.error;
-            job.ok = runResult.status !== 'failed';
-            job.attempts = runResult.attemptRecords;
-            job.suspended = runResult.suspended;
-            job.steps = runResult.steps;
-            job.completedAt = Date.now();
-          }).catch((err) => {
-            console.error(`[vura] task ${taskName} failed unexpectedly:`, err);
-            job.status = 'failed';
-            job.error = 'unexpected error';
-            job.ok = false;
-            job.completedAt = Date.now();
-          });
-
-          nodeRes.writeHead(202, { 'content-type': 'application/json' });
-          nodeRes.end(JSON.stringify({ id: jobId, status: 'running' }));
-          return;
-        }
-
-        // GET /__tasks/:id → job status
-        if (url.pathname.startsWith('/__tasks/') && method === 'GET') {
-          const jobId = url.pathname.slice('/__tasks/'.length);
-          const job = taskStore.results.get(jobId);
-          if (!job) {
-            nodeRes.writeHead(404, { 'content-type': 'application/json' });
-            nodeRes.end(JSON.stringify({ error: `Job not found: ${jobId}` }));
-            return;
-          }
-          nodeRes.writeHead(200, { 'content-type': 'application/json' });
-          nodeRes.end(JSON.stringify(job));
-          return;
-        }
-
-        nodeRes.writeHead(404, { 'content-type': 'application/json' });
-        nodeRes.end(JSON.stringify({ error: 'Not found' }));
+        await serveTaskAdmin(nodeReq, nodeRes, url);
         return;
       }
 
