@@ -400,8 +400,8 @@ async function createProjectContextTarball(projectRoot: string, outputPath: stri
         throw new Error('Refusing deploy dist/package.json unless it is an ordinary file.');
       }
       distMetadata = await readPackageMetadata(stagedDistPackageJson);
-    } catch (error: any) {
-      if (error?.code !== 'ENOENT') throw error;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
     }
 
     const runtimeDependencies = new Set([
@@ -655,8 +655,8 @@ export async function deployToVura(options: DeployToVuraOptions): Promise<Deploy
     });
 
     if (!createRes.ok) {
-      const err = await createRes.json().catch(() => ({ error: { message: 'Upload failed' } }));
-      const message = (err as any).error?.message || 'Upload failed';
+      const err: unknown = await createRes.json().catch(() => null);
+      const message = apiErrorMessage(err) || 'Upload failed';
       throw new Error(presentDeploymentLog(String(message)));
     }
 
@@ -778,4 +778,12 @@ async function pollDeployment(
     `Deployment is still running after about ${timeoutMinutes} minute(s) ` +
     `(${maxPolls} checks). Inspect it with vura deployments.`,
   );
+}
+
+/** `error.message` from a Vura API error body (`{ error: { message } }`), if it has one. */
+function apiErrorMessage(body: unknown): string | undefined {
+  if (typeof body !== 'object' || body === null || !('error' in body)) return undefined;
+  const { error } = body;
+  if (typeof error !== 'object' || error === null || !('message' in error)) return undefined;
+  return typeof error.message === 'string' ? error.message : undefined;
 }

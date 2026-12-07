@@ -22,11 +22,21 @@ import {
   LoaderDataProvider,
   runLoaderChain,
   serializeLoaderPayload,
+  type Loader,
   type LoaderSegment,
 } from './runtime/loader.js';
 import { extractPageConfig, type PageRoute } from './manifest.js';
 import { documentShell, wrapDocument, escapeHtml } from './document.js';
 import type { DocumentOptions } from './document.js';
+import type { PageComponent, PageModuleConfig } from './runtime/pages.js';
+
+/** What the build reads from a page or layout module. */
+export interface StaticPageModule {
+  default?: PageComponent;
+  page?: PageModuleConfig & { props?: Record<string, unknown> };
+  loader?: Loader;
+  getServerData?: LoaderSegment['getServerData'];
+}
 
 export interface PageRenderResult {
   urlPattern: string;
@@ -88,7 +98,7 @@ async function runBuildTimeLoaders(page: PageRoute, segments: LoaderSegment[]) {
  */
 export async function clientLayoutPayload(
   page: PageRoute,
-  layoutModules: ReadonlyArray<Record<string, unknown> | undefined>,
+  layoutModules: ReadonlyArray<StaticPageModule | undefined>,
 ): Promise<string> {
   const segments: LoaderSegment[] = layoutModules.map((layout, i) => ({
     id: `layout:${i}`,
@@ -107,7 +117,7 @@ export async function clientLayoutPayload(
  */
 export async function renderStaticPages(
   pages: PageRoute[],
-  loadModule: (filePath: string) => Promise<any>,
+  loadModule: (filePath: string) => Promise<StaticPageModule>,
   outDir: string,
   options: StaticRenderOptions = {},
 ): Promise<PageRenderResult[]> {
@@ -137,7 +147,7 @@ export async function renderStaticPages(
 
 async function renderOnePage(
   page: PageRoute,
-  loadModule: (filePath: string) => Promise<any>,
+  loadModule: (filePath: string) => Promise<StaticPageModule>,
   outDir: string,
   options: StaticRenderOptions,
 ): Promise<PageRenderResult | null> {
@@ -182,7 +192,7 @@ async function renderOnePage(
       // build. The loader segments are keyed the same way as the server path
       // (`layout:0`, `layout:1`, `page`), which is what lets a hybrid page's
       // browser bundle rebuild the same tree from the serialized payload.
-      const layoutMods: any[] = [];
+      const layoutMods: StaticPageModule[] = [];
       for (const layoutPath of page.layouts ?? []) {
         layoutMods.push(await loadModule(layoutPath));
       }
@@ -201,22 +211,23 @@ async function renderOnePage(
       // h(), not a direct call: a component invoked directly has no component
       // context, so every What hook inside it — including the useContext that
       // useLoaderData is built on — has nothing to read.
-      let vnode: unknown = h(
-        LoaderDataProvider as any,
+      const pageComponent: PageComponent = Component;
+      let vnode = h(
+        LoaderDataProvider,
         { value: pageData },
-        h(Component as any, { ...(pageConfig.props ?? {}), ...legacyProps }),
+        h(pageComponent, { ...(pageConfig.props ?? {}), ...legacyProps }),
       );
       for (let i = layoutMods.length - 1; i >= 0; i--) {
-        const Layout = layoutMods[i]?.default;
+        const Layout: PageComponent | undefined = layoutMods[i]?.default;
         if (typeof Layout === 'function') {
           vnode = h(
-            LoaderDataProvider as any,
+            LoaderDataProvider,
             { value: loaded.data[i] },
-            h(Layout as any, { children: vnode }),
+            h(Layout, { children: vnode }),
           );
         }
       }
-      bodyHtml = renderToString(vnode as any);
+      bodyHtml = renderToString(vnode);
       if (typeof bodyHtml === 'string' && /^\s*&lt;/.test(bodyHtml)) {
         console.warn(
           `  [then] Warning: ${page.filePath} returned an HTML string — it will be escaped and render as literal text. Return JSX / h() nodes instead.`,

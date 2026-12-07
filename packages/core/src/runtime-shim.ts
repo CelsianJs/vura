@@ -30,6 +30,7 @@
  * entry states, and those reasons are about the runtime, not about the list.
  */
 
+import type { PluginBuild } from 'esbuild';
 import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -200,7 +201,7 @@ export function vuraBrowserResolvePlugin(options: { packageDir?: string } = {}) 
     join(packageDir, `client.${coreModuleExt('client', packageDir)}`);
   return {
     name: 'vura-core-browser-resolve',
-    setup(build: any) {
+    setup(build: PluginBuild) {
       build.onResolve({ filter: /^@celsian\/vura-core(\/client)?$/ }, () => ({
         path: clientModule(),
       }));

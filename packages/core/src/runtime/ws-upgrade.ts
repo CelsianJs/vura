@@ -9,7 +9,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { createWSConnection, type WSConnection, type WSHandler } from '@celsian/core';
-import { createHotPeer } from './hot.js';
+import { createHotPeer, type RawWsSocket } from './hot.js';
 import type { ApiRoute } from '../manifest.js';
 import type { CompiledRoute } from '../match.js';
 
@@ -105,12 +105,6 @@ function warnUnnormalizableAllowlistEntries(allowlist: string[]): void {
 
 // ─── Upgrade handler factory ───
 
-/** Minimal raw `ws` socket surface the upgrade handler touches. */
-interface RawWsSocket {
-  send(data: string | ArrayBuffer): void;
-  close(code?: number, reason?: string): void;
-  on(event: string, listener: (...args: any[]) => void): void;
-}
 
 /** The subset of ws.WebSocketServer the upgrade handler needs. */
 interface NoServerWss {
@@ -159,9 +153,9 @@ export interface WsUpgradeHandlerOptions {
    */
   onUnmatched?: 'reject' | 'ignore';
   /** Called with the raw ws socket after accept (prod: drain-set tracking). */
-  onOpen?(ws: unknown): void;
+  onOpen?(ws: RawWsSocket): void;
   /** Called with the raw ws socket on close (prod: drain-set tracking). */
-  onClose?(ws: unknown): void;
+  onClose?(ws: RawWsSocket): void;
 }
 
 export type WsUpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
@@ -172,11 +166,25 @@ export type WsUpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buff
  * single client force large allocations on a public websocket server).
  */
 export function createNoServerWebSocketServer(wsMod: unknown): NoServerWss {
-  const WSS = (wsMod as any).WebSocketServer ?? (wsMod as any).default?.WebSocketServer;
-  if (typeof WSS !== 'function') {
+  const WSS = webSocketServerOf(wsMod) ?? webSocketServerOf(propertyOf(wsMod, 'default'));
+  if (!WSS) {
     throw new Error("could not resolve WebSocketServer from 'ws' — reinstall the ws package");
   }
   return new WSS({ noServer: true, maxPayload: 1 << 20 });
+}
+
+type NoServerWssConstructor = new (options: { noServer: true; maxPayload: number }) => NoServerWss;
+
+function propertyOf(value: unknown, key: string): unknown {
+  return typeof value === 'object' && value !== null && key in value
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/** `ws` exports its server class by name (ESM) or under `default` (CJS interop). */
+function webSocketServerOf(mod: unknown): NoServerWssConstructor | undefined {
+  const ctor = propertyOf(mod, 'WebSocketServer');
+  return typeof ctor === 'function' ? (ctor as NoServerWssConstructor) : undefined;
 }
 
 /**
@@ -309,9 +317,9 @@ export function createWsUpgradeHandler(opts: WsUpgradeHandlerOptions): WsUpgrade
 
         // Call the user's websocket(peer, req) handler
         try {
-          const result = (handler as Function)(peer, hotReq);
-          if (result && typeof (result as any).catch === 'function') {
-            (result as Promise<void>).catch((err: unknown) => {
+          const result: unknown = (handler as Function)(peer, hotReq);
+          if (result instanceof Promise) {
+            result.catch((err: unknown) => {
               console.error('[vura] websocket handler error:', err);
             });
           }

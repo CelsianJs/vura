@@ -30,11 +30,11 @@ import {
   type RouteDefinition,
   type RouteMatchContext,
 } from 'what-framework/server';
-import { h } from 'what-framework';
+import { h, type Component, type VNode, type VNodeChild } from 'what-framework';
 // document.js, not static-render.js: this module is bundled into the
 // Cloudflare Worker and the Lambda pages function, and static-render.js
 // imports node:fs/promises at module scope, which does not resolve there.
-import { wrapDocument, documentShell } from '../document.js';
+import { wrapDocument, documentShell, type DocumentOptions } from '../document.js';
 import { buildVuraCacheTagHeader } from './cache-tags.js';
 import { compilePageRoutes, matchPageRoute } from '../match.js';
 import {
@@ -55,14 +55,23 @@ import type { PageRoute } from '../manifest.js';
  * A PageRoute extended with the loaded module and optional layout modules,
  * needed at request time.
  */
+/** A page or layout module's default export. */
+export type PageComponent = Component<Record<string, unknown>>;
+
+/** The `export const page` fields the runtime reads at request time. */
+export interface PageModuleConfig extends Partial<Pick<DocumentOptions, 'title' | 'meta' | 'styles' | 'scripts' | 'head'>> {
+  streaming?: boolean;
+  [key: string]: unknown;
+}
+
 export interface RuntimePage extends PageRoute {
   module: {
-    default: (props: any) => unknown;
+    default: PageComponent;
     /** RFC 0001 server-side data fetching. Supersedes getServerData. */
     loader?: Loader;
     /** @deprecated Use `loader`. Kept working; its result is still spread into props. */
-    getServerData?: (ctx: any) => Promise<any> | any;
-    page?: Record<string, any>;
+    getServerData?: LoaderSegment['getServerData'];
+    page?: PageModuleConfig;
   };
   /**
    * Loaded layout module objects, outermost first.
@@ -70,7 +79,7 @@ export interface RuntimePage extends PageRoute {
    * The server entry MUST load those paths (PageRoute.layouts) into actual
    * modules and populate this field (layoutModules) before calling buildWhatRoutes.
    */
-  layoutModules?: Array<{ default: (props: any) => unknown; loader?: Loader }>;
+  layoutModules?: Array<{ default: PageComponent; loader?: Loader }>;
 }
 
 /**
@@ -213,7 +222,7 @@ async function prepareRender(
   path: string,
   request: Request,
   onRequestRead?: () => void,
-): Promise<{ vnode: unknown; pageConfig: Record<string, any>; byId: Record<string, unknown>; page: RuntimePage }> {
+): Promise<{ vnode: VNode<{ value: unknown; children?: VNodeChild }>; pageConfig: PageModuleConfig; byId: Record<string, unknown>; page: RuntimePage }> {
   const p = route.vura;
   const mod = p.module;
   const pageConfig = mod.page ?? {};
@@ -241,18 +250,18 @@ async function prepareRender(
       ? (pageData as Record<string, unknown>)
       : {};
 
-  let vnode: unknown = h(
-    LoaderDataProvider as any,
+  let vnode = h(
+    LoaderDataProvider,
     { value: pageData },
-    h(mod.default as any, { ...legacyProps, params }),
+    h(mod.default, { ...legacyProps, params }),
   );
   for (let i = layouts.length - 1; i >= 0; i--) {
     const Layout = layouts[i]!.default;
     if (typeof Layout === 'function') {
       vnode = h(
-        LoaderDataProvider as any,
+        LoaderDataProvider,
         { value: data[i] },
-        h(Layout as any, { children: vnode, params }),
+        h(Layout, { children: vnode, params }),
       );
     }
   }
@@ -361,7 +370,7 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
         };
         try {
           if (!write(open)) return;
-          for await (const chunk of renderToStream(vnode as any)) {
+          for await (const chunk of renderToStream(vnode)) {
             if (chunk && !write(String(chunk))) return;
           }
           write(close);
@@ -424,7 +433,7 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
       );
 
       // Produce full HTML document
-      const html = wrapDocument(renderToString(vnode as any), {
+      const html = wrapDocument(renderToString(vnode), {
         title: pageConfig.title ?? 'Vura App',
         meta: pageConfig.meta ?? [],
         styles: pageConfig.styles ?? [],

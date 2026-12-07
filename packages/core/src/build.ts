@@ -23,6 +23,7 @@
  * serverless/adapter invocation paths.
  */
 
+import type { PluginBuild } from 'esbuild';
 import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, dirname, extname, relative, sep } from 'node:path';
@@ -47,8 +48,8 @@ function coreModuleFile(moduleName: string): string {
 function vuraCoreSelfResolvePlugin() {
   return {
     name: 'vura-core-self-resolve',
-    setup(build: any) {
-      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, (args: any) => ({
+    setup(build: PluginBuild) {
+      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
         path: coreModuleFile('jsx-runtime'),
       }));
       // The browser-safe subpath resolves to the real module: it has no Node

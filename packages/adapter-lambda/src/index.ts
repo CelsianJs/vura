@@ -5,6 +5,7 @@
  * Produces a SAM template, per-function handler files, and samconfig.toml.
  */
 
+import type { PluginBuild } from 'esbuild';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -52,7 +53,7 @@ function coreModuleExt(moduleName: string): string {
 function vuraCoreRuntimeShimPlugin() {
   return {
     name: 'vura-core-runtime-shim',
-    setup(build: any) {
+    setup(build: PluginBuild) {
       build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
         path: join(CORE_PACKAGE_DIR, `jsx-runtime.${coreModuleExt('jsx-runtime')}`),
       }));
