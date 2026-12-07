@@ -496,20 +496,20 @@ export async function startStandaloneServer(
       logger.requestEnd(reqCtx, res.statusCode);
     });
 
-    // CORS headers are opt-in for dev mode; no wildcard CORS by default.
+    // CORS headers are opt-in for dev mode; no wildcard CORS by default. With
+    // them on, dev answers every preflight itself. Without them, OPTIONS takes
+    // the production server's path, so a route's own OPTIONS export runs.
     const corsOrigin = process.env.THEN_CORS_ORIGIN;
     if (corsOrigin) {
       res.setHeader('Access-Control-Allow-Origin', corsOrigin);
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
       res.setHeader('Access-Control-Max-Age', '86400');
-    }
-
-    // Handle CORS preflight
-    if (method === 'OPTIONS') {
-      res.writeHead(204);
-      res.end();
-      return;
+      if (method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
     }
 
     // ── Middleware ──
