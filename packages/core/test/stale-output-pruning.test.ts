@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, afterAll } from 'vitest';
-import { build } from '../src/build.js';
+import { build, pruneStaleOutputs } from '../src/build.js';
 import { buildManifest } from '../src/manifest.js';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -138,4 +138,22 @@ describe('a rebuild reconciles dist with the sources that still exist', () => {
       expect(existsSync(path), `${path} should survive a failed build`).toBe(true);
     }
   }, 120_000);
+});
+
+describe('pruneStaleOutputs only skips a path that is not there', () => {
+  const errno = (code: string) => Object.assign(new Error(code), { code });
+  const failingReaddir = (code: string) => ({
+    readdir: async () => { throw errno(code); },
+    rm: async () => {},
+  });
+
+  it('answers 0 for a missing output directory', async () => {
+    await expect(pruneStaleOutputs('/nowhere', new Set(), failingReaddir('ENOENT'))).resolves.toBe(0);
+    await expect(pruneStaleOutputs('/nowhere', new Set(), failingReaddir('ENOTDIR'))).resolves.toBe(0);
+  });
+
+  it('throws when the output directory cannot be read', async () => {
+    // A dist the build cannot list would otherwise keep every stale file and report a clean prune.
+    await expect(pruneStaleOutputs('/dist', new Set(), failingReaddir('EACCES'))).rejects.toThrow('EACCES');
+  });
 });

@@ -3,6 +3,7 @@ import { lstatSync, readdirSync, watch, type FSWatcher } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join, sep } from 'node:path';
+import { isMissingPath } from './shared.js';
 
 const CLIENT_PATH = '/__vura/dev/reload.js';
 const EVENTS_PATH = '/__vura/dev/events';
@@ -112,13 +113,13 @@ export async function sourceSnapshot(root: string, hooksFiles: readonly string[]
       hash.update(path).update('\0').update(contents).update('\0');
       files.set(path, createHash('sha256').update(contents).digest('hex'));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      if (!isMissingPath(err)) throw err;
     }
   }
   async function visit(path: string) {
     let entries;
     try { entries = await readdir(join(root, path), { withFileTypes: true }); }
-    catch (err) { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return; throw err; }
+    catch (err) { if (isMissingPath(err)) return; throw err; }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const next = `${path}/${entry.name}`;
@@ -127,7 +128,8 @@ export async function sourceSnapshot(root: string, hooksFiles: readonly string[]
     }
   }
   await visit('src');
-  for (const file of hooksFiles) await addFile(file);
+  // A hooks file under src/ is already in the walk.
+  for (const file of hooksFiles) if (!files.has(file)) await addFile(file);
   return { fingerprint: hash.digest('hex'), files };
 }
 

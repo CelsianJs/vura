@@ -380,9 +380,11 @@ describe('vura admin routes, one request each', () => {
       expect(page.body).toBe(renderDashboardHtml(admin.token));
       expect(page.body).toContain(admin.token);
     }
-    const other = await send('GET', '/elsewhere', { token: false });
-    expect(other.status).toBe(404);
-    expect(JSON.parse(other.body)).toEqual({ error: 'Not found' });
+    for (const path of ['/elsewhere', '/adminfoo']) {
+      const other = await send('GET', path, { token: false });
+      expect(other.status, path).toBe(404);
+      expect(JSON.parse(other.body), path).toEqual({ error: 'Not found' });
+    }
   }, 30_000);
 
   it('reports the project and its build output', async () => {
@@ -489,7 +491,7 @@ describe('vura admin routes, one request each', () => {
       ['{nope', 400, { error: 'Invalid JSON body' }],
       [JSON.stringify({ file: '../escape', content: 'A=1' }), 400, { error: 'Invalid file' }],
       [JSON.stringify({ file: '.env', content: 5 }), 400, { error: 'Invalid env content' }],
-      ['null', 400, { error: 'Failed to save env file' }],
+      ['null', 400, { error: 'Invalid file' }],
     ];
     for (const [body, status, json] of cases) {
       const res = await save(body);
@@ -505,6 +507,22 @@ describe('vura admin routes, one request each', () => {
     expect(JSON.parse(ok.body)).toEqual({ ok: true });
     expect(readFileSync(join(root, '.env.local'), 'utf8')).toBe('LOCAL=changed\n');
     writeFileSync(join(root, '.env.local'), 'LOCAL=yes\n');
+  }, 30_000);
+
+  it('answers 500 naming the error when the env file cannot be written', async () => {
+    // A directory where `.env` should be: the request is valid, the write is not.
+    const envPath = join(root, '.env');
+    const saved = readFileSync(envPath, 'utf8');
+    rmSync(envPath);
+    mkdirSync(envPath);
+    try {
+      const res = await send('POST', '/__admin/api/env', { body: JSON.stringify({ file: '.env', content: 'A=1\n' }) });
+      expect(res.status).toBe(500);
+      expect(JSON.parse(res.body).error).toContain('EISDIR');
+    } finally {
+      rmSync(envPath, { recursive: true });
+      writeFileSync(envPath, saved);
+    }
   }, 30_000);
 
   it('refuses an env body over the limit with 413 and writes nothing', async () => {
