@@ -193,6 +193,41 @@ process.stdout.write(JSON.stringify(await mod.handler(${JSON.stringify(event)}, 
     }
   });
 
+  it('answers each asset extension with its own content type, base64 for binary ones', async () => {
+    // The pages function keeps its own MIME table rather than core's
+    // getMimeType, which answers .js as application/javascript with no
+    // charset and knows no .map or .webmanifest. Swapping one for the other
+    // changes these answers.
+    const expected: Record<string, string> = {
+      html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
+      css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8', map: 'application/json; charset=utf-8',
+      svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+      avif: 'image/avif', ico: 'image/x-icon', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf',
+      txt: 'text/plain; charset=utf-8', xml: 'application/xml; charset=utf-8', webmanifest: 'application/manifest+json',
+      pdf: 'application/pdf', PNG: 'image/png', bin: 'application/octet-stream',
+    };
+    const { root, ctx } = scaffold();
+    try {
+      for (const ext of Object.keys(expected)) writeFileSync(join(root, 'dist', 'static', `f.${ext}`), 'é');
+      await lambdaAdapter().buildEnd(ctx);
+      const handlerPath = join(root, 'dist', 'lambda', '__pages', 'index.js');
+      const events = Object.keys(expected).map((ext) => apiGatewayEvent(`/f.${ext}`));
+      const results = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `const mod = await import(${JSON.stringify(pathToFileURL(handlerPath).href)});
+const out = [];
+for (const event of ${JSON.stringify(events)}) out.push(await mod.handler(event));
+process.stdout.write(JSON.stringify(out));`], { encoding: 'utf8' }));
+      const actual = Object.fromEntries(Object.keys(expected).map((ext, i) => [ext, results[i].headers['content-type']]));
+      expect(actual).toEqual(expected);
+      for (const [i, ext] of Object.keys(expected).entries()) {
+        const binary = !/^(text\/|application\/(json|xml|manifest\+json))/.test(expected[ext]!);
+        expect(results[i].isBase64Encoded, ext).toBe(binary);
+        expect(results[i].body, ext).toBe(binary ? Buffer.from('é').toString('base64') : 'é');
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('serves prerendered pages and client bundles from its own asset copy', async () => {
     const { root, ctx } = scaffold();
     try {

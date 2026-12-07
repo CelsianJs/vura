@@ -810,6 +810,9 @@ const HASHED_CLIENT_BUNDLE = ${HASHED_CLIENT_BUNDLE};
 
 const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>';
 
+// Not core's getMimeType table: that one is public and is what the Node server
+// sends, and it answers .js as application/javascript with no charset and has
+// no .map or .webmanifest, so sharing it would change what one target serves.
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
