@@ -33,7 +33,7 @@ import { checkBodyLimit, checkPublicCacheControl, type ThenConfig, type AdapterB
 import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
-import { ON_RESPONSE_RUNNER_SOURCE } from './hooks.js';
+import { HOOK_HELPERS_SOURCE } from './hooks.js';
 import { VALIDATE_REQUEST_SOURCE } from './validation.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 
@@ -390,33 +390,9 @@ function routeParams(pathname) {
   }
   return cursor === actual.length ? params : {};
 }
-function normalizeHooks(hooks) {
-  if (!hooks) return undefined;
-  const list = (value) => value ? (Array.isArray(value) ? value : [value]) : [];
-  return { onRequest: list(hooks.onRequest), onError: list(hooks.onError), onResponse: list(hooks.onResponse) };
-}
-
-function mergeHooks(globalHooks, routeHooks) {
-  const merged = (name) => [...(globalHooks?.[name] || []), ...(routeHooks?.[name] || [])];
-  return { onRequest: merged('onRequest'), onError: merged('onError'), onResponse: merged('onResponse') };
-}
-
 ${VALIDATE_REQUEST_SOURCE}
 
-async function runHooks(hooks, ...args) {
-  for (const hook of hooks || []) await hook(...args);
-}
-
-${ON_RESPONSE_RUNNER_SOURCE}
-
-async function runOnError(error, req, reply, hooks) {
-  let handled = false;
-  for (const hook of hooks || []) {
-    try { await hook(error, req, reply); handled = true; }
-    catch (hookError) { error = hookError; }
-  }
-  return { handled, error };
-}
+${HOOK_HELPERS_SOURCE}
 
 const globalHooks = normalizeHooks(globalHooksMod);
 // The module itself, not \`${varName}.onError\` and friends: a route exports any
