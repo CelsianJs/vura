@@ -63,6 +63,24 @@ describe('vura.config.ts', () => {
     expect(readdirSync(root).sort()).toEqual(['alternate', 'package.json', 'settings.ts', 'vura.config.ts']);
   });
 
+  it('keeps the workspace selected by a Node preload across loader startup', () => {
+    const root = project({
+      'workspace.cjs': "if (require('node:worker_threads').isMainThread) process.chdir('app');",
+      'app/vura.config.ts': 'const cfg: object = {}; export default cfg;',
+      'app/src/pages/configured.tsx': "export default function Page() { return 'configured page'; }",
+      'app/app/vura.config.ts': 'const cfg: object = {}; export default cfg;',
+      'app/app/src/pages/wrong.tsx': 'export default function Page() { return null; }',
+    });
+    const flags = ['--require', join(root, 'workspace.cjs')];
+    const manifest = cli(root, ['manifest', '--json'], flags);
+    expect(manifest.status, manifest.stderr).toBe(0);
+    expect(JSON.parse(manifest.stdout).pages.map((page: { urlPattern: string }) => page.urlPattern)).toEqual(['/configured']);
+    const build = cli(root, ['build'], flags);
+    expect(build.status, build.stderr).toBe(0);
+    expect(existsSync(join(root, 'app/dist/static/configured/index.html'))).toBe(true);
+    expect(existsSync(join(root, 'app/app/dist'))).toBe(false);
+  });
+
   it('stops on a config that throws and returns a JSON diagnostic for scripts', () => {
     const root = project({ 'vura.config.ts': "throw new Error('config exploded');\nexport default {};\n" });
     const run = cli(root, ['manifest', '--json']);

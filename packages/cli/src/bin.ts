@@ -17,7 +17,6 @@ import * as nodeModule from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { printJsonError } from './command-error.js';
 import { CONFIG_FILES, CONFIG_STARTUP_LOADER_FLAG } from './config-files.js';
-import { run } from './index.js';
 
 function needsStartupLoader(args: string[]): boolean {
   if (typeof nodeModule.register === 'function' || process.features.typescript || process.execArgv.includes(CONFIG_STARTUP_LOADER_FLAG)) return false;
@@ -32,13 +31,23 @@ function needsStartupLoader(args: string[]): boolean {
 }
 
 async function runCli(args: string[]): Promise<void> {
-  if (!needsStartupLoader(args)) return run(args);
+  if (process.execArgv.includes(CONFIG_STARTUP_LOADER_FLAG) && args[0] === '--vura-loader-cwd') {
+    // Node ran user preloads again during restart. Restore the project they
+    // selected on the first launch before importing the command modules.
+    process.chdir(args[1]!);
+    args.splice(0, 2);
+    process.argv.splice(2, 2);
+  }
+  if (!needsStartupLoader(args)) {
+    const { run } = await import('./index.js');
+    return run(args);
+  }
 
   // Node 20.0–20.5 only install ESM loaders at startup. Run the whole command
   // with the loader so adapter callbacks share the same module graph.
   const warningFilter = fileURLToPath(new URL('./config-loader-warning.cjs', import.meta.url));
   const child = spawn(process.execPath, [
-    ...process.execArgv, '--require', warningFilter, CONFIG_STARTUP_LOADER_FLAG, ...process.argv.slice(1),
+    ...process.execArgv, '--require', warningFilter, CONFIG_STARTUP_LOADER_FLAG, process.argv[1]!, '--vura-loader-cwd', process.cwd(), ...args,
   ], { stdio: 'inherit' });
   const forwardInterrupt = () => child.kill('SIGINT');
   const forwardTermination = () => child.kill('SIGTERM');
