@@ -6,6 +6,8 @@
  * manifest as JSON alone.
  */
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { buildManifest } from '@celsian/vura-core';
 import { loadConfig } from '../config-loader.js';
 import { plural } from '../plural.js';
@@ -13,16 +15,23 @@ import { plural } from '../plural.js';
 export async function manifestCommand(args: string[]): Promise<void> {
   const projectRoot = process.cwd();
   const config = await loadConfig(projectRoot);
+  const root = config.root ?? projectRoot;
+
+  // An empty manifest from the wrong folder looks like a project with no
+  // routes. Say so on stderr, which leaves `--json` output parseable.
+  if (!existsSync(join(root, 'src'))) {
+    console.error(`  No src/ folder in ${root}. Vura reads routes from src/api/ and src/pages/; run this in the project's root.`);
+  }
 
   // `--json` prints the manifest and nothing else, so it can be piped.
   if (args.includes('--json')) {
-    console.log(JSON.stringify(await buildManifest(config.root ?? projectRoot), null, 2));
+    console.log(JSON.stringify(await buildManifest(root), null, 2));
     return;
   }
 
   console.log('\n  Scanning routes...\n');
 
-  const manifest = await buildManifest(config.root ?? projectRoot);
+  const manifest = await buildManifest(root);
 
   // API routes
   if (manifest.api.length > 0) {
