@@ -13,7 +13,7 @@
  *   - Integration with Vura Logger
  */
 
-import type { ThenRequest, ThenReply } from './handler.js';
+import type { VuraRequest, VuraReply } from './handler.js';
 import type { Logger, ChildLogger } from './logger.js';
 import { isHttpError } from './errors.js';
 
@@ -25,8 +25,8 @@ import { isHttpError } from './errors.js';
  * Returning a non-undefined value short-circuits the handler.
  */
 export type OnRequestHook = (
-  req: ThenRequest,
-  reply: ThenReply,
+  req: VuraRequest,
+  reply: VuraReply,
 ) => void | Promise<void>;
 
 /**
@@ -37,8 +37,8 @@ export type OnRequestHook = (
  */
 export type OnErrorHook = (
   error: Error,
-  req: ThenRequest,
-  reply: ThenReply,
+  req: VuraRequest,
+  reply: VuraReply,
 ) => void | unknown | Promise<void | unknown>;
 
 /**
@@ -47,8 +47,8 @@ export type OnErrorHook = (
  * Errors in response hooks are logged but do not affect the client.
  */
 export type OnResponseHook = (
-  req: ThenRequest,
-  reply: ThenReply,
+  req: VuraRequest,
+  reply: VuraReply,
   responseInfo: ResponseInfo,
 ) => void | Promise<void>;
 
@@ -122,8 +122,8 @@ export class HookRegistry {
    * If any hook throws, execution stops and the error propagates.
    */
   async runOnRequest(
-    req: ThenRequest,
-    reply: ThenReply,
+    req: VuraRequest,
+    reply: VuraReply,
     routeHooks?: OnRequestHook[],
   ): Promise<void> {
     // Global hooks first
@@ -145,8 +145,8 @@ export class HookRegistry {
    */
   async runOnError(
     error: Error,
-    req: ThenRequest,
-    reply: ThenReply,
+    req: VuraRequest,
+    reply: VuraReply,
     routeHooks?: OnErrorHook[],
   ): Promise<{ handled: boolean; result?: unknown }> {
     const allHooks = [...this.errorHooks, ...(routeHooks ?? [])];
@@ -183,8 +183,8 @@ export class HookRegistry {
    * affect the response that was already sent.
    */
   async runOnResponse(
-    req: ThenRequest,
-    reply: ThenReply,
+    req: VuraRequest,
+    reply: VuraReply,
     info: ResponseInfo,
     routeHooks?: OnResponseHook[],
   ): Promise<void> {
@@ -273,8 +273,8 @@ export function setDefaultHookRegistry(registry: HookRegistry): void {
  */
 export async function executeWithHooks(
   registry: HookRegistry,
-  req: ThenRequest,
-  reply: ThenReply,
+  req: VuraRequest,
+  reply: VuraReply,
   handler: () => unknown | Promise<unknown>,
   routeHooks?: RouteHooks,
 ): Promise<{ statusCode: number; hadError: boolean; result?: unknown }> {

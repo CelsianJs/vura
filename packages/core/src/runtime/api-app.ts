@@ -2,7 +2,7 @@
  * Vura runtime — CelsianApp-backed API application factory.
  *
  * Creates a CelsianApp from a Vura route manifest, wiring up:
- *   - Per-method handlers with the ThenRequest compat shim
+ *   - Per-method handlers with the VuraRequest compat shim
  *   - Global lifecycle hooks (onRequest / onError / onResponse)
  *   - The /__vura/revalidate webhook for ISR cache invalidation
  *
@@ -244,7 +244,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
       const handler = route.module[method];
       if (typeof handler !== 'function') continue;
 
-      // Wrap handler: apply ThenRequest compat shim so req.body aliases parsedBody
+      // Wrap handler: apply the VuraRequest compat shim so req.body aliases parsedBody
       const wrapped = (req: CelsianRequest, reply: CelsianReply) =>
         (handler as (r: unknown, rp: unknown) => unknown)(applyThenCompat(req), reply);
 

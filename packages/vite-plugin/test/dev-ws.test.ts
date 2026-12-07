@@ -1,7 +1,7 @@
 /**
  * v0.4.x backlog Task 4 — WebSocket upgrades in `vura dev` (Vite path).
  *
- * Boots a REAL Vite dev server with thenPlugin on an ephemeral port against a
+ * Boots a REAL Vite dev server with vuraPlugin on an ephemeral port against a
  * fixture project containing an echo hot route, then verifies:
  *
  *   1. ws client connects to the hot route, sends 'hi', receives 'echo:hi'.
@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import WebSocket from 'ws';
-import { thenPlugin } from '../src/index.js';
+import { vuraPlugin } from '../src/index.js';
 
 const ECHO_V1 = `export const route = { kind: 'hot' };
 export function websocket(peer: any) {
@@ -68,7 +68,7 @@ beforeAll(async () => {
     configFile: false,
     logLevel: 'silent',
     server: { port: 0, host: '127.0.0.1' },
-    plugins: [thenPlugin({ root })],
+    plugins: [vuraPlugin({ root })],
   });
   await server.listen();
   const addr = server.httpServer!.address() as { port: number };

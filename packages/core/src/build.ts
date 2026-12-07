@@ -29,12 +29,14 @@ import { existsSync } from 'node:fs';
 import { join, dirname, extname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RouteManifest, ApiRoute, PageRoute } from './manifest.js';
-import { checkBodyLimit, checkPublicCacheControl, type ThenConfig, type AdapterBuildContext } from './config.js';
+import { checkBodyLimit, checkPublicCacheControl, type VuraConfig, type AdapterBuildContext } from './config.js';
 import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
 import { HOOK_HELPERS_SOURCE } from './hooks.js';
 import { VALIDATE_REQUEST_SOURCE } from './validation.js';
+import { PARSE_BODY_SOURCE } from './body-parser.js';
+import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 
 
@@ -364,13 +366,7 @@ export function generateFunctionEntry(route: ApiRoute, projectRoot: string, glob
 ${globalHooksFile ? "import * as globalHooksMod from './hooks.js';" : 'const globalHooksMod = {};'}
 ${securityHeadersSource(resolveSecurityHeaders(checkSecurityConfig(security, 'vura.config security')))}
 const handlers = { ${route.methods.map(m => `${m}: ${varName}.${m}`).join(', ')} };
-function parseBody(request) {
-  const ct = request.headers.get('content-type') || '';
-  if (!request.body) return Promise.resolve(null);
-  if (ct.includes('application/json')) return request.json().catch(() => null);
-  if (ct.includes('application/x-www-form-urlencoded')) return request.text().then(t => Object.fromEntries(new URLSearchParams(t)));
-  return request.text();
-}
+${PARSE_BODY_SOURCE}
 function routeParams(pathname) {
   const expected = ${JSON.stringify(route.urlPattern)}.split('/').filter(Boolean);
   const actual = pathname.split('/').filter(Boolean);
@@ -506,8 +502,7 @@ export function generateTaskEntry(route: ApiRoute, projectRoot: string, security
   const varName = routeToVarName(route);
   const timeoutMs = (route.config.timeout as number) || 30000;
   const retries = typeof route.config.retries === 'number' ? route.config.retries : 0;
-  // Dot-form task name — must match the hot server + platform (deriveTaskName).
-  const taskName = route.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.');
+  const taskName = taskNameFromPattern(route.urlPattern);
 
   return `import * as ${varName} from './route.js';
 import { runTaskOnce, buildTaskEnvelope } from '@celsian/vura-core';
@@ -663,7 +658,7 @@ export interface BuildResult {
  */
 export async function build(
   manifest: RouteManifest,
-  config: ThenConfig,
+  config: VuraConfig,
   projectRoot: string,
 ): Promise<BuildResult> {
   // Refuse invalid/unsupported artifacts before mkdir, writes, source bundling,
@@ -720,7 +715,7 @@ export async function build(
   // 1. Generate server entry (with global hooks detection)
   const globalHooksFile = findGlobalHooksFile(projectRoot);
   if (globalHooksFile) {
-    console.log(`  [then] Global hooks file found: ${globalHooksFile}`);
+    console.log(`  [vura] Global hooks file found: ${globalHooksFile}`);
   }
   const serverEntryCode = generateServerEntry(manifest, projectRoot, globalHooksFile, config.cache, config.api?.bodyLimit, config.security, config.static?.publicCacheControl);
   // Write thin source for inspection, then esbuild-bundle it into entry.js

@@ -28,9 +28,12 @@ import {
   securityHeadersSource,
   HOOK_HELPERS_SOURCE,
   VALIDATE_REQUEST_SOURCE,
+  PARSE_BODY_SOURCE,
   HASHED_CLIENT_BUNDLE,
+  IMMUTABLE_CACHE_CONTROL,
+  REVALIDATE_CACHE_CONTROL,
 } from '@celsian/vura-core';
-import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
+import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { ApiRoute, HttpMethod, PageRoute } from '@celsian/vura-core';
 
 
@@ -296,7 +299,6 @@ const EVENT_CONVERSION_SOURCE = `function eventToRequest(event) {
 // the Response constructor sets one for every string body.
 function isBinaryContentType(ct) {
   const type = (ct || '').split(';')[0].trim().toLowerCase();
-  if (!type || type.startsWith('image/')) return true;
   return !(type.startsWith('text/') || ${TEXT_APPLICATION_TYPE}.test(type));
 }
 
@@ -378,6 +380,15 @@ interface SamFunction {
  */
 function toApiGatewayPath(urlPattern: string): string {
   return urlPattern.replace(/:(\w+)/g, '{$1}').replace(/\*(\w+)/g, '{$1+}');
+}
+
+/** A route's function directory name under dist/lambda, before its method or `task_` prefix. */
+function toRouteDirName(route: ApiRoute): string {
+  return route.urlPattern
+    .replace(/^\//, '')
+    .replace(/[/:*]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/_$/, '');
 }
 
 /**
@@ -505,10 +516,8 @@ ${corsHeaders}` : '';
     }
   }
 
-  // The pages function. It was missing entirely: a build with four pages
-  // produced a template with none of them, so `/` and every other page path was
-  // an unmapped route and API Gateway answered 403 "Missing Authentication
-  // Token" — a build that exited 0 and served no site.
+  // The pages function. Without it every page path is an unmapped route, which
+  // API Gateway answers with 403 "Missing Authentication Token".
   //
   // Two kinds of route are emitted, and both are needed:
   //
@@ -622,22 +631,13 @@ ${securityHeadersSource(resolveSecurityHeaders(security))}
 
 ${EVENT_CONVERSION_SOURCE}
 
-function parseBody(request) {
-  const ct = (request.headers && request.headers.get ? request.headers.get('content-type') : '') || '';
-  if (!request.body) return Promise.resolve(null);
-  if (ct.includes('application/json')) return request.json().catch(() => null);
-  if (ct.includes('application/x-www-form-urlencoded')) return request.text().then(t => Object.fromEntries(new URLSearchParams(t)));
-  return request.text();
-}
+${PARSE_BODY_SOURCE}
 
-// The hot server and core's dist/functions/ entry both hand a hook a request
-// whose headers answer .get(); these two adapters hand it a plain lowercased
-// object, so the auth snippet the hooks reference prints —
-// req.headers.get('authorization') — threw here. A hooks file is written once
-// and deployed to every target, so the accessor is added rather than the object
-// replaced: .get/.has are non-enumerable, so Object.keys, spread and
-// JSON.stringify over req.headers are unchanged and existing
-// req.headers['x-thing'] reads keep working.
+// req.headers is a plain lowercased object here, while the hot server and
+// core's dist/functions/ entry hand hooks a Headers. Adding non-enumerable
+// .get/.has lets one hooks file (req.headers.get('authorization')) run on every
+// target, and leaves Object.keys, spread, JSON.stringify and
+// req.headers['x-thing'] reads unchanged.
 function withHeaderAccessors(headers) {
   const read = (name) => {
     const value = headers[String(name).toLowerCase()];
@@ -728,12 +728,8 @@ async function handleEvent(event, context) {
   let hadError = false;
   try {
     await runHooks(lifecycleHooks.onRequest, req, reply);
-    // Validation moved behind the onRequest hooks and inside the try, which is
-    // where the generated dist/functions/ entry has always had it. It was in
-    // front, and returning early: an unauthenticated caller got the route's 400
-    // schema report instead of the hooks file's 401, and onResponse —
-    // documented as running once per request whatever the outcome — never saw a
-    // rejected request at all.
+    // Validation runs after the onRequest hooks and inside the try: a hook's
+    // 401 wins over the route's 400, and onResponse sees a rejected request.
     if (routeSchema && responseBody === null) {
       const validationError = validateRequest(req, routeSchema);
       if (validationError) {
@@ -742,9 +738,7 @@ async function handleEvent(event, context) {
       }
     }
     // A hook that answered (reply.json/send/redirect) short-circuits the
-    // handler. Without this the handler still ran behind a hook's 401: the
-    // caller saw the 401, and the handler had already charged the API call,
-    // written the row, or read the record it was being denied.
+    // handler, so a denied request never reaches it.
     if (responseBody === null) result = await handlerFn(req, reply);
   } catch (err) {
     hadError = true;
@@ -904,7 +898,7 @@ async function handleEvent(event) {
         statusCode: 200,
         headers: {
           'content-type': contentType,
-          'cache-control': HASHED_CLIENT_BUNDLE.test(pathname) ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate',
+          'cache-control': HASHED_CLIENT_BUNDLE.test(pathname) ? ${JSON.stringify(IMMUTABLE_CACHE_CONTROL)} : ${JSON.stringify(REVALIDATE_CACHE_CONTROL)},
         },
         body: method === 'HEAD' ? '' : (binary ? bytes.toString('base64') : bytes.toString('utf8')),
         isBase64Encoded: method !== 'HEAD' && binary,
@@ -959,7 +953,7 @@ async function handleEvent(event) {
  * });
  * ```
  */
-export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
+export function lambdaAdapter(options: LambdaAdapterOptions = {}): VuraAdapter {
   const region = options.region ?? 'us-east-1';
   const memory = options.memory ?? 256;
   const timeout = options.timeout ?? 30;
@@ -1000,11 +994,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
       const emitted = new Set<string>();
 
       for (const route of serverlessRoutes) {
-        const routeDirName = route.urlPattern
-          .replace(/^\//, '')
-          .replace(/[/:*]/g, '_')
-          .replace(/_+/g, '_')
-          .replace(/_$/, '');
+        const routeDirName = toRouteDirName(route);
 
         for (const method of route.methods) {
           const funcName = toLogicalId(route, method);
@@ -1046,11 +1036,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
         const schedule = route.config.schedule as string | undefined;
         if (!schedule) continue;
 
-        const routeDirName = 'task_' + route.urlPattern
-          .replace(/^\//, '')
-          .replace(/[/:*]/g, '_')
-          .replace(/_+/g, '_')
-          .replace(/_$/, '');
+        const routeDirName = 'task_' + toRouteDirName(route);
 
         const funcDir = join(lambdaDir, routeDirName);
         await mkdir(funcDir, { recursive: true });
@@ -1080,8 +1066,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
       }
 
       // Pages. Prerendered HTML and client bundles come from dist/static and
-      // dist/public; server-mode pages render inside the function. Both were
-      // dropped entirely until now.
+      // dist/public; server-mode pages render inside the function.
       const pageFunctionEmitted = await emitPagesFunction(ctx, lambdaDir, emitted);
 
       // Write SAM template (with cron schedules for task routes)
@@ -1337,7 +1322,6 @@ function cronToAWSCron(expr: string): string {
 /** Same rule as the generated copy in EVENT_CONVERSION_SOURCE. */
 function isBinaryContentType(contentType: string): boolean {
   const type = contentType.split(';')[0]!.trim().toLowerCase();
-  if (!type || type.startsWith('image/')) return true;
   return !(type.startsWith('text/') || TEXT_APPLICATION_TYPE.test(type));
 }
 

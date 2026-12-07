@@ -50,6 +50,7 @@ import {
   type TaskRunDefinition,
   type TaskAdminJob,
 } from './tasks.js';
+import { taskNameFromPattern, taskRunConfig } from '../task-route.js';
 import type { LocalChildDispatch, StepRecord } from './steps.js';
 import { validateTaskInput } from '../validation.js';
 import { COMPRESSIBLE_EXTENSIONS, PRECOMPRESSED_ENCODINGS } from '../precompress.js';
@@ -373,8 +374,9 @@ function sendStaticFile(
  */
 export const HASHED_CLIENT_BUNDLE = /^\/_then\/pages\/.+\.(?:[a-f0-9]{12}|[A-Z2-7]{8})\.js$/;
 
-const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
-const REVALIDATE_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
+/** Cache-Control for a HASHED_CLIENT_BUNDLE file, and for every other static file. */
+export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+export const REVALIDATE_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
 
 /** Serve `pathname` from the first root that has it; see serveStaticIfFound. */
 function serveFromRoots(
@@ -583,11 +585,6 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
   const taskRoutes = opts.apiRoutes.filter((r) => r.kind === 'task');
   const taskStore = createTaskResultStore();
 
-  // Derive task name from urlPattern: strip /api/ prefix, replace / with .
-  function taskNameFromPattern(urlPattern: string): string {
-    return urlPattern.replace(/^\/api\//, '').replace(/\//g, '.');
-  }
-
   // Off-platform child dispatcher for `step.waitForTask` (Phase 2). Runs the
   // named child task in-process and returns its terminal result. Only consulted
   // when no durable platform is present (local `node dist/server`); on a real
@@ -600,10 +597,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
     const childRes = await runTaskOnce(
       {
         name: childName,
-        config: {
-          retries: typeof childRoute.config.retries === 'number' ? childRoute.config.retries : 0,
-          timeout: typeof childRoute.config.timeout === 'number' ? childRoute.config.timeout : 30000,
-        },
+        config: taskRunConfig(childRoute.config),
         handler: childHandler,
       },
       { input: payload, hasPlatform: false, localChildDispatch },
@@ -768,10 +762,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
 
           const def: TaskRunDefinition = {
             name: taskName,
-            config: {
-              retries: typeof taskRoute.config.retries === 'number' ? taskRoute.config.retries : 0,
-              timeout: typeof taskRoute.config.timeout === 'number' ? taskRoute.config.timeout : 30000,
-            },
+            config: taskRunConfig(taskRoute.config),
             handler,
           };
           const runOptions = {

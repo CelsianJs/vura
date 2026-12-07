@@ -2,11 +2,11 @@
  * GET /api/hello — Serverless route
  * Runs on CF Workers or Lambda (stateless, auto-scaling)
  */
-import type { ThenRequest, ThenReply } from '@celsian/vura-core';
+import type { VuraRequest, VuraReply } from '@celsian/vura-core';
 
 export const route = { kind: 'serverless' as const };
 
-export function GET(req: ThenRequest, reply: ThenReply) {
+export function GET(req: VuraRequest, reply: VuraReply) {
   return reply.json({
     message: 'Hello from ThenJS!',
     timestamp: new Date().toISOString(),

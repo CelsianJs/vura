@@ -32,6 +32,7 @@ import {
   type Waitpoint,
 } from './steps.js';
 import type { RuntimeApiRoute } from './api-app.js';
+import { taskRunConfig } from '../task-route.js';
 
 // ─── Public types ───────────────────────────────────────────────────────────
 
@@ -432,10 +433,7 @@ export function registerTaskCrons(
     if (schedule && typeof handler === 'function') {
       const def: TaskRunDefinition = {
         name: taskName,
-        config: {
-          retries: typeof route.config.retries === 'number' ? route.config.retries : 0,
-          timeout: typeof route.config.timeout === 'number' ? route.config.timeout : 30_000,
-        },
+        config: taskRunConfig(route.config),
         handler,
       };
 

@@ -41,7 +41,7 @@ export const TOOLS: Tool[] = [
     name: 'vura_manifest',
     title: 'Route manifest',
     description:
-      "The project's route manifest as JSON: every page with its file, URL pattern and mode (static, server, client, hybrid, isr), every API route with its methods and compute class, layouts, middleware and task routes. Same as `vura manifest --json`.",
+      "The project's route manifest as JSON: every page with its file, URL pattern and mode (static, server, client or hybrid), every API route with its methods and compute class, layouts, middleware and task routes. Same as `vura manifest --json`.",
     inputSchema: NO_INPUT,
     annotations: READ_ONLY,
     argv: () => ['manifest', '--json'],
@@ -203,7 +203,7 @@ export async function handleMessage(message: Message, cwd: string): Promise<unkn
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: 'vura', title: 'Vura', version: serverVersion() },
             instructions:
-              "Tools for the Vura project in this server's working directory. vura_manifest lists pages and API routes with their modes; vura_routes_inspect and vura_runtime_advise explain where each route runs; vura_build checks that the project builds; vura_help gives any vura command's flags.",
+              "Tools for the Vura project in this server's working directory. vura_manifest lists pages and API routes with their modes; vura_routes_inspect and vura_runtime_advise explain where each route runs; vura_tasks_list lists task routes; vura_build checks that the project builds; vura_help gives any vura command's flags.",
           },
         });
       }

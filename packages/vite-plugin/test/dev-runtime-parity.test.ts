@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { cp, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { createServer, type ViteDevServer } from 'vite';
-import { thenPlugin } from '../src/index.js';
+import { vuraPlugin } from '../src/index.js';
 import { actionRegistry, buildManifest } from '@celsian/vura-core';
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -30,7 +30,7 @@ beforeAll(async () => {
   server = await createServer({
     root, configFile: false, logLevel: 'silent',
     server: { host: '127.0.0.1', port: 0 },
-    plugins: [thenPlugin({ root })],
+    plugins: [vuraPlugin({ root })],
   });
   await server.listen();
   base = `http://127.0.0.1:${(server.httpServer!.address() as { port: number }).port}`;
@@ -117,7 +117,7 @@ describe('real Vite dev runtime parity', () => {
     }
     const alternate = await createServer({
       root, publicDir, configFile: false, logLevel: 'silent',
-      server: { host: '127.0.0.1', port: 0 }, plugins: [thenPlugin({ root })],
+      server: { host: '127.0.0.1', port: 0 }, plugins: [vuraPlugin({ root })],
     });
     try {
       await alternate.listen();

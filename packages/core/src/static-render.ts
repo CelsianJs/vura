@@ -156,7 +156,7 @@ async function renderOnePage(
   const pageConfig = mod.page ?? {};
 
   if (typeof Component !== 'function') {
-    console.warn(`  [then] Warning: ${page.filePath} has no default export component`);
+    console.warn(`  [vura] Warning: ${page.filePath} has no default export component`);
     return null;
   }
 
@@ -227,7 +227,7 @@ async function renderOnePage(
     bodyHtml = renderToString(vnode);
     if (typeof bodyHtml === 'string' && /^\s*&lt;/.test(bodyHtml)) {
       console.warn(
-        `  [then] Warning: ${page.filePath} returned an HTML string — it will be escaped and render as literal text. Return JSX / h() nodes instead.`,
+        `  [vura] Warning: ${page.filePath} returned an HTML string — it will be escaped and render as literal text. Return JSX / h() nodes instead.`,
       );
     }
     loaderPayload = serializeLoaderPayload(loaded.byId);

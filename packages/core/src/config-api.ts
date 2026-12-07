@@ -9,4 +9,4 @@
  */
 
 export { defineConfig } from './config.js';
-export type { ThenConfig, ThenAdapter, AdapterBuildContext } from './config.js';
+export type { VuraConfig, VuraAdapter, ThenConfig, ThenAdapter, AdapterBuildContext } from './config.js';
