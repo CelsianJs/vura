@@ -364,9 +364,8 @@ export function serializeLoaderPayload(byId: Record<string, unknown>): string {
   try {
     json = JSON.stringify(byId);
   } catch (err) {
-    // The walk above names everything this catch used to be the only guard
-    // for. It stays as a backstop for what a walk cannot see, such as a
-    // property getter or a `toJSON` that throws on its own.
+    // The walk above names most values JSON cannot hold. This catches what a
+    // walk cannot see, such as a property getter or a `toJSON` that throws.
     throw new Error(
       `[vura] loader data is not JSON-serializable (${(err as Error).message}). ` +
         'Loaders must return plain data: no functions, class instances, or circular references.',

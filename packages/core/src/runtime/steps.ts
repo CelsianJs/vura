@@ -1,5 +1,5 @@
 /**
- * Vura Tasks Phase 2 — durable-execution `step` API (Inngest-shaped).
+ * The durable-execution `step` API for tasks.
  *
  * A task handler receives a `step` object on its context. Each `step.*` call is
  * keyed and memoized: on the first invocation the work runs and its output is

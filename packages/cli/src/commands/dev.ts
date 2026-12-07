@@ -610,7 +610,7 @@ export async function startStandaloneServer(
         // validation, mirroring the standalone server + in-process cron.
         const isCronDispatch = String(req.headers['x-vura-cron'] ?? '').toLowerCase() === 'true';
         const isPlatformDispatch = String(req.headers['x-vura-task-id'] ?? '') !== '';
-        // Dispatch body v2 (Phase 2): tolerate-absent runId + steps.
+        // The platform wrapper may carry `runId` and `steps` for durable replay; either may be absent.
         const runId = isWrapper && typeof (body as { runId?: unknown }).runId === 'string'
           ? (body as { runId?: string }).runId
           : undefined;

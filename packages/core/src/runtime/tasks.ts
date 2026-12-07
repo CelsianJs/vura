@@ -57,7 +57,7 @@ export interface TaskRunResult {
   error?: string;
   /** Number of attempts made (= attemptRecords.length). Kept for compatibility. */
   attempts: number;
-  /** Per-attempt metadata (added Phase 1). Empty on a validation failure. */
+  /** Per-attempt metadata. Empty on a validation failure. */
   attemptRecords: TaskAttempt[];
   /**
    * Present when the payload failed `input` schema validation. Carries the
@@ -66,13 +66,13 @@ export interface TaskRunResult {
    */
   validationError?: { statusCode: 400; body: unknown };
   /**
-   * Present when `status === 'suspended'` (Phase 2): the step that suspended the
+   * Present when `status === 'suspended'`: the step that suspended the
    * run and the waitpoint the platform must create. Suspension is not a failure
    * and consumes no retry attempt.
    */
   suspended?: { stepKey: string; waitpoint: Waitpoint };
   /**
-   * Steps newly completed during THIS invocation (Phase 2). Surfaced on every
+   * Steps newly completed during this invocation. Surfaced on every
    * terminal outcome so the platform can persist them for replay. Absent/empty
    * when the handler used no steps.
    */
@@ -80,10 +80,9 @@ export interface TaskRunResult {
 }
 
 /**
- * The additive, backward-compatible envelope surfaced from a task execution.
- * Shape is locked against the platform's run-recording contract:
- *   Phase 1: { ok, taskName, attempts: TaskAttempt[], result? }
- *   Phase 2: additionally { suspended?, steps? } — `ok` is true when suspended.
+ * What a task execution reports, in the shape the platform records runs in:
+ * `{ ok, taskName, attempts, result?, error?, suspended?, steps? }`. `ok` is
+ * true for a suspended run as well as a completed one.
  */
 export interface TaskRunEnvelope {
   ok: boolean;
@@ -93,26 +92,24 @@ export interface TaskRunEnvelope {
   /** Terminal failure message (mirrors TaskRunResult.error). Failed runs only. */
   error?: string;
   /**
-   * Present when the handler suspended on a waitpoint (Phase 2). `ok` stays
+   * Present when the handler suspended on a waitpoint. `ok` stays
    * true — the run is waiting, not failed; the platform must NOT record failure.
    */
   suspended?: { stepKey: string; waitpoint: Waitpoint };
-  /** Steps newly completed this invocation (Phase 2). Omitted when empty. */
+  /** Steps newly completed this invocation. Omitted when empty. */
   steps?: Record<string, StepRecord>;
 }
 
 /**
- * The context object passed to a task's POST handler.
- *
- * Phase 2 adds `runId` and `step` additively — a handler that only reads
- * `{ attempt, input }` keeps working unchanged.
+ * The context object passed to a task's POST handler. A handler that reads
+ * only `{ attempt, input }` can ignore `runId` and `step`.
  */
 export interface TaskHandlerContext {
   attempt: number;
   input: unknown;
-  /** The platform run id when dispatched as part of a durable run (Phase 2). */
+  /** The platform run id when dispatched as part of a durable run. */
   runId?: string;
-  /** Durable-execution step API (Phase 2). */
+  /** Durable-execution step API. */
   step: TaskStep;
 }
 
@@ -128,12 +125,12 @@ export interface TaskRunDefinition {
   inputSchema?: unknown;
 }
 
-/** Options for {@link runTaskOnce}. Only `input` is required (Phase 1 compat). */
+/** Options for {@link runTaskOnce}. Only `input` is required. */
 export interface RunTaskOnceOptions {
   input: unknown;
-  /** Persisted steps from the dispatch (Phase 2). Missing = `{}` (first run). */
+  /** Persisted steps from the dispatch. Missing means `{}`: a first run. */
   steps?: Record<string, StepRecord>;
-  /** Platform run id threaded onto the handler ctx (Phase 2). */
+  /** Platform run id handed on to the handler's context. */
   runId?: string;
   /**
    * Whether a durable platform is present. When true, wait steps suspend; when
@@ -191,7 +188,7 @@ export async function runTaskOnce(
   def: TaskRunDefinition,
   opts: RunTaskOnceOptions,
 ): Promise<TaskRunResult> {
-  // ── Input-schema validation (Phase 1) ──
+  // ── Input-schema validation ──
   // Runs before any attempt so a bad payload short-circuits with a 400 and
   // consumes no retries. Skipped when the task exports no `input` schema.
   let input = opts.input;
@@ -209,7 +206,7 @@ export async function runTaskOnce(
     input = validation.value;
   }
 
-  // ── Durable-step state (Phase 2) ──
+  // ── Durable-step state ──
   // `dispatchSteps` = steps persisted by the platform (replayed, read-only).
   // `newSteps` accumulates steps completed THIS invocation — shared across the
   // internal retry passes below so a mid-handler failure never redoes a step.
@@ -251,7 +248,7 @@ export async function runTaskOnce(
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race([
-        // Fix #1: wrap with Promise.resolve().then() so sync handlers work.
+        // Inside .then(), so a synchronous handler that throws rejects the race instead of escaping it.
         Promise.resolve().then(() => def.handler({ attempt, input, runId: opts.runId, step })).then((r) => {
           clearTimeout(timeoutHandle);
           return r;
@@ -268,7 +265,7 @@ export async function runTaskOnce(
       return { status: 'completed', result, attempts: attempt, attemptRecords, steps: stepsOut() };
     } catch (err: unknown) {
       clearTimeout(timeoutHandle);
-      // Phase 2: a suspend is not a failure and consumes no attempt — return the
+      // A suspend is not a failure and consumes no attempt: return the
       // waitpoint + any steps completed before the suspend, without recording
       // this pass as an attempt.
       if (isSuspendSignal(err)) {
@@ -280,7 +277,7 @@ export async function runTaskOnce(
           steps: stepsOut(),
         };
       }
-      // Fix #7: serialize non-Error throws correctly (message only — never a stack)
+      // A non-Error throw is reported by its text; an Error by its message, never its stack.
       if (err instanceof Error) {
         lastError = err.message;
       } else if (typeof err === 'string') {
@@ -309,13 +306,13 @@ export interface TaskAdminJob {
   error?: string;
   startedAt: number;
   completedAt?: number;
-  /** true once a run completed successfully OR suspended (added Phase 1/2). */
+  /** True once a run completed or suspended. */
   ok?: boolean;
-  /** Per-attempt metadata once the run resolved (added Phase 1). */
+  /** Per-attempt metadata once the run resolved. */
   attempts?: TaskAttempt[];
-  /** Waitpoint the run is blocked on when `status === 'suspended'` (Phase 2). */
+  /** Waitpoint the run is blocked on when `status === 'suspended'`. */
   suspended?: { stepKey: string; waitpoint: Waitpoint };
-  /** Steps completed during the invocation (Phase 2). */
+  /** Steps completed during the invocation. */
   steps?: Record<string, StepRecord>;
 }
 
@@ -337,7 +334,7 @@ export function createTaskResultStore(): TaskResultStore {
 
   function add(job: TaskAdminJob): void {
     results.set(job.id, job);
-    // Fix #10: forward scan of insertion-ordered Map — no full sort needed
+    // The Map keeps insertion order, so the oldest finished jobs come first.
     if (results.size > MAX_TASK_RESULTS) {
       for (const [key, j] of results) {
         if (j.status !== 'running') {
@@ -354,7 +351,7 @@ export function createTaskResultStore(): TaskResultStore {
 // ─── Auth helper ─────────────────────────────────────────────────────────────
 
 /**
- * Fix #9: timing-safe bearer comparison.
+ * Timing-safe bearer comparison.
  * Both sides are hashed with sha256 before timingSafeEqual so the lengths are
  * always equal (avoiding the length-leak that a direct buffer compare would
  * introduce when the lengths differ).
@@ -399,9 +396,9 @@ export function taskHandlerOf(module: Record<string, unknown>): TaskHandler | un
 /**
  * Register task cron jobs and admin routes on the Celsian app.
  *
- * Fix #2: cron failures are recorded in the task store and logged via console.error.
- * Fix #4: a `running` Set<string> skips a cron tick when the same task is already
- *   running (prevents overlap). Manual POST triggers bypass this guard (it's explicit).
+ * A cron failure is recorded in the task store and logged with console.error.
+ * A cron tick is skipped while the same task is still running, so runs never
+ * overlap. A manual POST trigger is not held back by that guard.
  *
  * @param app            The Celsian app created by createApiApp.
  * @param taskRoutes     Route entries with kind === 'task'.
@@ -417,7 +414,7 @@ export function registerTaskCrons(
 ): { name: string; schedule?: string }[] {
   const registeredTasks: { name: string; schedule?: string }[] = [];
 
-  /** Fix #4: guard against concurrent cron overlap per task name. */
+  /** Task names with a cron run in progress. */
   const running = new Set<string>();
 
   for (const route of taskRoutes) {
@@ -440,8 +437,8 @@ export function registerTaskCrons(
       };
 
       /**
-       * Fix #2 + #4: cron callback records a job entry in the store and logs on failure.
-       * Fix #4: skip if already running (log a line); manual POST is still allowed.
+       * Records a job entry in the store and logs a failure. A tick while the
+       * task is still running is skipped with a log line.
        */
       app.cron(taskName, schedule, () => {
         if (running.has(taskName)) {
@@ -497,8 +494,6 @@ export function registerTaskCrons(
  *
  * Used by POST /__tasks/:name to pass optional input to the handler.
  * Cron triggers always use { _cron: true } and do not go through this.
- *
- * Fix #11.
  */
 export async function readOptionalJsonBody(
   nodeReq: import('node:http').IncomingMessage,

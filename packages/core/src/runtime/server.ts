@@ -588,7 +588,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
     return urlPattern.replace(/^\/api\//, '').replace(/\//g, '.');
   }
 
-  // Off-platform child dispatcher for `step.waitForTask` (Phase 2). Runs the
+  // Off-platform child dispatcher for `step.waitForTask`. Runs the
   // named child task in-process and returns its terminal result. Only consulted
   // when no durable platform is present (local `node dist/server`); on a real
   // deployment the platform enqueues+links children and the run suspends.
@@ -717,7 +717,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
             return;
           }
 
-          // Fix #11: read optional JSON body from the POST request (size-capped 64 KB)
+          // The optional JSON body, capped at 64 KB.
           const bodyResult = await readOptionalJsonBody(nodeReq);
           if (!bodyResult.ok) {
             nodeRes.writeHead(bodyResult.status, { 'content-type': 'application/json' });
@@ -742,16 +742,15 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
             ? (bodyResult.value as { input?: unknown; runId?: unknown; steps?: unknown })
             : undefined;
           const rawPayload = isPlatformDispatch ? wrapper?.input : bodyResult.value;
-          // ── Dispatch body v2 (Phase 2) ──
-          // The platform wrapper additionally carries `runId` + `steps` for
-          // durable replay. Both are tolerated-absent (missing steps = {}).
+          // The platform wrapper also carries `runId` and `steps` for durable
+          // replay. Either may be absent; missing steps mean `{}`.
           const runId = typeof wrapper?.runId === 'string' ? wrapper.runId : undefined;
           const dispatchSteps: Record<string, StepRecord> =
             wrapper?.steps && typeof wrapper.steps === 'object'
               ? (wrapper.steps as Record<string, StepRecord>)
               : {};
 
-          // Phase 1: validate the payload against the task's optional `input`
+          // Validate the payload against the task's optional `input`
           // schema before accepting the run — unless this is a cron/synthetic
           // dispatch. A failure short-circuits with 400 (no job, no attempts).
           const inputSchema = (taskRoute.module as Record<string, unknown>).input;
@@ -801,7 +800,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
 
           // Kick off in background; return jobId immediately. Input was validated
           // above (or exempted for cron), so the run uses the resolved value.
-          // Phase 2: thread the dispatch runId + persisted steps for durable
+          // Hand on the dispatch's runId and persisted steps for durable
           // replay; a platform dispatch implies a durable platform (suspend on
           // waits), otherwise fall back to env detection + local child dispatch.
           runTaskOnce(def, runOptions).then((runResult) => {
@@ -914,8 +913,8 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
 
   // ── WebSocket upgrade wiring ──
   // Collect hot routes that export a websocket handler. Wire the Node.js
-  // 'upgrade' event BEFORE listen (Phase 0 lesson: upgrade fires synchronously
-  // with the first request on some runtimes, must be registered pre-listen).
+  // 'upgrade' event before listen: on some runtimes an upgrade arrives with
+  // the first request, before a listener added later would see it.
   const wsRoutes = opts.apiRoutes.filter(
     (r) => r.kind === 'hot' && r.hasWebsocket && typeof r.module.websocket === 'function',
   );
