@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { access, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   FIXTURE_OWNERSHIP_MARKER,
@@ -23,6 +25,26 @@ async function temporaryRoot() {
 afterEach(async () => {
   await Promise.all(temporaryRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
+
+/**
+ * A repository with one empty commit, written by hand. The suite must pass in
+ * a source export without `.git`, and a hand-written commit needs no git
+ * identity, so the test never depends on where or by whom it runs.
+ */
+async function oneCommitRepository(root: string): Promise<string> {
+  const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+  const body = Buffer.from(
+    `tree ${emptyTree}\nauthor Fixture <fixture@example.invalid> 0 +0000\ncommitter Fixture <fixture@example.invalid> 0 +0000\n\nfixture\n`,
+  );
+  const object = Buffer.concat([Buffer.from(`commit ${body.length}\0`), body]);
+  const sha = createHash('sha1').update(object).digest('hex');
+  await mkdir(join(root, '.git/objects', sha.slice(0, 2)), { recursive: true });
+  await mkdir(join(root, '.git/refs/heads'), { recursive: true });
+  await writeFile(join(root, '.git/objects', sha.slice(0, 2), sha.slice(2)), deflateSync(object));
+  await writeFile(join(root, '.git/refs/heads/main'), `${sha}\n`);
+  await writeFile(join(root, '.git/HEAD'), 'ref: refs/heads/main\n');
+  return sha;
+}
 
 describe('build matrix contract', () => {
   it('builds static and hybrid cells through the default CLI and cleans its temporary fixtures', async () => {
@@ -50,13 +72,13 @@ describe('build matrix contract', () => {
   }, 120_000);
 
   it('records the commit in a git checkout, and null outside one instead of failing', async () => {
-    const inRepo = await resolveGitRevision(repoRoot);
-    expect(inRepo.gitCommit).toMatch(/^[0-9a-f]{40}$/);
-    expect(typeof inRepo.dirty).toBe('boolean');
+    const checkout = await temporaryRoot();
+    const sha = await oneCommitRepository(checkout);
+    // Stop git at the temporary parent, so a repository above TMPDIR is not found.
+    const env = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(checkout) };
+    expect(await resolveGitRevision(checkout, env)).toEqual({ gitCommit: sha, dirty: false });
 
     const exported = await temporaryRoot();
-    // Stop git at the export's parent, so a repository above TMPDIR is not found.
-    const env = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(exported) };
     expect(await resolveGitRevision(exported, env)).toEqual({ gitCommit: null, dirty: null });
   });
 
