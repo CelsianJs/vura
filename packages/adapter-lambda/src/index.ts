@@ -168,8 +168,8 @@ export function eventToRequest(event: APIGatewayProxyEventV2): Request {
   } = event;
 
   // Build the full URL
-  const protocol = headers['x-forwarded-proto'] ?? 'https';
-  const host = headers['host'] ?? requestContext.domainName;
+  const protocol = headers['x-forwarded-proto'] || 'https';
+  const host = headers['host'] || requestContext.domainName;
   const queryPart = rawQueryString ? `?${rawQueryString}` : '';
   const url = `${protocol}://${host}${rawPath}${queryPart}`;
 
@@ -212,6 +212,9 @@ export function eventToRequest(event: APIGatewayProxyEventV2): Request {
 
   return new Request(url, init);
 }
+
+/** The application/ types that are text. Every other non-text type is sent base64. */
+const TEXT_APPLICATION_TYPE = /^application\/(?:json|javascript|ecmascript|xml|x-www-form-urlencoded|graphql|[\w.+-]+\+(?:json|xml))$/;
 
 /**
  * Convert a Web Standard Response into an APIGatewayProxyResultV2.
@@ -288,11 +291,13 @@ const EVENT_CONVERSION_SOURCE = `function eventToRequest(event) {
   return new Request(protocol + '://' + host + rawPath + queryPart, init);
 }
 
+// Only known text goes out as UTF-8; everything else is base64, which API
+// Gateway decodes to the same bytes. A body with no content type is bytes:
+// the Response constructor sets one for every string body.
 function isBinaryContentType(ct) {
-  if (!ct) return false;
-  return ct.startsWith('image/') || ct.startsWith('audio/') || ct.startsWith('video/') ||
-    ct.startsWith('application/octet-stream') || ct.startsWith('application/pdf') ||
-    ct.startsWith('application/zip') || ct.startsWith('font/');
+  const type = (ct || '').split(';')[0].trim().toLowerCase();
+  if (!type || type.startsWith('image/')) return true;
+  return !(type.startsWith('text/') || ${TEXT_APPLICATION_TYPE}.test(type));
 }
 
 function arrayBufferToBase64(buffer) {
@@ -1329,17 +1334,11 @@ function cronToAWSCron(expr: string): string {
   return expr;
 }
 
+/** Same rule as the generated copy in EVENT_CONVERSION_SOURCE. */
 function isBinaryContentType(contentType: string): boolean {
-  if (!contentType) return false;
-  return (
-    contentType.startsWith('image/') ||
-    contentType.startsWith('audio/') ||
-    contentType.startsWith('video/') ||
-    contentType.startsWith('application/octet-stream') ||
-    contentType.startsWith('application/pdf') ||
-    contentType.startsWith('application/zip') ||
-    contentType.startsWith('font/')
-  );
+  const type = contentType.split(';')[0]!.trim().toLowerCase();
+  if (!type || type.startsWith('image/')) return true;
+  return !(type.startsWith('text/') || TEXT_APPLICATION_TYPE.test(type));
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {

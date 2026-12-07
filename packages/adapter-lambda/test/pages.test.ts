@@ -193,6 +193,30 @@ process.stdout.write(JSON.stringify(await mod.handler(${JSON.stringify(event)}, 
     }
   });
 
+  it('sends a wasm or untyped byte body from a generated API handler base64, byte for byte', async () => {
+    const { root, ctx } = scaffold();
+    try {
+      mkdirSync(join(root, 'src/api'), { recursive: true });
+      writeFileSync(join(root, 'src/api/bytes.ts'), `export async function GET(req: any) {
+  const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 0x80, 0xff]);
+  return req.query.typed ? new Response(bytes, { headers: { 'content-type': 'application/wasm' } }) : new Response(bytes);
+}`);
+      ctx.manifest.api.push({ filePath: 'src/api/bytes.ts', urlPattern: '/api/bytes', methods: ['GET'], kind: 'serverless', config: {} });
+      await lambdaAdapter().buildEnd(ctx);
+      const apiPath = join(root, 'dist/lambda/api_bytes_get/index.js');
+      for (const rawQueryString of ['typed=1', '']) {
+        const event = { ...(apiGatewayEvent('/api/bytes') as Record<string, unknown>), rawQueryString };
+        const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `const mod = await import(${JSON.stringify(pathToFileURL(apiPath).href)});
+process.stdout.write(JSON.stringify(await mod.handler(${JSON.stringify(event)}, {})));`], { encoding: 'utf8' }));
+        expect(result.statusCode, rawQueryString).toBe(200);
+        expect(result.isBase64Encoded, rawQueryString).toBe(true);
+        expect(result.body, rawQueryString).toBe(Buffer.from([0, 0x61, 0x73, 0x6d, 0x80, 0xff]).toString('base64'));
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('answers each asset extension with its own content type, base64 for binary ones', async () => {
     // The pages function keeps its own MIME table rather than core's
     // getMimeType, which answers .js as application/javascript with no
