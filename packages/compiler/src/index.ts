@@ -612,7 +612,7 @@ export function normalizeRouteConfig(
   return { kind: effectiveKind, config };
 }
 
-export function readRouteConfig(source: string): { kind: LegacyRouteKind; config: StaticConfigObject } {
+export function readRouteConfig(source: string, defaultKind: LegacyRouteKind = 'serverless'): { kind: LegacyRouteKind; config: StaticConfigObject } {
   const route = parseStaticObjectExport(source, 'route', 'route');
   const config: StaticConfigObject = route ? { ...route } : {};
 
@@ -623,6 +623,8 @@ export function readRouteConfig(source: string): { kind: LegacyRouteKind; config
         validationError(source, 'kind', 'exported route kind must be a string literal');
       }
       config.kind = shorthand.value;
+    } else if (defaultKind !== 'serverless') {
+      config.kind = defaultKind;
     }
   }
 

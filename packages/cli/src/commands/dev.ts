@@ -33,6 +33,7 @@ import {
 } from './dev-stages.js';
 import {
   buildManifest,
+  routingOptions,
   compilePageRoutes,
   compileRoutes,
   getLogger,
@@ -51,6 +52,7 @@ import type {
   CompiledPageRoute,
   RouteManifest,
   SecurityConfig,
+  VuraConfig,
 } from '@celsian/vura-core';
 import { plural } from '../plural.js';
 
@@ -96,12 +98,13 @@ export async function devCommand(args: string[]): Promise<void> {
   await loadEnvFiles(opts.projectRoot);
 
   const config = await loadConfig(opts.projectRoot);
+  opts.projectRoot = config.root;
   opts.bodyLimit = config.api?.bodyLimit;
   opts.security = config.security;
   opts.publicCacheControl = config.static?.publicCacheControl;
 
   // Scan routes for initial info
-  const manifest = await buildManifest(opts.projectRoot);
+  const manifest = await buildManifest(opts.projectRoot, config);
   console.log(`  Found ${plural(manifest.api.length, 'API route')}, ${plural(manifest.pages.length, 'page')}`);
 
   // Try to use Vite with our plugin
@@ -120,7 +123,7 @@ export async function devCommand(args: string[]): Promise<void> {
         host: opts.host,
       },
       plugins: [
-        vuraPlugin({ root: opts.projectRoot, bodyLimit: opts.bodyLimit, security: opts.security }),
+        vuraPlugin({ root: config.root, pages: config.pages, api: config.api, bodyLimit: opts.bodyLimit, security: opts.security }),
       ],
     });
 
@@ -138,7 +141,7 @@ export async function devCommand(args: string[]): Promise<void> {
     const { code, message } = err as NodeJS.ErrnoException;
     if (code === 'ERR_MODULE_NOT_FOUND' || message?.includes('Cannot find')) {
       console.log('  Vite not found, starting standalone dev server...\n');
-      await startStandaloneServer(manifest, opts);
+      await startStandaloneServer(manifest, opts, config);
       // Keep the dev process alive until the user interrupts it.
       await new Promise(() => {});
     } else {
@@ -183,6 +186,7 @@ function printRouteTable(manifest: Awaited<ReturnType<typeof buildManifest>>): v
 export async function startStandaloneServer(
   manifest: Awaited<ReturnType<typeof buildManifest>>,
   opts: DevOptions,
+  config: Pick<VuraConfig, 'api' | 'pages'> = {},
 ): Promise<{ server: import('node:http').Server; port: number; close: () => Promise<void> }> {
   const { createServer } = await import('node:http');
   const { join } = await import('node:path');
@@ -231,7 +235,9 @@ export async function startStandaloneServer(
   }
 
   const logger = getLogger();
-  let committedSource = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES);
+  const { pagesDir, apiDir } = routingOptions(opts.projectRoot, config);
+  const sourceRoots = [...new Set(['src', pagesDir.split('/')[0]!, apiDir.split('/')[0]!])];
+  let committedSource = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES, sourceRoots);
 
   const stages: DevContext = {
     projectRoot: opts.projectRoot,
@@ -411,7 +417,7 @@ export async function startStandaloneServer(
   async function rescanSource(): Promise<void> {
     rescanRequested = false;
     try {
-      let source = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES);
+      let source = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES, sourceRoots);
       if (source.fingerprint === committedSource.fingerprint || closed) return;
       const emptied = emptiedFiles(committedSource, source);
       if (emptied.length > 0) {
@@ -425,10 +431,10 @@ export async function startStandaloneServer(
         });
         if (closed) return;
         rescanRequested = false;
-        source = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES);
+        source = await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES, sourceRoots);
         if (source.fingerprint === committedSource.fingerprint) return;
       }
-      const nextManifest = await buildManifest(opts.projectRoot);
+      const nextManifest = await buildManifest(opts.projectRoot, config);
       const nextPages = compilePageRoutes(nextManifest.pages);
       const nextModules = newModuleCache();
       const nextBundles = newBrowserBundles();
@@ -491,7 +497,7 @@ export async function startStandaloneServer(
       }
       if (closed) return;
       // Saves arriving while esbuild ran invalidate the entire candidate.
-      if ((await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES)).fingerprint !== source.fingerprint) {
+      if ((await sourceSnapshot(opts.projectRoot, GLOBAL_HOOKS_FILENAMES, sourceRoots)).fingerprint !== source.fingerprint) {
         rescanRequested = true;
         return;
       }
@@ -530,7 +536,7 @@ export async function startStandaloneServer(
     }, 60);
     rescanTimer.unref();
   }
-  const stopWatching = watchStandaloneSource(opts.projectRoot, GLOBAL_HOOKS_FILENAMES, scheduleRescan);
+  const stopWatching = watchStandaloneSource(opts.projectRoot, GLOBAL_HOOKS_FILENAMES, scheduleRescan, sourceRoots);
   // Catch a save made between the initial source snapshot and watcher setup.
   scheduleRescan();
   let closing: Promise<void> | undefined;

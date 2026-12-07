@@ -71,7 +71,7 @@ export const TOOLS: Tool[] = [
     name: 'vura_tasks_list',
     title: 'Task routes',
     description:
-      'The background task routes in src/api/: name, URL pattern, file and cron schedule, as JSON. Changes nothing. Same as `vura tasks list --json`.',
+      'The background task routes: name, URL pattern, file and cron schedule, as JSON. Changes nothing. Same as `vura tasks list --json`.',
     inputSchema: NO_INPUT,
     annotations: READ_ONLY,
     argv: () => ['tasks', 'list', '--json'],

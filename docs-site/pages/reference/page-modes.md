@@ -1,16 +1,16 @@
 # Page modes
 
-Pages live in `src/pages/`. The `mode` field of the `page` export controls when rendering happens, what the browser receives, and how Vura's build splits the work.
+Pages live in `src/pages/` by default. The `mode` field of the `page` export controls when rendering happens, what the browser receives, and how Vura's build splits the work.
 
 ```ts
 export const page = { mode: 'static' };
 ```
 
-If no `page` export is present, `mode` defaults to `'static'` (or whatever `pages.defaultMode` is set to in `vura.config.ts`).
+An explicit `page.mode` takes precedence. Vura can infer `'server'` from server-data exports such as `loader`. Other pages without an explicit mode use `pages.defaultMode`, which defaults to `'static'`.
 
 ## File names and URLs
 
-A page's path under `src/pages/` is its URL. An API route's path under `src/api/` is its URL under `/api/`.
+Page URLs follow paths relative to `pages.dir`. API URLs follow paths relative to `api.dir`, under `/api/`.
 
 | File | URL |
 |---|---|

@@ -16,11 +16,13 @@ import { join } from 'node:path';
 import { buildManifest, runTaskOnce, buildTaskEnvelope, taskNameFromPattern, taskRunConfig } from '@celsian/vura-core';
 import { importRouteModule } from './shared.js';
 import { commandError } from '../command-error.js';
+import { loadConfig } from '../config-loader.js';
 
 // ─── Subcommands ─────────────────────────────────────────────────────────────
 
 async function listTasks(projectRoot: string, json: boolean): Promise<void> {
-  const manifest = await buildManifest(projectRoot);
+  const config = await loadConfig(projectRoot);
+  const manifest = await buildManifest(config.root, config);
   const taskRoutes = manifest.api.filter((r) => r.kind === 'task');
 
   // `--json` prints the list and nothing else, so it can be piped.
@@ -36,7 +38,7 @@ async function listTasks(projectRoot: string, json: boolean): Promise<void> {
   }
 
   if (taskRoutes.length === 0) {
-    console.log('  No task routes found in src/api/');
+    console.log(`  No task routes found in ${config.api?.dir ?? 'src/api'}/`);
     return;
   }
 
@@ -51,7 +53,8 @@ async function listTasks(projectRoot: string, json: boolean): Promise<void> {
 }
 
 async function runTask(projectRoot: string, taskName: string, rawInput: string | undefined): Promise<void> {
-  const manifest = await buildManifest(projectRoot);
+  const config = await loadConfig(projectRoot);
+  const manifest = await buildManifest(config.root, config);
   const taskRoutes = manifest.api.filter((r) => r.kind === 'task');
 
   // Find matching route
@@ -62,7 +65,7 @@ async function runTask(projectRoot: string, taskName: string, rawInput: string |
     if (available.length > 0) {
       console.error(`  Available tasks: ${available.join(', ')}`);
     } else {
-      console.error('  No task routes found in src/api/');
+      console.error(`  No task routes found in ${config.api?.dir ?? 'src/api'}/`);
     }
     process.exitCode = 1;
     return;
@@ -81,7 +84,7 @@ async function runTask(projectRoot: string, taskName: string, rawInput: string |
   }
 
   // Load the module
-  const mod = await importRouteModule(projectRoot, route.filePath);
+  const mod = await importRouteModule(config.root, route.filePath);
 
   // Validate that POST is a function
   if (typeof mod.POST !== 'function') {
@@ -95,7 +98,7 @@ async function runTask(projectRoot: string, taskName: string, rawInput: string |
   const localChildDispatch = async (childName: string, childPayload?: unknown) => {
     const childRoute = taskRoutes.find((r) => taskNameFromPattern(r.urlPattern) === childName);
     if (!childRoute) return { ok: false, error: `Task not found: ${childName}` };
-    const childMod = await importRouteModule(projectRoot, childRoute.filePath);
+    const childMod = await importRouteModule(config.root, childRoute.filePath);
     if (typeof childMod.POST !== 'function') return { ok: false, error: 'Task must export POST handler' };
     const childRes = await runTaskOnce({
       name: childName,

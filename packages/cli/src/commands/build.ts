@@ -154,7 +154,7 @@ const generatedPaths = new Set([
 
 export async function buildCommand(_args: string[]): Promise<void> {
   const config = await loadConfig(process.cwd());
-  const root = resolve(config.root ?? process.cwd());
+  const { root } = config;
   const distDir = join(root, 'dist');
   const outDir = join(root, `.vura-build-${randomUUID()}`);
   // Stage next to dist so relative imports survive publication.
@@ -227,7 +227,7 @@ async function buildInto(
 
   // 2. Scan routes
   console.log('  Scanning routes...');
-  const manifest = await buildManifest(root);
+  const manifest = await buildManifest(root, config);
 
   const serverlessCount = manifest.api.filter(r => r.kind === 'serverless').length;
   const hotCount = manifest.api.filter(r => r.kind === 'hot').length;
@@ -384,12 +384,13 @@ async function buildInto(
     const clientPagesDir = join(outDir, 'static', '_then', 'pages');
     await mkdir(clientPagesDir, { recursive: true });
     // One esbuild call for all browser entries, optionally sharing chunks.
+    const pagesDir = resolve(root, config.pages?.dir ?? 'src/pages');
     const entries = browserPages.map((page) => {
       const absPath = resolve(root, page.filePath);
       return {
         page,
         resolveDir: dirname(absPath),
-        outFile: page.filePath.replace(/^src\/pages\//, '').replace(/\.(tsx|jsx|ts|js)$/, '.js'),
+        outFile: relative(pagesDir, absPath).replace(/\.(tsx|jsx|ts|js)$/, '.js'),
         contents: generateClientPageEntry(
           `./${basename(absPath)}`,
           page.mode as 'client' | 'hybrid',

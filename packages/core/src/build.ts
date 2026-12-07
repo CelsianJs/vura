@@ -528,17 +528,8 @@ export default {
 /**
  * Remove everything under `dir` that this build did not write.
  *
- * `dist` is generated, but nothing generated it *afresh*: every emitter here
- * writes the artifacts for the routes and pages that exist now and leaves
- * whatever an earlier build wrote for routes and pages that do not. Delete
- * `src/api/thing.ts` and rebuild and `dist/functions/api_thing/`,
- * `dist/server/api/thing.js` and the adapter's copy all survive, unreferenced
- * by the regenerated entry and manifest but still shipped by anything that
- * deploys `dist` wholesale. `dist` accreted deleted code until somebody ran
- * `rm -rf` by hand.
- *
- * Prune after writing so callers that build in place retain outputs until
- * the new files have been emitted.
+ * Callers that build in place prune deleted routes after emitting their new
+ * bundles. This keeps the deployment payload from accumulating old files.
  *
  * Empty directories left behind by a removed route are removed too. `fs` is
  * injected so the behaviour can be tested without touching a disk.

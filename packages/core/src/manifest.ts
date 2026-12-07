@@ -1,17 +1,6 @@
-/**
- * Route Manifest Scanner
- *
- * Scans src/api/ and src/pages/ directories to build a unified route manifest.
- * Each route gets a `kind` (serverless | hot | task) that determines WHERE it
- * gets deployed. This is the core abstraction that makes Vura multi-target.
- *
- * API routes: export named HTTP method functions (GET, POST, PUT, DELETE, etc.)
- * Pages: export default component + optional `page` config
- */
-
 import { readdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, relative, parse as parsePath } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep, parse as parsePath } from 'node:path';
 import {
   maskNonCode,
   readPageConfig,
@@ -19,6 +8,7 @@ import {
   readRouteExports,
   hasLegacyServerImport,
 } from '@celsian/vura-compiler';
+import type { VuraConfig } from './config.js';
 import { ACTIONS_DIR, actionModuleId, extractActionExports } from './actions-build.js';
 
 // Keep existing core type imports compatible while the contract owns the DTO.
@@ -36,14 +26,14 @@ export type {
  * source file. Route config uses the compiler's restricted static-literal
  * parser; application modules are never imported or evaluated during scanning.
  */
-export function extractApiExports(source: string): {
+export function extractApiExports(source: string, defaultKind?: RouteKind): {
   methods: HttpMethod[];
   kind: RouteKind;
   hasWebsocket: boolean;
   config: Record<string, unknown>;
 } {
   const { methods, hasWebsocket } = readRouteExports(source);
-  const { kind, config } = readRouteConfig(source);
+  const { kind, config } = readRouteConfig(source, defaultKind);
 
   return { methods, kind, hasWebsocket, config };
 }
@@ -51,13 +41,13 @@ export function extractApiExports(source: string): {
 /**
  * Extract page config: export const page = { mode: 'static' }
  */
-export function extractPageConfig(source: string): {
+export function extractPageConfig(source: string, defaultMode: PageMode = 'static'): {
   mode: PageMode;
   hasLoader: boolean;
   hasGetServerData: boolean;
   config: Record<string, unknown>;
 } {
-  let mode: PageMode = 'static'; // default: static
+  let mode = defaultMode;
   const config = readPageConfig(source);
   const modeWasDeclared = typeof config.mode === 'string' && isPageMode(config.mode);
   if (modeWasDeclared) {
@@ -95,19 +85,16 @@ export function extractPageConfig(source: string): {
 export function fileToUrlPattern(filePath: string, prefix: string): string {
   const { dir, name } = parsePath(filePath);
 
-  // Build the URL from directory + filename
   let url = dir ? `${prefix}/${dir}` : prefix;
   if (name !== 'index') {
     url += `/${name}`;
   }
 
-  // Convert [param] to :param
   url = replaceSegments(url, '[', ']', value => ':' + value);
 
   // Convert [...param] to *param (catch-all)
   url = url.replace(/:\.\.\.(\w+)/g, '*$1');
 
-  // Remove route groups: (auth)/ → nothing
   url = replaceSegments(url, '/(', ')', () => '');
 
   return url || '/';
@@ -184,6 +171,7 @@ function isLayoutFile(name: string): boolean {
  * Returns layout file paths keyed by their directory relative to pagesDir.
  */
 async function scanLayouts(
+  projectRoot: string,
   dir: string,
   extensions: string[],
   baseDir: string = dir,
@@ -202,16 +190,16 @@ async function scanLayouts(
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name !== 'node_modules') {
-        layouts.push(...await scanLayouts(fullPath, extensions, baseDir));
+        layouts.push(...await scanLayouts(projectRoot, fullPath, extensions, baseDir));
       }
     } else {
       const ext = entry.name.slice(entry.name.lastIndexOf('.'));
       if (!extensions.includes(ext)) continue;
       const nameWithoutExt = entry.name.slice(0, entry.name.lastIndexOf('.'));
       if (isLayoutFile(nameWithoutExt)) {
-        const relDir = relative(baseDir, dir);
+        const relDir = relative(baseDir, dir).split(sep).join('/');
         layouts.push({
-          filePath: relative(join(baseDir, '..', '..'), fullPath), // relative to projectRoot
+          filePath: relative(projectRoot, fullPath).split(sep).join('/'),
           dirPattern: relDir || '',
         });
       }
@@ -230,10 +218,8 @@ function buildLayoutChain(
   pageRelPath: string,
   layouts: LayoutRoute[],
 ): string[] {
-  // pageRelPath is relative to pagesDir, e.g. "blog/post.tsx"
-  // We need to find layouts at "", "blog", etc.
   const parts = pageRelPath.split('/');
-  parts.pop(); // remove filename
+  parts.pop();
 
   const chain: string[] = [];
   const dirsToCheck: string[] = [''];
@@ -243,7 +229,6 @@ function buildLayoutChain(
     dirsToCheck.push(accumulated);
   }
 
-  // Walk from root to leaf — outermost layout first
   for (const dir of dirsToCheck) {
     const layout = layouts.find(l => l.dirPattern === dir);
     if (layout) {
@@ -254,32 +239,57 @@ function buildLayoutChain(
   return chain;
 }
 
+export function routingOptions(root: string, config: Pick<VuraConfig, 'api' | 'pages'>, file = '') {
+  const name = file ? `${file} ` : '';
+  const sourceDir = (dir: string, key: string) => {
+    if (typeof dir === 'string' && dir.trim()) {
+      const path = relative(root, resolve(root, dir)).split(sep).join('/');
+      if (path && !isAbsolute(path) && path !== '..' && !path.startsWith('../')) return path;
+    }
+    throw new Error(`${name}${key} must name a directory inside the project root.`);
+  };
+  const { dir: pagesDir = 'src/pages', defaultMode = 'static' } = config.pages ?? {};
+  if (!['static', 'server', 'client', 'hybrid'].includes(defaultMode)) {
+    throw new Error(`${name}pages.defaultMode must be static, server, client, or hybrid.`);
+  }
+  const { dir: apiDir = 'src/api', defaultKind = 'serverless' } = config.api ?? {};
+  if (!['serverless', 'hot', 'task'].includes(defaultKind)) {
+    throw new Error(`${name}api.defaultKind must be serverless, hot, or task.`);
+  }
+  return {
+    pagesDir: sourceDir(pagesDir, 'pages.dir'),
+    apiDir: sourceDir(apiDir, 'api.dir'),
+    defaultMode,
+    defaultKind,
+  };
+}
+
 /**
  * Scan the project and build a complete route manifest.
  */
-export async function buildManifest(projectRoot: string): Promise<RouteManifest> {
-  const apiDir = join(projectRoot, 'src', 'api');
-  const pagesDir = join(projectRoot, 'src', 'pages');
+export async function buildManifest(
+  projectRoot: string,
+  config: Pick<VuraConfig, 'api' | 'pages'> = {},
+): Promise<RouteManifest> {
+  const routing = routingOptions(projectRoot, config);
+  const apiDir = join(projectRoot, routing.apiDir);
+  const pagesDir = join(projectRoot, routing.pagesDir);
 
-  // Scan API routes
   const apiFiles = await scanDir(apiDir, ['.ts', '.js', '.mjs']);
   const api: ApiRoute[] = [];
 
   for (const file of apiFiles) {
     const source = await readFile(file, 'utf-8');
-    const relPath = relative(apiDir, file);
-    const { methods, kind, hasWebsocket, config } = extractApiExports(source);
+    const relPath = relative(apiDir, file).split(sep).join('/');
+    const { methods, kind, hasWebsocket, config } = extractApiExports(source, routing.defaultKind);
 
     // Skip files with no HTTP exports, UNLESS it's a hot route with a websocket
     // handler (ws-only hot routes have no HTTP methods but are still valid routes).
     if (methods.length === 0 && !(kind === 'hot' && hasWebsocket)) continue;
 
     api.push({
-      filePath: relative(projectRoot, file),
-      urlPattern: fileToUrlPattern(
-        relPath,
-        '/api',
-      ),
+      filePath: relative(projectRoot, file).split(sep).join('/'),
+      urlPattern: fileToUrlPattern(relPath, '/api'),
       methods,
       kind,
       hasWebsocket,
@@ -287,9 +297,8 @@ export async function buildManifest(projectRoot: string): Promise<RouteManifest>
     });
   }
 
-  // Scan layout files first
   const pageExtensions = ['.tsx', '.jsx', '.ts', '.js'];
-  const layouts = await scanLayouts(pagesDir, pageExtensions);
+  const layouts = await scanLayouts(projectRoot, pagesDir, pageExtensions);
 
   // Scan pages (excluding layout files)
   const pageFiles = await scanDir(pagesDir, pageExtensions);
@@ -301,18 +310,14 @@ export async function buildManifest(projectRoot: string): Promise<RouteManifest>
     if (isLayoutFile(nameWithoutExt)) continue;
 
     const source = await readFile(file, 'utf-8');
-    const relPath = relative(pagesDir, file);
-    const { mode, hasLoader, hasGetServerData, config } = extractPageConfig(source);
+    const relPath = relative(pagesDir, file).split(sep).join('/');
+    const { mode, hasLoader, hasGetServerData, config } = extractPageConfig(source, routing.defaultMode);
 
-    // Build the layout chain for this page
     const layoutChain = buildLayoutChain(relPath, layouts);
 
     pages.push({
-      filePath: relative(projectRoot, file),
-      urlPattern: fileToUrlPattern(
-        relPath,
-        '',
-      ),
+      filePath: relative(projectRoot, file).split(sep).join('/'),
+      urlPattern: fileToUrlPattern(relPath, ''),
       mode,
       hasLoader,
       hasGetServerData,

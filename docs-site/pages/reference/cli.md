@@ -52,7 +52,7 @@ vura dev [--port <n>] [--host <addr>]
 
 That is the default scaffold. With `vite` installed in the project, `vura dev` runs through the Vite plugin instead of the standalone server.
 
-File changes to `src/api/` and `src/pages/` are picked up without restart. Type changes to route config (e.g. changing `kind`) require a page reload.
+File changes in the configured API and page directories are picked up without restart. Type changes to route config (e.g. changing `kind`) require a page reload.
 
 Without Vite, a save rebuilds only the bundles that import the changed file, and open pages reload once all of them build. Other modules keep their instance, and their module-level state, until a file they import changes. Adding, removing or reconfiguring a route rebuilds everything. While a save fails to build, the dev server keeps serving the last version that built and prints the error.
 
