@@ -326,18 +326,40 @@ export async function executeWithHooks(
 }
 
 /**
- * Source for the generated entries that cannot import core (`dist/functions/`,
- * the Lambda and Cloudflare handlers): `runOnResponse(hooks, ...args)` runs
- * every onResponse hook and reports one that throws the way HookRunner does,
- * then runs the rest. The response is already decided, so a failing hook
- * cannot change it, but it must not fail silently either.
+ * Hook plumbing for the generated API entries that cannot import core
+ * (`dist/functions/`, the Lambda and Cloudflare handlers), so all three run
+ * the same hooks in the same order. Global hooks come first in every phase,
+ * so an app-wide auth or audit hook sees a request before any route's own. A
+ * throwing onError hook hands its error to the next. A throwing onResponse
+ * hook is reported the way HookRegistry does and the rest still run: the
+ * response is already decided, but the failure must not be silent.
  */
-export const ON_RESPONSE_RUNNER_SOURCE = `async function runOnResponse(hooks, ...args) {
-  for (const hook of hooks || []) {
-    try {
-      await hook(...args);
-    } catch (error) {
-      console.error('[vura] onResponse hook error', { error: error instanceof Error ? error.message : String(error), hook: hook.name || '<anonymous>' });
-    }
+export const HOOK_HELPERS_SOURCE: string = `function normalizeHooks(hooks) {
+  const list = (value) => value ? (Array.isArray(value) ? value : [value]) : [];
+  return { onRequest: list(hooks.onRequest), onError: list(hooks.onError), onResponse: list(hooks.onResponse) };
+}
+
+function mergeHooks(globalHooks, routeHooks) {
+  const merged = (name) => [...globalHooks[name], ...routeHooks[name]];
+  return { onRequest: merged('onRequest'), onError: merged('onError'), onResponse: merged('onResponse') };
+}
+
+async function runHooks(hooks, ...args) {
+  for (const hook of hooks) await hook(...args);
+}
+
+async function runOnError(error, req, reply, hooks) {
+  let handled = false;
+  for (const hook of hooks) {
+    try { await hook(error, req, reply); handled = true; }
+    catch (hookError) { error = hookError; }
+  }
+  return { handled, error };
+}
+
+async function runOnResponse(hooks, ...args) {
+  for (const hook of hooks) {
+    try { await hook(...args); }
+    catch (error) { console.error('[vura] onResponse hook error', { error: error instanceof Error ? error.message : String(error), hook: hook.name || '<anonymous>' }); }
   }
 }`;
