@@ -35,7 +35,7 @@ function findPackageJson(startDir: string): string | null {
   }
 }
 
-/** create-vura's own package.json: where it is, and its contents when it parses. */
+/** create-vura's own package.json path and contents. */
 function ownPackageMetadata(): { packageJsonPath: string | null; packageJson: CreateVuraPackageMetadata | null } {
   const packageJsonPath = findPackageJson(path.dirname(fileURLToPath(import.meta.url)));
   return { packageJsonPath, packageJson: packageJsonPath ? readJsonFile<CreateVuraPackageMetadata>(packageJsonPath) : null };

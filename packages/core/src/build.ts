@@ -678,11 +678,12 @@ export interface BuildResult {
 /**
  * Run the Vura build pipeline.
  *
- * 1. Generate server entry (for hot server deployment)
- * 2. Generate function entries (for serverless deployment)
- * 3. Generate task entries (for serverless task execution)
- * 4. Write manifest.json
- * 5. Run adapter.buildEnd() if configured
+ * 1. Bundle API, server page, layout, middleware and action modules
+ * 2. Generate server entry (for hot server deployment)
+ * 3. Generate function entries (for serverless deployment)
+ * 4. Generate task entries (for serverless task execution)
+ * 5. Write manifest.json, then remove outputs this build did not write
+ * 6. Run adapter.buildEnd() if configured
  */
 export async function build(
   manifest: RouteManifest,
