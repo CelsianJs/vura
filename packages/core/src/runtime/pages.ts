@@ -34,7 +34,7 @@ import { h, type Component, type VNode, type VNodeChild } from 'what-framework';
 // document.js, not static-render.js: this module is bundled into the
 // Cloudflare Worker and the Lambda pages function, and static-render.js
 // imports node:fs/promises at module scope, which does not resolve there.
-import { wrapDocument, documentShell, type DocumentOptions } from '../document.js';
+import { wrapDocument, documentShell, DEFAULT_PAGE_TITLE, type DocumentOptions } from '../document.js';
 import { buildVuraCacheTagHeader } from './cache-tags.js';
 import { compilePageRoutes, matchPageRoute } from '../match.js';
 import {
@@ -336,7 +336,7 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
       });
     }
     const { open, close } = documentShell({
-      title: pageConfig.title ?? 'Vura App',
+      title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
       meta: pageConfig.meta ?? [],
       styles: pageConfig.styles ?? [],
       scripts: [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(page) ?? [])],
@@ -434,7 +434,7 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
 
       // Produce full HTML document
       const html = wrapDocument(renderToString(vnode), {
-        title: pageConfig.title ?? 'Vura App',
+        title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
         meta: pageConfig.meta ?? [],
         styles: pageConfig.styles ?? [],
         scripts: [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(p) ?? [])],

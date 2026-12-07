@@ -25,6 +25,8 @@ import {
   matchApiPath,
   getLogger,
   wrapDocument,
+  DEFAULT_PAGE_TITLE,
+  CLIENT_PAGE_SHELL,
   clientLayoutPayload,
   layoutExportsLoader,
   escapeHtml,
@@ -790,8 +792,8 @@ export async function startStandaloneServer(
                 layoutExportsLoader(opts.projectRoot, layoutPath) ? loadHandlerCached(layoutPath, requestModules) : undefined,
               ),
             );
-            const html = wrapDocument('<div id="loading">Loading...</div>', {
-              title: pageConfig.title ?? 'Vura App',
+            const html = wrapDocument(CLIENT_PAGE_SHELL, {
+              title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
               meta: pageConfig.meta ?? [],
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(pageMatch.page), reloadScript],

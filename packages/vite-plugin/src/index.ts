@@ -23,6 +23,8 @@ import {
   matchApiPath,
   compileRoutes,
   wrapDocument,
+  DEFAULT_PAGE_TITLE,
+  CLIENT_PAGE_SHELL,
   clientLayoutPayload,
   layoutExportsLoader,
   escapeHtml,
@@ -705,8 +707,8 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
                 layoutExportsLoader(projectRoot, layoutPath) ? server.ssrLoadModule(`/${layoutPath}`) : undefined,
               ),
             );
-            const html = wrapDocument('<div id="loading">Loading...</div>', {
-              title: pageConfig.title ?? 'Vura App',
+            const html = wrapDocument(CLIENT_PAGE_SHELL, {
+              title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
               meta: pageConfig.meta ?? [],
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(matched.page)],

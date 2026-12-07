@@ -1,12 +1,14 @@
 /**
- * Page Renderer
+ * Build-time page rendering.
  *
- * Renders page components to HTML for all page modes:
- *   - static: pre-render at build time → HTML files
- *   - server: render per-request at runtime (handled by server entry)
- *   - hybrid: static shell + island markers for client hydration
- *   - client: minimal shell + JS bundle for SPA
+ * `vura build` renders every page that is not a server page here, once:
+ *   - static and hybrid: the page inside its layouts, with their loaders run
+ *     without a request; a hybrid page also gets its browser module to hydrate
+ *   - client: a loading shell, the browser module that mounts the page, and
+ *     its layouts' loader data
+ * Server pages render per request, in runtime/pages.ts.
  *
+ * Also generates the browser entry for client and hybrid pages.
  * Uses What Framework's renderToString (required peer dependency).
  */
 
@@ -26,7 +28,7 @@ import {
   type LoaderSegment,
 } from './runtime/loader.js';
 import { extractPageConfig, type PageRoute } from './manifest.js';
-import { documentShell, wrapDocument, escapeHtml } from './document.js';
+import { documentShell, wrapDocument, escapeHtml, DEFAULT_PAGE_TITLE, CLIENT_PAGE_SHELL } from './document.js';
 import type { DocumentOptions } from './document.js';
 import type { PageComponent, PageModuleConfig } from './runtime/pages.js';
 
@@ -109,11 +111,11 @@ export async function clientLayoutPayload(
 }
 
 /**
- * Render all static pages from compiled page modules.
+ * Render every build-time page (static, hybrid and client) into
+ * `<outDir>/static/`. Server pages are skipped: they render per request.
  *
- * Each page module should export:
- *   - default: Component function (returns VNode)
- *   - page (optional): { title, meta, styles, scripts }
+ * A page module exports its component as `default`, and optionally a `page`
+ * config (title, meta, styles, scripts, head, props) and a `loader`.
  */
 export async function renderStaticPages(
   pages: PageRoute[],
@@ -121,8 +123,6 @@ export async function renderStaticPages(
   outDir: string,
   options: StaticRenderOptions = {},
 ): Promise<PageRenderResult[]> {
-  // Render static, client, and hybrid pages at build time.
-  // Server pages are skipped (rendered at runtime).
   const buildTimePages = pages.filter(p => p.mode !== 'server');
   const results: PageRenderResult[] = [];
 
@@ -151,125 +151,123 @@ async function renderOnePage(
   outDir: string,
   options: StaticRenderOptions,
 ): Promise<PageRenderResult | null> {
-  {
-    const mod = await loadModule(page.filePath);
-    const Component = mod.default;
-    const pageConfig = mod.page ?? {};
+  const mod = await loadModule(page.filePath);
+  const Component = mod.default;
+  const pageConfig = mod.page ?? {};
 
-    if (typeof Component !== 'function') {
-      console.warn(`  [then] Warning: ${page.filePath} has no default export component`);
-      return null;
+  if (typeof Component !== 'function') {
+    console.warn(`  [then] Warning: ${page.filePath} has no default export component`);
+    return null;
+  }
+
+  let bodyHtml: string;
+  let loaderPayload = '';
+  const scripts = [...(pageConfig.scripts ?? [])];
+  const preloads = options.clientPreloads?.[page.filePath] ?? [];
+
+  if (page.mode === 'client') {
+    // Client mode: minimal shell, JS does the rendering
+    bodyHtml = CLIENT_PAGE_SHELL;
+    const clientScript = options.clientScripts?.[page.filePath];
+    if (clientScript) scripts.push(clientScript);
+    else scripts.push(`/${page.filePath.replace(/\.(tsx|jsx|ts|js)$/, '.js')}`);
+    const layoutMods = await Promise.all(
+      (page.layouts ?? []).map((layoutPath) =>
+        options.layoutHasLoader?.(layoutPath) ? loadModule(layoutPath) : undefined,
+      ),
+    );
+    loaderPayload = await clientLayoutPayload(page, layoutMods);
+  } else {
+    // Static and hybrid: pre-render the component.
+    //
+    // A loader on a build-time page runs HERE, once, with no request. That is
+    // the whole difference between `static` and `server`: same loader code,
+    // resolved at build instead of per request. `ctx.request` is absent, which
+    // is why LoaderContext declares it optional.
+    // The layout chain runs here exactly as it does on the server path.
+    // Build-time pages used to skip layouts entirely: a `_layout.tsx` in a
+    // directory of static or hybrid pages was silently ignored, so the same
+    // page rendered with its layout in `vura dev` and without it in the
+    // build. The loader segments are keyed the same way as the server path
+    // (`layout:0`, `layout:1`, `page`), which is what lets a hybrid page's
+    // browser bundle rebuild the same tree from the serialized payload.
+    const layoutMods: StaticPageModule[] = [];
+    for (const layoutPath of page.layouts ?? []) {
+      layoutMods.push(await loadModule(layoutPath));
     }
 
-    let bodyHtml: string;
-    let loaderPayload = '';
-    const scripts = [...(pageConfig.scripts ?? [])];
-    const preloads = options.clientPreloads?.[page.filePath] ?? [];
+    const segments: LoaderSegment[] = [
+      ...layoutMods.map((layout, i) => ({ id: `layout:${i}`, loader: layout.loader })),
+      { id: 'page', loader: mod.loader, getServerData: mod.getServerData },
+    ];
+    const loaded = await runBuildTimeLoaders(page, segments);
+    const pageData = loaded.data[loaded.data.length - 1];
+    const legacyProps =
+      typeof mod.loader !== 'function' && typeof mod.getServerData === 'function' && pageData && typeof pageData === 'object'
+        ? (pageData as Record<string, unknown>)
+        : {};
 
-    if (page.mode === 'client') {
-      // Client mode: minimal shell, JS does the rendering
-      bodyHtml = '<div id="loading">Loading...</div>';
-      const clientScript = options.clientScripts?.[page.filePath];
-      if (clientScript) scripts.push(clientScript);
-      else scripts.push(`/${page.filePath.replace(/\.(tsx|jsx|ts|js)$/, '.js')}`);
-      const layoutMods = await Promise.all(
-        (page.layouts ?? []).map((layoutPath) =>
-          options.layoutHasLoader?.(layoutPath) ? loadModule(layoutPath) : undefined,
-        ),
-      );
-      loaderPayload = await clientLayoutPayload(page, layoutMods);
-    } else {
-      // Static and hybrid: pre-render the component.
-      //
-      // A loader on a build-time page runs HERE, once, with no request. That is
-      // the whole difference between `static` and `server`: same loader code,
-      // resolved at build instead of per request. `ctx.request` is absent, which
-      // is why LoaderContext declares it optional.
-      // The layout chain runs here exactly as it does on the server path.
-      // Build-time pages used to skip layouts entirely: a `_layout.tsx` in a
-      // directory of static or hybrid pages was silently ignored, so the same
-      // page rendered with its layout in `vura dev` and without it in the
-      // build. The loader segments are keyed the same way as the server path
-      // (`layout:0`, `layout:1`, `page`), which is what lets a hybrid page's
-      // browser bundle rebuild the same tree from the serialized payload.
-      const layoutMods: StaticPageModule[] = [];
-      for (const layoutPath of page.layouts ?? []) {
-        layoutMods.push(await loadModule(layoutPath));
-      }
-
-      const segments: LoaderSegment[] = [
-        ...layoutMods.map((layout, i) => ({ id: `layout:${i}`, loader: layout.loader })),
-        { id: 'page', loader: mod.loader, getServerData: mod.getServerData },
-      ];
-      const loaded = await runBuildTimeLoaders(page, segments);
-      const pageData = loaded.data[loaded.data.length - 1];
-      const legacyProps =
-        typeof mod.loader !== 'function' && typeof mod.getServerData === 'function' && pageData && typeof pageData === 'object'
-          ? (pageData as Record<string, unknown>)
-          : {};
-
-      // h(), not a direct call: a component invoked directly has no component
-      // context, so every What hook inside it — including the useContext that
-      // useLoaderData is built on — has nothing to read.
-      const pageComponent: PageComponent = Component;
-      let vnode = h(
-        LoaderDataProvider,
-        { value: pageData },
-        h(pageComponent, { ...(pageConfig.props ?? {}), ...legacyProps }),
-      );
-      for (let i = layoutMods.length - 1; i >= 0; i--) {
-        const Layout: PageComponent | undefined = layoutMods[i]?.default;
-        if (typeof Layout === 'function') {
-          vnode = h(
-            LoaderDataProvider,
-            { value: loaded.data[i] },
-            h(Layout, { children: vnode }),
-          );
-        }
-      }
-      bodyHtml = renderToString(vnode);
-      if (typeof bodyHtml === 'string' && /^\s*&lt;/.test(bodyHtml)) {
-        console.warn(
-          `  [then] Warning: ${page.filePath} returned an HTML string — it will be escaped and render as literal text. Return JSX / h() nodes instead.`,
+    // h(), not a direct call: a component invoked directly has no component
+    // context, so every What hook inside it — including the useContext that
+    // useLoaderData is built on — has nothing to read.
+    const pageComponent: PageComponent = Component;
+    let vnode = h(
+      LoaderDataProvider,
+      { value: pageData },
+      h(pageComponent, { ...(pageConfig.props ?? {}), ...legacyProps }),
+    );
+    for (let i = layoutMods.length - 1; i >= 0; i--) {
+      const Layout: PageComponent | undefined = layoutMods[i]?.default;
+      if (typeof Layout === 'function') {
+        vnode = h(
+          LoaderDataProvider,
+          { value: loaded.data[i] },
+          h(Layout, { children: vnode }),
         );
       }
-      loaderPayload = serializeLoaderPayload(loaded.byId);
-
-      if (page.mode === 'hybrid') {
-        // Hybrid pages include their browser bundle for hydration/island code.
-        const clientScript = options.clientScripts?.[page.filePath];
-        if (clientScript) scripts.push(clientScript);
-      }
     }
+    bodyHtml = renderToString(vnode);
+    if (typeof bodyHtml === 'string' && /^\s*&lt;/.test(bodyHtml)) {
+      console.warn(
+        `  [then] Warning: ${page.filePath} returned an HTML string — it will be escaped and render as literal text. Return JSX / h() nodes instead.`,
+      );
+    }
+    loaderPayload = serializeLoaderPayload(loaded.byId);
 
-    // Wrap in full HTML document
-    const html = wrapDocument(bodyHtml, {
-      title: pageConfig.title ?? 'Vura App',
-      meta: pageConfig.meta ?? [],
-      styles: pageConfig.styles ?? [],
-      scripts,
-      preloads,
-      head: pageConfig.head ?? '',
-      bodyEnd: loaderPayload,
-    });
-
-    // Determine output path
-    const outputPath = join(
-      outDir,
-      'static',
-      page.urlPattern === '/' ? 'index.html' : `${page.urlPattern}/index.html`,
-    );
-
-    await mkdir(dirname(outputPath), { recursive: true });
-    await writeFile(outputPath, html);
-
-    return {
-      urlPattern: page.urlPattern,
-      filePath: page.filePath,
-      html,
-      outputPath,
-    };
+    if (page.mode === 'hybrid') {
+      // Hybrid pages include their browser bundle for hydration/island code.
+      const clientScript = options.clientScripts?.[page.filePath];
+      if (clientScript) scripts.push(clientScript);
+    }
   }
+
+  // Wrap in full HTML document
+  const html = wrapDocument(bodyHtml, {
+    title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
+    meta: pageConfig.meta ?? [],
+    styles: pageConfig.styles ?? [],
+    scripts,
+    preloads,
+    head: pageConfig.head ?? '',
+    bodyEnd: loaderPayload,
+  });
+
+  // Determine output path
+  const outputPath = join(
+    outDir,
+    'static',
+    page.urlPattern === '/' ? 'index.html' : `${page.urlPattern}/index.html`,
+  );
+
+  await mkdir(dirname(outputPath), { recursive: true });
+  await writeFile(outputPath, html);
+
+  return {
+    urlPattern: page.urlPattern,
+    filePath: page.filePath,
+    html,
+    outputPath,
+  };
 }
 
 // ─── Client Entry Generator ───
@@ -368,5 +366,5 @@ function _renderVuraBootError(root, err, dev) {
 // needs it inside a Cloudflare Worker bundle, and this module's `node:fs` /
 // `node:path` imports cannot resolve there. Re-exported so `wrapDocument` and
 // `escapeHtml` keep the import path the docs and the vite plugin already use.
-export { documentShell, wrapDocument, escapeHtml };
+export { documentShell, wrapDocument, escapeHtml, DEFAULT_PAGE_TITLE, CLIENT_PAGE_SHELL };
 export type { DocumentOptions };
