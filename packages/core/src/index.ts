@@ -168,6 +168,7 @@ export {
   withValidation,
   validateRequest,
   validateTaskInput,
+  VALIDATE_REQUEST_SOURCE,
 } from './validation.js';
 
 export type {

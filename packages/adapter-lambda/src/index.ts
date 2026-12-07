@@ -27,6 +27,7 @@ import {
   withSecurityHeaders,
   securityHeadersSource,
   ON_RESPONSE_RUNNER_SOURCE,
+  VALIDATE_REQUEST_SOURCE,
   HASHED_CLIENT_BUNDLE,
 } from '@celsian/vura-core';
 import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
@@ -664,39 +665,7 @@ function normalizeHooks(hooks) {
   };
 }
 
-function validationIssues(target, error) {
-  const issues = (error && Array.isArray(error.issues)) ? error.issues : [{ path: [], message: error?.message || 'Invalid value' }];
-  return { target, issues: issues.map(i => ({ path: Array.isArray(i.path) ? i.path.join('.') : String(i.path || ''), message: i.message || 'Invalid value', ...(i.code ? { code: i.code } : {}) })) };
-}
-
-function validateRequest(req, schema) {
-  const errors = [];
-  if (schema.body) {
-    const r = schema.body.safeParse(req.parsedBody);
-    if (!r.success) errors.push(validationIssues('body', r.error));
-    else { req.parsedBody = r.data; req.body = r.data; }
-  }
-  if (schema.query) {
-    const r = schema.query.safeParse(req.query);
-    if (!r.success) errors.push(validationIssues('query', r.error));
-    // Match the celsian runtime: the validated+coerced output replaces
-    // req.query, so reading it never hands back input that skipped the schema.
-    // req.parsedQuery is the explicitly-typed alias.
-    else { req.parsedQuery = r.data; req.query = r.data; }
-  }
-  if (schema.params) {
-    const r = schema.params.safeParse(req.params);
-    if (!r.success) errors.push(validationIssues('params', r.error));
-    else req.params = r.data;
-  }
-  if (errors.length > 0) {
-    const issueCount = errors.reduce((acc, e) => acc + e.issues.length, 0);
-    const message = 'Validation failed: ' + issueCount + ' issue' + (issueCount > 1 ? 's' : '') + ' in ' + errors.map(e => e.target).join(', ');
-    return { statusCode: 400, body: { error: message, code: 'VALIDATION_ERROR', details: errors } };
-  }
-  req.validated = { body: req.parsedBody, query: schema.query ? req.parsedQuery : req.query, params: req.params };
-  return null;
-}
+${VALIDATE_REQUEST_SOURCE}
 
 // Global hooks run before the route's own, in each phase. Same merge the
 // generated dist/functions/ entry does: an app-wide auth or audit hook has to
