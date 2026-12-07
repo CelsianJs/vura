@@ -5,15 +5,11 @@
  * Produces a SAM template, per-function handler files, and samconfig.toml.
  */
 
-import type { PluginBuild } from 'esbuild';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  vuraCoreRuntimeShimContents,
-  serverlessRevalidateStubs,
   pruneStaleOutputs,
   findGlobalHooksFile,
   serverPagesOf,
@@ -28,6 +24,8 @@ import {
   securityHeadersSource,
   HOOK_HELPERS_SOURCE,
   HEADER_ACCESSORS_SOURCE,
+  adapterCorePackageDir,
+  serverlessRuntimeShimPlugin,
   NOT_FOUND_HTML,
   RUN_API_REQUEST_SOURCE,
   QUERY_FROM_URL_SOURCE,
@@ -41,47 +39,7 @@ import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/
 import type { ApiRoute, HttpMethod, PageRoute } from '@celsian/vura-core';
 
 
-const require = createRequire(import.meta.url);
-
-function resolveCorePackageDir(): string {
-  try {
-    return dirname(require.resolve('@celsian/vura-core'));
-  } catch {
-    const localCore = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', '@celsian', 'vura-core');
-    return join(localCore, existsSync(join(localCore, 'src')) ? 'src' : 'dist');
-  }
-}
-
-const CORE_PACKAGE_DIR = resolveCorePackageDir();
-
-function coreModuleExt(moduleName: string): string {
-  return existsSync(join(CORE_PACKAGE_DIR, `${moduleName}.ts`)) ? 'ts' : 'js';
-}
-
-function vuraCoreRuntimeShimPlugin() {
-  return {
-    name: 'vura-core-runtime-shim',
-    setup(build: PluginBuild) {
-      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
-        path: join(CORE_PACKAGE_DIR, `jsx-runtime.${coreModuleExt('jsx-runtime')}`),
-      }));
-      build.onResolve({ filter: /^@celsian\/vura-core$/ }, () => ({
-        path: '@celsian/vura-core',
-        namespace: 'vura-core-runtime-shim',
-      }));
-      build.onLoad({ filter: /.*/, namespace: 'vura-core-runtime-shim' }, () => ({
-        loader: 'js',
-        resolveDir: CORE_PACKAGE_DIR,
-        contents: vuraCoreRuntimeShimContents({
-          packageDir: CORE_PACKAGE_DIR,
-          // No Node server inside a Lambda function bundle.
-          includeServerRuntime: false,
-          extra: serverlessRevalidateStubs('Lambda functions'),
-        }),
-      }));
-    },
-  };
-}
+const CORE_PACKAGE_DIR = adapterCorePackageDir(import.meta.url);
 
 // ─── Public Types ───
 
@@ -1213,7 +1171,7 @@ async function bundleRouteModule(route: Pick<ApiRoute, 'filePath'>, projectRoot:
       join(process.cwd(), 'node_modules'),
       join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules'),
     ],
-    plugins: [vuraCoreRuntimeShimPlugin()],
+    plugins: [serverlessRuntimeShimPlugin(CORE_PACKAGE_DIR, 'Lambda functions')],
     external: ['what-framework', 'what-framework/*'],
   });
 }

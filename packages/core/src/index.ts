@@ -82,6 +82,8 @@ export {
   collectPageAssets,
   copyPageAssets,
   writeAssetSecurityHeaders,
+  adapterCorePackageDir,
+  serverlessRuntimeShimPlugin,
 } from './adapter-pages.js';
 
 export type { PageAsset } from './adapter-pages.js';
