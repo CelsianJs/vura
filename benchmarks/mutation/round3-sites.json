@@ -1,0 +1,765 @@
+[
+ {
+  "id": "SH1",
+  "file": "packages/core/src/security-headers.ts",
+  "what": "security.headers false no longer turns defaults off",
+  "find": "if (headers === false) return [];",
+  "replace": "if (false) return [];"
+ },
+ {
+  "id": "SH2",
+  "file": "packages/core/src/security-headers.ts",
+  "what": "override names not lowercased in merge",
+  "find": "merged.set(name.toLowerCase(), value)",
+  "replace": "merged.set(name, value)"
+ },
+ {
+  "id": "SH3",
+  "file": "packages/core/src/security-headers.ts",
+  "what": "removed (false) defaults still listed",
+  "find": "if (value !== false) list.push([name, value]);",
+  "replace": "if (value !== undefined) list.push([name, value]);"
+ },
+ {
+  "id": "SH4",
+  "file": "packages/core/src/security-headers.ts",
+  "what": "setSecurityHeaders overwrites app header",
+  "find": "if (!res.hasHeader(name)) res.setHeader(name, value);",
+  "replace": "res.setHeader(name, value);"
+ },
+ {
+  "id": "SH5",
+  "file": "packages/core/src/security-headers.ts",
+  "what": "withSecurityHeaders overwrites app header",
+  "find": "  const missing = list.filter(([name]) => !response.headers.has(name));\n  if (missing.length === 0) return response;\n  try {\n    for (const [name, value] of missing) response.headers.set(name, value);\n    return response;\n  } catch {\n    // Immutable",
+  "replace": "  const missing = list.filter(() => true);\n  if (missing.length === 0) return response;\n  try {\n    for (const [name, value] of missing) response.headers.set(name, value);\n    return response;\n  } catch {\n    // Immutable"
+ },
+ {
+  "id": "SH6",
+  "file": "packages/core/src/security-headers.ts",
+  "what": "immutable Response returned without headers",
+  "find": "// Immutable headers: copy the response, then set them on the copy.",
+  "replace": "return response;"
+ },
+ {
+  "id": "SH7",
+  "file": "packages/core/src/security-headers.ts",
+  "what": "inlined withSecurityHeaderRecord overwrites app header",
+  "find": "for (const [name, value] of SECURITY_HEADERS) if (!present.has(name)) out[name] = value;",
+  "replace": "for (const [name, value] of SECURITY_HEADERS) out[name] = value;"
+ },
+ {
+  "id": "SH8",
+  "file": "packages/core/src/security-headers.ts",
+  "what": "inlined record check case-sensitive",
+  "find": "new Set(Object.keys(out).map((name) => name.toLowerCase()))",
+  "replace": "new Set(Object.keys(out))"
+ },
+ {
+  "id": "SH9",
+  "file": "packages/core/src/security-headers.ts",
+  "what": "config value newline (header injection) accepted",
+  "find": "/[\\r\\n\\0]/.test(headerValue)",
+  "replace": "/[\\r\\0]/.test(headerValue)"
+ },
+ {
+  "id": "SH10",
+  "file": "packages/core/src/security-headers.ts",
+  "what": "invalid header name accepted",
+  "find": "if (!HEADER_NAME.test(header)) {",
+  "replace": "if (false) {"
+ },
+ {
+  "id": "SC1",
+  "file": "packages/core/src/signed-cookie.ts",
+  "what": "session size cap off by one (> to >=)",
+  "find": "raw.length > MAX_SESSION_COOKIE_BYTES",
+  "replace": "raw.length >= MAX_SESSION_COOKIE_BYTES"
+ },
+ {
+  "id": "SC2",
+  "file": "packages/core/src/signed-cookie.ts",
+  "what": "session size cap dropped",
+  "find": "if (!raw || raw.length > MAX_SESSION_COOKIE_BYTES) return null;",
+  "replace": "if (!raw) return null;"
+ },
+ {
+  "id": "SC3",
+  "file": "packages/core/src/signed-cookie.ts",
+  "what": "signature length check dropped",
+  "find": "  if (expected.length !== signature.length) return false;\n",
+  "replace": ""
+ },
+ {
+  "id": "SC4",
+  "file": "packages/core/src/signed-cookie.ts",
+  "what": "signature compare keeps only the last char",
+  "find": "diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i);",
+  "replace": "diff = expected.charCodeAt(i) ^ signature.charCodeAt(i);"
+ },
+ {
+  "id": "SC5",
+  "file": "packages/core/src/signed-cookie.ts",
+  "what": "array session payload accepted",
+  "find": "if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;",
+  "replace": "if (typeof parsed !== 'object' || parsed === null) return null;"
+ },
+ {
+  "id": "SC6",
+  "file": "packages/core/src/signed-cookie.ts",
+  "what": "prototype keys copied into session data",
+  "find": "if (!SESSION_PROTO_KEYS.has(key)) data[key] = value;",
+  "replace": "data[key] = value;"
+ },
+ {
+  "id": "SC7",
+  "file": "packages/core/src/signed-cookie.ts",
+  "what": "session data gets Object prototype",
+  "find": "const data: SessionData = Object.create(null);",
+  "replace": "const data: SessionData = {};"
+ },
+ {
+  "id": "SC8",
+  "file": "packages/core/src/signed-cookie.ts",
+  "what": "Secure default flipped",
+  "find": "secure: options.secure ?? true,",
+  "replace": "secure: options.secure ?? false,"
+ },
+ {
+  "id": "SC9",
+  "file": "packages/core/src/signed-cookie.ts",
+  "what": "control char boundary 0x1f excluded",
+  "find": "if (code <= 0x1f || code === 0x7f) return true;",
+  "replace": "if (code < 0x1f || code === 0x7f) return true;"
+ },
+ {
+  "id": "SC10",
+  "file": "packages/core/src/signed-cookie.ts",
+  "what": "cookie path with ; accepted",
+  "find": "if (attr && (hasControlChar(attr) || attr.includes(';'))) {",
+  "replace": "if (attr && hasControlChar(attr)) {"
+ },
+ {
+  "id": "CH1",
+  "file": "packages/core/src/cookie-header.ts",
+  "what": "__proto__ cookie name accepted",
+  "find": "if (!key || BLOCKED_COOKIE_KEYS.has(key)) continue;",
+  "replace": "if (!key) continue;"
+ },
+ {
+  "id": "CH2",
+  "file": "packages/core/src/cookie-header.ts",
+  "what": "split at last = (values with =)",
+  "find": "const idx = pair.indexOf('=');",
+  "replace": "const idx = pair.lastIndexOf('=');"
+ },
+ {
+  "id": "CH3",
+  "file": "packages/core/src/cookie-header.ts",
+  "what": "array cookie header keeps only first entry",
+  "find": "Array.isArray(value) ? value.join('; ') : (value ?? '')",
+  "replace": "Array.isArray(value) ? value[0]! : (value ?? '')"
+ },
+ {
+  "id": "CH4",
+  "file": "packages/core/src/cookie-header.ts",
+  "what": "malformed escape drops the cookie value",
+  "find": "      cookies[key] = value;\n",
+  "replace": "      cookies[key] = '';\n"
+ },
+ {
+  "id": "SV1",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "traversal guard accepts sibling dir sharing the prefix (drop + sep)",
+  "find": "if (!realFilePath.startsWith(realBaseDir + sep) && realFilePath !== realBaseDir) continue;",
+  "replace": "if (!realFilePath.startsWith(realBaseDir) && realFilePath !== realBaseDir) continue;"
+ },
+ {
+  "id": "SV2",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "public/ gets index.html fallback (index > 0 to >= 0)",
+  "find": "tryResolveStaticFile(root.dir, root.realDir, pathname, root.index > 0)",
+  "replace": "tryResolveStaticFile(root.dir, root.realDir, pathname, root.index >= 0)"
+ },
+ {
+  "id": "SV3",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "q=0 refused encoding still served",
+  "find": "if (weight > 0) accepted.set(encoding, weight);",
+  "replace": "if (weight >= 0) accepted.set(encoding, weight);"
+ },
+ {
+  "id": "SV4",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "Accept-Encoding wildcard ignored",
+  "find": "const weight = explicit.get(encoding) ?? wildcard ?? 0;",
+  "replace": "const weight = explicit.get(encoding) ?? 0;"
+ },
+ {
+  "id": "SV5",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "tie between q-values picks the later encoding, not br",
+  "find": "if (q !== undefined && (!best || q > accepted.get(best.encoding)!)) best = copy;",
+  "replace": "if (q !== undefined && (!best || q >= accepted.get(best.encoding)!)) best = copy;"
+ },
+ {
+  "id": "SV6",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "precompressed copy older than the file is served",
+  "find": "if (st.isFile() && st.mtimeMs >= source.mtimeMs) {",
+  "replace": "if (st.isFile()) {"
+ },
+ {
+  "id": "SV7",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "precompressed copy symlink guard dropped",
+  "find": "      if (!realPath.startsWith(realBaseDir + sep)) continue;\n",
+  "replace": ""
+ },
+ {
+  "id": "SV8",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "variant cache ignores mtime",
+  "find": "if (!fresh && cached && cached.size === source.size && cached.mtimeMs === source.mtimeMs) return cached.copies;",
+  "replace": "if (!fresh && cached && cached.size === source.size) return cached.copies;"
+ },
+ {
+  "id": "SV9",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "openCopy skips the size/mtime recheck",
+  "find": "if (st.isFile() && st.size === copy.size && st.mtimeMs === copy.mtimeMs) return fd;",
+  "replace": "if (st.isFile()) return fd;"
+ },
+ {
+  "id": "SV10",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "openCopy follows symlinks for direct copies",
+  "find": "(copy.direct ? O_NOFOLLOW : 0)",
+  "replace": "0"
+ },
+ {
+  "id": "SV11",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "If-None-Match: * no longer matches",
+  "find": "    if (ifNoneMatch.trim() === '*') return true;\n",
+  "replace": ""
+ },
+ {
+  "id": "SV12",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "If-None-Match strong compare (weak W/ prefix not stripped)",
+  "find": "return ifNoneMatch.split(',').some(candidate => opaqueTag(candidate.trim()) === tag);",
+  "replace": "return ifNoneMatch.split(',').some(candidate => candidate.trim() === etag);"
+ },
+ {
+  "id": "SV13",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "If-Modified-Since boundary <= to <",
+  "find": "Math.floor(mtimeMs / 1000) * 1000 <= since",
+  "replace": "Math.floor(mtimeMs / 1000) * 1000 < since"
+ },
+ {
+  "id": "SV14",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "ETag no longer distinct per encoding",
+  "find": "${encoding ? `-${encoding}` : ''}",
+  "replace": ""
+ },
+ {
+  "id": "SV15",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "existing Vary replaced instead of extended",
+  "find": "headers.vary = vary ? `${Array.isArray(vary) ? vary.join(', ') : String(vary)}, Accept-Encoding` : 'Accept-Encoding';",
+  "replace": "headers.vary = 'Accept-Encoding';"
+ },
+ {
+  "id": "SV16",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "public/ ignores static.publicCacheControl",
+  "find": ": root.index === 0 ? publicCacheControl : REVALIDATE_CACHE_CONTROL;",
+  "replace": ": REVALIDATE_CACHE_CONTROL;"
+ },
+ {
+  "id": "SV17",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "middleware-matched static reply cacheable (private dropped)",
+  "find": "    const cacheControl = privateResponse\n      ? 'private, no-store'",
+  "replace": "    const cacheControl = false\n      ? 'private, no-store'"
+ },
+ {
+  "id": "SV18",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "VURA_ACCESS_LOG case-sensitive",
+  "find": "return /^(1|true|yes)$/i.test((env.VURA_ACCESS_LOG",
+  "replace": "return /^(1|true|yes)$/.test((env.VURA_ACCESS_LOG"
+ },
+ {
+  "id": "SV19",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "access log trusts any x-request-id (log injection)",
+  "find": "typeof sent === 'string' && REQUEST_ID.test(sent) ? sent",
+  "replace": "typeof sent === 'string' ? sent"
+ },
+ {
+  "id": "SV20",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "access log keeps the query string",
+  "find": "path: (req.url ?? '/').split('?')[0]!,",
+  "replace": "path: req.url ?? '/',"
+ },
+ {
+  "id": "SV21",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "aborted request logged with its status, not 499",
+  "find": "res.writableFinished ? res.statusCode : 499",
+  "replace": "res.statusCode"
+ },
+ {
+  "id": "SV22",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "middleware value for a security header no longer replaces the default",
+  "find": "if (!nodeRes.hasHeader(key) || isSecurityHeader(securityHeaders, key)) nodeRes.setHeader(key, value);",
+  "replace": "if (!nodeRes.hasHeader(key)) nodeRes.setHeader(key, value);"
+ },
+ {
+  "id": "SV23",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "security headers not applied by the Node server",
+  "find": "    setSecurityHeaders(nodeRes, securityHeaders);\n    if (accessLog) {",
+  "replace": "    if (accessLog) {"
+ },
+ {
+  "id": "SV24",
+  "file": "packages/core/src/runtime/server.ts",
+  "what": "12-hex hashed bundle no longer immutable",
+  "find": "(?:[a-f0-9]{12}|[A-Z2-7]{8})",
+  "replace": "(?:[a-f0-9]{8}|[A-Z2-7]{8})"
+ },
+ {
+  "id": "AC1",
+  "file": "packages/core/src/runtime/actions.ts",
+  "what": "64-hex CSRF cookie format check dropped",
+  "find": "if (!cookieToken || !CSRF_TOKEN.test(cookieToken) || !headerToken",
+  "replace": "if (!cookieToken || !headerToken"
+ },
+ {
+  "id": "AC2",
+  "file": "packages/core/src/runtime/actions.ts",
+  "what": "CSRF token regex end anchor dropped",
+  "find": "const CSRF_TOKEN = /^[0-9a-f]{64}$/;",
+  "replace": "const CSRF_TOKEN = /^[0-9a-f]{64}/;"
+ },
+ {
+  "id": "AC3",
+  "file": "packages/core/src/runtime/actions.ts",
+  "what": "timingSafeEqual length check dropped (prefix header accepted)",
+  "find": "  if (a.length !== b.length) return false;\n",
+  "replace": ""
+ },
+ {
+  "id": "AC4",
+  "file": "packages/core/src/runtime/actions.ts",
+  "what": "request with neither Sec-Fetch-Site nor Origin accepted",
+  "find": "  if (!origin) return false;\n",
+  "replace": "  if (!origin) return true;\n"
+ },
+ {
+  "id": "AC5",
+  "file": "packages/core/src/runtime/actions.ts",
+  "what": "Origin compare ignores port (host to hostname)",
+  "find": "return new URL(origin).host === new URL(req.url).host;",
+  "replace": "return new URL(origin).hostname === new URL(req.url).hostname;"
+ },
+ {
+  "id": "AC6",
+  "file": "packages/core/src/runtime/actions.ts",
+  "what": "argument size boundary > to >=",
+  "find": "if (JSON.stringify(args).length > max) {",
+  "replace": "if (JSON.stringify(args).length >= max) {"
+ },
+ {
+  "id": "AC7",
+  "file": "packages/core/src/runtime/actions.ts",
+  "what": "non-array args accepted",
+  "find": "if (!Array.isArray(args)) {",
+  "replace": "if (args === undefined) {"
+ },
+ {
+  "id": "AU1",
+  "file": "packages/core/src/auth.ts",
+  "what": "secret length boundary < to <=",
+  "find": "if (secret.length < MIN_SECRET_LEN) {",
+  "replace": "if (secret.length <= MIN_SECRET_LEN) {"
+ },
+ {
+  "id": "AU2",
+  "file": "packages/core/src/auth.ts",
+  "what": "unchanged session still emits Set-Cookie",
+  "find": "      if (current === originalJson) return undefined; // unchanged — no Set-Cookie\n",
+  "replace": ""
+ },
+ {
+  "id": "AU3",
+  "file": "packages/core/src/auth.ts",
+  "what": "readSession ignores a custom cookie name",
+  "find": "cookies[opts.cookieName ?? DEFAULT_COOKIE_NAME]",
+  "replace": "cookies[DEFAULT_COOKIE_NAME]"
+ },
+ {
+  "id": "AU4",
+  "file": "packages/core/src/auth.ts",
+  "what": "session cookie Path=/ default dropped",
+  "find": "{ httpOnly: true, sameSite: 'lax', path: '/', ...opts.cookie }",
+  "replace": "{ httpOnly: true, sameSite: 'lax', ...opts.cookie }"
+ },
+ {
+  "id": "AU5",
+  "file": "packages/core/src/auth.ts",
+  "what": "readSession secret check dropped",
+  "find": "  assertSecret('readSession', opts.secret);\n",
+  "replace": ""
+ },
+ {
+  "id": "VA1",
+  "file": "packages/core/src/validation.ts",
+  "what": "inlined validateRequest passes a request with one failing target",
+  "find": "  if (errors.length) {\n    const issueCount = errors.reduce((count, error) => count + error.issues.length, 0);\n    const message = 'Validation failed: ' + issueCount",
+  "replace": "  if (errors.length > 1) {\n    const issueCount = errors.reduce((count, error) => count + error.issues.length, 0);\n    const message = 'Validation failed: ' + issueCount"
+ },
+ {
+  "id": "VA2",
+  "file": "packages/core/src/validation.ts",
+  "what": "inlined validateRequest leaves raw query in req.query",
+  "find": "else { req.parsedQuery = result.data; req.query = result.data; }",
+  "replace": "else { req.parsedQuery = result.data; }"
+ },
+ {
+  "id": "VA3",
+  "file": "packages/core/src/validation.ts",
+  "what": "inlined validateRequest drops coerced params",
+  "find": "    else req.params = result.data;\n  }\n  if (errors.length) {\n    const issueCount",
+  "replace": "  }\n  if (errors.length) {\n    const issueCount"
+ },
+ {
+  "id": "LG1",
+  "file": "packages/core/src/logger.ts",
+  "what": "cookie field no longer redacted",
+  "find": "authorization|cookie|set-cookie|",
+  "replace": "authorization|set-cookie|"
+ },
+ {
+  "id": "LG2",
+  "file": "packages/core/src/logger.ts",
+  "what": "redaction case-sensitive",
+  "find": "private[-_]?key)$/i;",
+  "replace": "private[-_]?key)$/;"
+ },
+ {
+  "id": "LG3",
+  "file": "packages/core/src/logger.ts",
+  "what": "pretty format skips redaction",
+  "find": "JSON.stringify(rest, redactCredential)",
+  "replace": "JSON.stringify(rest)"
+ },
+ {
+  "id": "MT1",
+  "file": "packages/core/src/match.ts",
+  "what": "more static segments rank a catch-all later",
+  "find": "1e6 - 10 * statics - 3 * (params - 1)",
+  "replace": "1e6 + 10 * statics - 3 * (params - 1)"
+ },
+ {
+  "id": "MW1",
+  "file": "packages/core/src/runtime/middleware.ts",
+  "what": "matcher end anchor dropped (prefix match)",
+  "find": "return { regex: new RegExp(`${source}/?$`), names };",
+  "replace": "return { regex: new RegExp(`${source}/?`), names };"
+ },
+ {
+  "id": "MW2",
+  "file": "packages/core/src/runtime/middleware.ts",
+  "what": "internal /_then and /__vura paths run middleware",
+  "find": "      if (INTERNAL_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return {};\n",
+  "replace": ""
+ },
+ {
+  "id": "MW3",
+  "file": "packages/core/src/runtime/middleware.ts",
+  "what": "catch-all matcher no longer matches its bare prefix",
+  "find": "if (source.endsWith('(.*)')) source = `${source.slice(0, -'/(.*)'.length)}(?:/(.*))?`;",
+  "replace": "if (false) source = `${source.slice(0, -'/(.*)'.length)}(?:/(.*))?`;"
+ },
+ {
+  "id": "CF1",
+  "file": "packages/core/src/config.ts",
+  "what": "bodyLimit 0 (limit off) rejected (< 0 to <= 0)",
+  "find": "!Number.isSafeInteger(value) || value < 0) {",
+  "replace": "!Number.isSafeInteger(value) || value <= 0) {"
+ },
+ {
+  "id": "CF2",
+  "file": "packages/core/src/config.ts",
+  "what": "fractional bodyLimit accepted",
+  "find": "typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0",
+  "replace": "typeof value !== 'number' || value < 0"
+ },
+ {
+  "id": "CF3",
+  "file": "packages/core/src/config.ts",
+  "what": "publicCacheControl with a newline accepted",
+  "find": "value.trim() === '' || /[\\r\\n\\0]/.test(value)",
+  "replace": "value.trim() === '' || /[\\r\\0]/.test(value)"
+ },
+ {
+  "id": "BD1",
+  "file": "packages/core/src/build.ts",
+  "what": "generated function entry fetch skips security headers",
+  "find": "    return withSecurityHeaders(await handle(request));",
+  "replace": "    return await handle(request);"
+ },
+ {
+  "id": "BD2",
+  "file": "packages/core/src/build.ts",
+  "what": "generated task entry JSON reply skips security headers",
+  "find": "headers: withSecurityHeaderRecord({ 'content-type': 'application/json' })",
+  "replace": "headers: { 'content-type': 'application/json' }"
+ },
+ {
+  "id": "CP1",
+  "file": "packages/compiler/src/index.ts",
+  "what": "getServerData page without mode becomes static",
+  "find": "if (!pageMode && hasGetServerData) pageMode = 'server';",
+  "replace": "if (!pageMode && hasGetServerData) pageMode = 'static';"
+ },
+ {
+  "id": "CP2",
+  "file": "packages/compiler/src/index.ts",
+  "what": "spread in route config no longer refused by name",
+  "find": "      if (this.source.startsWith('...', this.index)) {\n        this.fail('spread properties are not allowed');\n      }\n",
+  "replace": ""
+ },
+ {
+  "id": "CL1",
+  "file": "packages/cli/src/usage.ts",
+  "what": "single-dash unknown flag accepted",
+  "find": "if (!arg.startsWith('-') || arg === '-') continue;",
+  "replace": "if (!arg.startsWith('--')) continue;"
+ },
+ {
+  "id": "CL2",
+  "file": "packages/cli/src/usage.ts",
+  "what": "--flag=value hint dropped",
+  "find": "if (arg.includes('=') && flags.some((f) => f.name === name && f.value)) {",
+  "replace": "if (false) {"
+ },
+ {
+  "id": "CL3",
+  "file": "packages/cli/src/usage.ts",
+  "what": "flag in subcommand position not reported as missing subcommand",
+  "find": "if (given === undefined || given.startsWith('-')) return",
+  "replace": "if (given === undefined) return"
+ },
+ {
+  "id": "CL4",
+  "file": "packages/cli/src/usage.ts",
+  "what": "unknown subcommand accepted",
+  "find": "  if (!names.includes(given)) return `Unknown subcommand",
+  "replace": "  if (false) return `Unknown subcommand"
+ },
+ {
+  "id": "CL5",
+  "file": "packages/cli/src/commands/mcp.ts",
+  "what": "one extra tool argument accepted (> 0 to > 1)",
+  "find": "if (extra.length > 0) {",
+  "replace": "if (extra.length > 1) {"
+ },
+ {
+  "id": "CL6",
+  "file": "packages/cli/src/commands/mcp.ts",
+  "what": "array tool arguments not refused with -32602",
+  "find": "if (typeof input !== 'object' || input === null || Array.isArray(input)) {",
+  "replace": "if (typeof input !== 'object' || input === null) {"
+ },
+ {
+  "id": "CL7",
+  "file": "packages/cli/src/commands/mcp.ts",
+  "what": "read-only tools not annotated read-only",
+  "find": "const READ_ONLY = { readOnlyHint: true,",
+  "replace": "const READ_ONLY = { readOnlyHint: false,"
+ },
+ {
+  "id": "CL8",
+  "file": "packages/cli/src/commands/mcp.ts",
+  "what": "jsonrpc 2.0 check dropped",
+  "find": "if (message.jsonrpc !== '2.0' || typeof message.method !== 'string') {",
+  "replace": "if (typeof message.method !== 'string') {"
+ },
+ {
+  "id": "CL9",
+  "file": "packages/cli/src/commands/mcp.ts",
+  "what": "requested protocol version ignored",
+  "find": "PROTOCOL_VERSIONS.includes(requested as string) ? (requested as string) : PROTOCOL_VERSIONS[0]",
+  "replace": "PROTOCOL_VERSIONS[0]"
+ },
+ {
+  "id": "CL10",
+  "file": "packages/cli/src/commands/mcp.ts",
+  "what": "RpcError code lost (always -32603)",
+  "find": "const code = error instanceof RpcError ? error.code : -32603;",
+  "replace": "const code = -32603;"
+ },
+ {
+  "id": "CL11",
+  "file": "packages/cli/src/commands/mcp.ts",
+  "what": "vura_help accepts inherited names like toString",
+  "find": "if (typeof command !== 'string' || !Object.hasOwn(USAGE, command)) {",
+  "replace": "if (typeof command !== 'string' || !(command in USAGE)) {"
+ },
+ {
+  "id": "CL12",
+  "file": "packages/cli/src/commands/mcp.ts",
+  "what": "unknown tool not refused",
+  "find": "if (!tool) throw new RpcError(-32602, `Unknown tool: ${String(name)}`);",
+  "replace": "if (!tool) return textResult(`Unknown tool: ${String(name)}`, true);"
+ },
+ {
+  "id": "CL13",
+  "file": "packages/cli/src/commands/tasks.ts",
+  "what": "tasks list --json omits schedule for unscheduled tasks",
+  "find": "schedule: (route.config.schedule as string | undefined) ?? null,",
+  "replace": "schedule: route.config.schedule as string | undefined,"
+ },
+ {
+  "id": "AP1",
+  "file": "packages/core/src/adapter-pages.ts",
+  "what": "_headers names compared case-sensitively (project X-Frame-Options duplicated)",
+  "find": "/^\\s+([^:\\s]+)\\s*:/.exec(line)?.[1]?.toLowerCase()",
+  "replace": "/^\\s+([^:\\s]+)\\s*:/.exec(line)?.[1]"
+ },
+ {
+  "id": "AP2",
+  "file": "packages/core/src/adapter-pages.ts",
+  "what": "default block glued to the project's last rule (no blank line)",
+  "find": "existing.replace(/\\n*$/, '\\n\\n')",
+  "replace": "existing"
+ },
+ {
+  "id": "AP3",
+  "file": "packages/core/src/adapter-pages.ts",
+  "what": "empty /* block written when the project names every header",
+  "find": "  if (missing.length === 0) return null;\n  const block = ['/*'",
+  "replace": "  const block = ['/*'"
+ },
+ {
+  "id": "CFW1",
+  "file": "packages/adapter-cloudflare/src/index.ts",
+  "what": "Cloudflare runtime handler skips security headers",
+  "find": "return withSecurityHeaders(await app.handle(request), securityHeaders);",
+  "replace": "return await app.handle(request);"
+ },
+ {
+  "id": "CFW2",
+  "file": "packages/adapter-cloudflare/src/index.ts",
+  "what": "generated Worker fetch skips security headers",
+  "find": "    return withSecurityHeaders(await handleFetch(request, env, ctx));",
+  "replace": "    return await handleFetch(request, env, ctx);"
+ },
+ {
+  "id": "LMB1",
+  "file": "packages/adapter-lambda/src/index.ts",
+  "what": "createLambdaHandler skips security headers",
+  "find": "return responseToResult(withSecurityHeaders(response, securityHeaders));",
+  "replace": "return responseToResult(response);"
+ },
+ {
+  "id": "LMB2",
+  "file": "packages/adapter-lambda/src/index.ts",
+  "what": "generated Lambda API handler skips security headers",
+  "find": "  const result = await handleEvent(event, context);\n  return { ...result, headers: withSecurityHeaderRecord(result.headers) };",
+  "replace": "  const result = await handleEvent(event, context);\n  return { ...result, headers: result.headers };"
+ },
+ {
+  "id": "LMB3",
+  "file": "packages/adapter-lambda/src/index.ts",
+  "what": "generated Lambda pages handler skips security headers",
+  "find": "  const result = await handleEvent(event);\n  return { ...result, headers: withSecurityHeaderRecord(result.headers) };",
+  "replace": "  const result = await handleEvent(event);\n  return { ...result, headers: result.headers };"
+ },
+ {
+  "id": "BD3",
+  "file": "packages/core/src/build.ts",
+  "what": "generated routeParams accepts extra trailing segments",
+  "find": "  return cursor === actual.length ? params : {};\n}",
+  "replace": "  return params;\n}"
+ },
+ {
+  "id": "BD4",
+  "file": "packages/core/src/build.ts",
+  "what": "generated routeParams ignores a static segment mismatch",
+  "find": "    else if (segment !== value) return {};\n",
+  "replace": ""
+ },
+ {
+  "id": "ER1",
+  "file": "packages/core/src/errors.ts",
+  "what": "production error body carries stack and details",
+  "find": "    if (isDev) {\n      body.statusCode = this.statusCode;",
+  "replace": "    if (true) {\n      body.statusCode = this.statusCode;"
+ },
+ {
+  "id": "MF1",
+  "file": "packages/core/src/manifest.ts",
+  "what": "_private directories scanned as routes",
+  "find": "if (!entry.name.startsWith('_') && entry.name !== 'node_modules') {",
+  "replace": "if (entry.name !== 'node_modules') {"
+ },
+ {
+  "id": "MF2",
+  "file": "packages/core/src/manifest.ts",
+  "what": "[...rest] not turned into a catch-all",
+  "find": "  url = url.replace(/:\\.\\.\\.(\\w+)/g, '*$1');\n",
+  "replace": ""
+ },
+ {
+  "id": "MF3",
+  "file": "packages/core/src/manifest.ts",
+  "what": "route groups kept in the URL",
+  "find": "  url = replaceSegments(url, '/(', ')', () => '');\n",
+  "replace": ""
+ },
+ {
+  "id": "PG1",
+  "file": "packages/core/src/runtime/pages.ts",
+  "what": "page that read the request is not marked private",
+  "find": "...(usedRequest ? { headers: { 'cache-control': 'private, no-store' } } : {}),",
+  "replace": "...({}),"
+ },
+ {
+  "id": "MT2",
+  "file": "packages/core/src/match.ts",
+  "what": "a :param matches across slashes",
+  "find": "      regexStr += '([^/]+)';",
+  "replace": "      regexStr += '(.+)';"
+ },
+ {
+  "id": "MT3",
+  "file": "packages/core/src/match.ts",
+  "what": "dot in a pattern not escaped",
+  "find": "if ('.+?^${}()|[]\\\\'.includes(ch)) {",
+  "replace": "if ('+?^${}()|[]\\\\'.includes(ch)) {"
+ },
+ {
+  "id": "MT4",
+  "file": "packages/core/src/match.ts",
+  "what": "route regex end anchor dropped",
+  "find": "    regex: new RegExp(`^${regexStr}$`),",
+  "replace": "    regex: new RegExp(`^${regexStr}`),"
+ },
+ {
+  "id": "MT5",
+  "file": "packages/core/src/match.ts",
+  "what": "more params before a catch-all rank it earlier",
+  "find": "1e6 - 10 * statics - 3 * (params - 1)",
+  "replace": "1e6 - 10 * statics + 3 * (params - 1)"
+ }
+]
