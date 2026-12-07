@@ -11,7 +11,6 @@
  *   vura dev --port 8080  — Start on custom port
  */
 
-import { renderToString as builtinRenderToString } from 'what-framework/server';
 import type { PluginOption } from 'vite';
 import { importBundle, loadEnvFiles } from './shared.js';
 import { loadConfig } from '../config-loader.js';
