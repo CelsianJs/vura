@@ -351,35 +351,38 @@ export function createTaskResultStore(): TaskResultStore {
 
 // ─── Auth helper ─────────────────────────────────────────────────────────────
 
-/**
- * Timing-safe bearer comparison.
- * Both sides are hashed with sha256 before timingSafeEqual so the lengths are
- * always equal (avoiding the length-leak that a direct buffer compare would
- * introduce when the lengths differ).
- */
-function sha256Hex(s: string): Buffer {
+function sha256(s: string): Buffer {
   return createHash('sha256').update(s).digest();
 }
 
-export function isTaskAdminAuthorized(
-  headers: Headers,
-  remoteAddress: string,
+/**
+ * Whether a request may use the task admin endpoints (`/__tasks`), for the
+ * Node server, `vura dev` and the Vite plugin alike. With `THEN_TASK_SECRET`
+ * set it needs `Authorization: Bearer <secret>`, compared in constant time:
+ * both sides are hashed first, so their lengths match and a wrong token of any
+ * length takes the same time. Without a secret only a loopback request in
+ * development or test passes.
+ */
+export function isTaskAdminRequestAuthorized(
+  headers: { authorization?: string | string[] },
+  remoteAddress: string | undefined,
+  env: { THEN_TASK_SECRET?: string; NODE_ENV?: string } = process.env,
 ): boolean {
-  const taskSecret = (process.env.THEN_TASK_SECRET ?? '').trim();
+  const taskSecret = (env.THEN_TASK_SECRET ?? '').trim();
   if (taskSecret) {
-    const auth = headers.get('authorization') ?? '';
-    const prefix = 'Bearer ';
-    if (!auth.startsWith(prefix)) return false;
-    const provided = auth.slice(prefix.length);
-    const expectedBuf = sha256Hex(taskSecret);
-    const providedBuf = sha256Hex(provided);
-    return timingSafeEqual(expectedBuf, providedBuf);
+    const auth = (Array.isArray(headers.authorization) ? headers.authorization[0] : headers.authorization) ?? '';
+    if (!auth.startsWith('Bearer ')) return false;
+    return timingSafeEqual(sha256(taskSecret), sha256(auth.slice('Bearer '.length)));
   }
-  // No secret: allow localhost in dev/test
-  const nodeEnv = (process.env.NODE_ENV ?? '').toLowerCase();
+  const nodeEnv = (env.NODE_ENV ?? '').toLowerCase();
   const isNonProd = nodeEnv === 'development' || nodeEnv === 'dev' || nodeEnv === 'test';
-  const isLocal = remoteAddress === '127.0.0.1' || remoteAddress === '::1';
-  return isNonProd && isLocal;
+  const address = remoteAddress?.startsWith('::ffff:') ? remoteAddress.slice(7) : remoteAddress;
+  return isNonProd && (address === '127.0.0.1' || address === '::1');
+}
+
+/** `isTaskAdminRequestAuthorized` for a Web `Headers`. */
+export function isTaskAdminAuthorized(headers: Headers, remoteAddress: string): boolean {
+  return isTaskAdminRequestAuthorized({ authorization: headers.get('authorization') ?? undefined }, remoteAddress);
 }
 
 // ─── Cron wiring ─────────────────────────────────────────────────────────────

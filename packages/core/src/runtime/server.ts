@@ -50,8 +50,8 @@ import {
   type TaskRunDefinition,
   type TaskAdminJob,
 } from './tasks.js';
-import { taskNameFromPattern, taskRunConfig } from '../task-route.js';
-import type { LocalChildDispatch, StepRecord } from './steps.js';
+import { readTaskDispatch, taskNameFromPattern, taskRunConfig } from '../task-route.js';
+import type { LocalChildDispatch } from './steps.js';
 import { validateTaskInput } from '../validation.js';
 import { COMPRESSIBLE_EXTENSIONS, PRECOMPRESSED_ENCODINGS } from '../precompress.js';
 import { checkPublicCacheControl, DEFAULT_PUBLIC_CACHE_CONTROL } from '../config.js';
@@ -639,10 +639,8 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
    * starts a run, `GET /__tasks/<id>` reports one. Local or token-authorized requests only.
    */
   async function serveTaskAdmin(nodeReq: IncomingMessage, nodeRes: ServerResponse, url: URL): Promise<void> {
-    const remoteAddr = nodeReq.socket?.remoteAddress ?? '';
-    const normalised = remoteAddr.startsWith('::ffff:') ? remoteAddr.slice(7) : remoteAddr;
     const webHeaders = new Headers(nodeReq.headers as Record<string, string>);
-    if (!isTaskAdminAuthorized(webHeaders, normalised)) {
+    if (!isTaskAdminAuthorized(webHeaders, nodeReq.socket?.remoteAddress ?? '')) {
       nodeRes.writeHead(403, { 'content-type': 'application/json' });
       nodeRes.end(JSON.stringify({ error: 'Forbidden' }));
       return;
@@ -684,38 +682,16 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
         return;
       }
 
-      // ── Platform dispatch header protocol ──
-      // The Vura control-plane (cron scheduler + manual-run API) POSTs a
-      // WRAPPER body `{ taskId, input, attempt }` and sets headers:
-      //   X-Vura-Task-Id: <id>  → platform dispatch; the real payload is
-      //                           `body.input`, not the body itself.
-      //   X-Vura-Cron: true     → synthetic input (scheduled runs, and
-      //                           today's platform manual runs); SKIP input
-      //                           validation, exactly like in-process cron.
-      // A raw local/manual trigger (no headers) posts the payload AS the
-      // body and is validated as-is. The upcoming enqueue() path sends
-      // X-Vura-Task-Id with a real user payload at `.input` and IS validated.
-      const isPlatformDispatch = (webHeaders.get('x-vura-task-id') ?? '') !== '';
-      const isPlatformCron = (webHeaders.get('x-vura-cron') ?? '').toLowerCase() === 'true';
-      const wrapper = isPlatformDispatch && bodyResult.value && typeof bodyResult.value === 'object'
-        ? (bodyResult.value as { input?: unknown; runId?: unknown; steps?: unknown })
-        : undefined;
-      const rawPayload = isPlatformDispatch ? wrapper?.input : bodyResult.value;
-      // The platform wrapper also carries `runId` and `steps` for durable
-      // replay. Either may be absent; missing steps mean `{}`.
-      const runId = typeof wrapper?.runId === 'string' ? wrapper.runId : undefined;
-      const dispatchSteps: Record<string, StepRecord> =
-        wrapper?.steps && typeof wrapper.steps === 'object'
-          ? (wrapper.steps as Record<string, StepRecord>)
-          : {};
+      // The platform dispatch header protocol: see readTaskDispatch.
+      const dispatch = readTaskDispatch(bodyResult.value, nodeReq.headers);
 
       // Validate the payload against the task's optional `input`
       // schema before accepting the run — unless this is a cron/synthetic
       // dispatch. A failure short-circuits with 400 (no job, no attempts).
       const inputSchema = (taskRoute.module as Record<string, unknown>).input;
-      let runInput: unknown = rawPayload;
-      if (!isPlatformCron) {
-        const validation = validateTaskInput(rawPayload, inputSchema);
+      let runInput: unknown = dispatch.input;
+      if (!dispatch.cron) {
+        const validation = validateTaskInput(dispatch.input, inputSchema);
         if (!validation.ok) {
           nodeRes.writeHead(validation.status, { 'content-type': 'application/json' });
           nodeRes.end(JSON.stringify(validation.body));
@@ -731,9 +707,9 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       };
       const runOptions = {
         input: runInput,
-        runId,
-        steps: dispatchSteps,
-        hasPlatform: isPlatformDispatch ? true : undefined,
+        runId: dispatch.runId,
+        steps: dispatch.steps,
+        hasPlatform: dispatch.platform ? true : undefined,
         localChildDispatch,
       };
 

@@ -313,8 +313,8 @@ describe('generateFunctionEntry', () => {
     const entry = generateFunctionEntry(route, '/project');
 
     expect(entry).toContain('function routeParams(pathname)');
-    expect(entry).toContain('"/api/users/:id".split');
-    expect(entry).toContain('params: { value: routeParams(url.pathname)');
+    expect(entry).toContain('compileRoutePattern("/api/users/:id")');
+    expect(entry).toContain('const params = routeParams(url.pathname)');
     expect(entry).toContain('const req = request');
   });
 

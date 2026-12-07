@@ -15,7 +15,7 @@ import {
   vuraCoreRuntimeShimContents,
   serverlessRevalidateStubs,
   pruneStaleOutputs,
-  GLOBAL_HOOKS_FILENAMES,
+  findGlobalHooksFile,
   serverPagesOf,
   pageDegradations,
   generatePagesModuleSource,
@@ -1223,19 +1223,6 @@ async function bundleServerPagesModule(
 }
 
 // ─── Utilities ───
-
-/**
- * Find the project's conventional global hooks file, if it has one.
- *
- * Same list core, the CLI's dev server and the Vite plugin all read, so a file
- * the dev server picks up is the file the deployment artifact gets.
- */
-function findGlobalHooksFile(projectRoot: string): string | null {
-  for (const filename of GLOBAL_HOOKS_FILENAMES) {
-    if (existsSync(join(projectRoot, filename))) return filename;
-  }
-  return null;
-}
 
 /**
  * Bundle the global hooks file into a function directory, next to the handler

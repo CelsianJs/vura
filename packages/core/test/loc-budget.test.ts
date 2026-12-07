@@ -317,6 +317,13 @@ describe('A1.4 success metric', () => {
     // candidate/vura-round3 (2026-12-06): the access log and verified sessions
     //   together, and one validation body (+11). Measured: actual 12101,
     //   ceiling 12150.
+    // Target parity (2026-12-06): +24 over the candidate's 12125. match.ts
+    //   holds ROUTE_PARAMS_SOURCE, which the function entry and the Cloudflare
+    //   Worker interpolate (the Worker's own copy is gone); task-route.ts holds
+    //   readTaskDispatch and runtime/tasks.ts the one timing-safe
+    //   isTaskAdminRequestAuthorized, both copied before in `vura dev` and the
+    //   Vite plugin; index.ts's second GLOBAL_HOOKS_FILENAMES list is gone.
+    //   Measured: actual 12149, ceiling 12150 (unchanged).
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12150);
 
   });

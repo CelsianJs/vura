@@ -37,7 +37,8 @@ import {
   createApiApp,
   createWsUpgradeHandler,
   createNoServerWebSocketServer,
-  GLOBAL_HOOKS_FILENAMES,
+  findGlobalHooksFile,
+  isTaskAdminRequestAuthorized,
   nodeToWebRequest,
   writeWebResponse,
   generateClientPageEntry,
@@ -54,6 +55,7 @@ import {
   isSecurityHeader,
   taskNameFromPattern,
   taskRunConfig,
+  readTaskDispatch,
 } from '@celsian/vura-core';
 import type {
   RouteManifest,
@@ -83,38 +85,8 @@ export interface VuraPluginOptions {
 /** @deprecated Use `VuraPluginOptions`, the same type. */
 export type ThenPluginOptions = VuraPluginOptions;
 
-type TaskAdminHeaders = {
-  authorization?: string | string[];
-};
-
-function normalizeSocketRemoteAddress(remoteAddress: string | undefined): string {
-  const addr = remoteAddress || '';
-  return addr.startsWith('::ffff:') ? addr.slice(7) : addr;
-}
-
-export function isTaskAdminRequestAuthorized(
-  headers: TaskAdminHeaders,
-  remoteAddress: string | undefined,
-  env: { THEN_TASK_SECRET?: string; NODE_ENV?: string } = process.env,
-): boolean {
-  const taskSecret = (env.THEN_TASK_SECRET || '').trim();
-  const authHeader = headers.authorization;
-  const authorization = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-  if (taskSecret && authorization === `Bearer ${taskSecret}`) return true;
-
-  const nodeEnv = (env.NODE_ENV || '').toLowerCase();
-  const isExplicitNonProduction = nodeEnv === 'development' || nodeEnv === 'dev' || nodeEnv === 'test';
-  const normalizedRemoteAddr = normalizeSocketRemoteAddress(remoteAddress);
-  const isLocal = normalizedRemoteAddr === '127.0.0.1' || normalizedRemoteAddr === '::1';
-  return !taskSecret && isExplicitNonProduction && isLocal;
-}
-
-function findGlobalHooksFile(projectRoot: string): string | null {
-  for (const filename of GLOBAL_HOOKS_FILENAMES) {
-    if (existsSync(join(projectRoot, filename))) return filename;
-  }
-  return null;
-}
+/** The task admin check, from core so every server answers the same way. */
+export { isTaskAdminRequestAuthorized };
 
 /**
  * Build a CelsianApp from the current manifest by loading each non-task route
@@ -555,23 +527,14 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
               return;
             }
 
-            const body = await parseNodeBody(req);
-            // Accept both `{ input: ... }` (legacy admin convention + the
-            // platform's `{ taskId, input, attempt }` wrapper) and a raw payload
-            // posted directly as the body (enqueue()'s local fallback).
-            const input = body && typeof body === 'object' && 'input' in body
-              ? (body as { input?: unknown }).input
-              : body;
-            // Platform cron/synthetic dispatches (X-Vura-Cron: true) skip input
-            // validation, mirroring the standalone server + in-process cron.
-            const isCronDispatch = String(req.headers['x-vura-cron'] ?? '').toLowerCase() === 'true';
+            const dispatch = readTaskDispatch(await parseNodeBody(req), req.headers);
 
             const runResult = await runTaskOnce({
               name: taskName,
               config: taskRunConfig(taskRoute.config),
               handler: handlerFn as (ctx: { attempt: number; input: unknown }) => unknown,
-              inputSchema: isCronDispatch ? undefined : mod.input,
-            }, { input });
+              inputSchema: dispatch.cron ? undefined : mod.input,
+            }, { input: dispatch.input });
 
             if (runResult.validationError) {
               res.statusCode = runResult.validationError.statusCode;
