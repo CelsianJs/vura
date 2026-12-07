@@ -36,7 +36,7 @@ import { h, type Component, type VNode, type VNodeChild } from 'what-framework';
 // imports node:fs/promises at module scope, which does not resolve there.
 import { wrapDocument, documentShell, DEFAULT_PAGE_TITLE, type DocumentOptions } from '../document.js';
 import { buildVuraCacheTagHeader } from './cache-tags.js';
-import { compilePageRoutes, matchPageRoute } from '../match.js';
+import { compilePageRoutes, matchPageRoute, queryFromUrl } from '../match.js';
 import {
   createLoaderContext,
   isLoaderNotFound,
@@ -586,16 +586,9 @@ export function createPagesHandler(
       const match = matchPageRoute(compiledStreaming, url.pathname);
       const route = match && streamingRoutes.find(r => r.vura.urlPattern === match.page.urlPattern);
       if (match && route) {
-        const query: Record<string, string | string[]> = Object.create(null);
-        url.searchParams.forEach((v, k) => {
-          const previous = query[k];
-          if (previous === undefined) query[k] = v;
-          else if (typeof previous === 'string') query[k] = [previous, v];
-          else previous.push(v);
-        });
         return streamRoute({
           path: url.pathname,
-          query,
+          query: queryFromUrl(url),
           route,
           params: match.params,
           request: req,

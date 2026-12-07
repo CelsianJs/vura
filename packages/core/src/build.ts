@@ -28,13 +28,14 @@ import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, dirname, extname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { RouteManifest, ApiRoute, PageRoute } from './manifest.js';
+import { isMissingDir, type RouteManifest, type ApiRoute, type PageRoute } from './manifest.js';
 import { checkBodyLimit, checkPublicCacheControl, type ThenConfig, type AdapterBuildContext } from './config.js';
 import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
 import { HOOK_HELPERS_SOURCE } from './hooks.js';
 import { VALIDATE_REQUEST_SOURCE } from './validation.js';
+import { QUERY_FROM_URL_SOURCE } from './match.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 
 
@@ -392,6 +393,8 @@ function routeParams(pathname) {
 }
 ${VALIDATE_REQUEST_SOURCE}
 
+${QUERY_FROM_URL_SOURCE}
+
 ${HOOK_HELPERS_SOURCE}
 
 const globalHooks = normalizeHooks(globalHooksMod);
@@ -414,7 +417,7 @@ async function handle(request) {
     const req = request;
     Object.defineProperties(req, {
       params: { value: routeParams(url.pathname), writable: true, configurable: true, enumerable: true },
-      query: { value: Object.fromEntries(url.searchParams.entries()), writable: true, configurable: true, enumerable: true },
+      query: { value: queryFromUrl(url), writable: true, configurable: true, enumerable: true },
       parsedBody: { value: body, writable: true, configurable: true, enumerable: true },
       body: { get() { return req.parsedBody; }, set(value) { req.parsedBody = value; }, configurable: true },
     });
@@ -619,8 +622,9 @@ export async function pruneStaleOutputs(
   let entries: Array<{ name: string; isDirectory: () => boolean }>;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
-    return 0; // this build wrote nothing here, so there is nothing to reconcile
+  } catch (err) {
+    if (isMissingDir(err)) return 0; // this build wrote nothing here, so there is nothing to reconcile
+    throw err;
   }
 
   for (const entry of entries) {
@@ -630,8 +634,9 @@ export async function pruneStaleOutputs(
       try {
         const rest = await fs.readdir(full, { withFileTypes: true });
         if (rest.length === 0) await fs.rm(full, { recursive: true, force: true });
-      } catch {
-        /* raced or unreadable: leaving it is harmless */
+      } catch (err) {
+        // Removed since the walk above read it: nothing is left to prune.
+        if (!isMissingDir(err)) throw err;
       }
       continue;
     }

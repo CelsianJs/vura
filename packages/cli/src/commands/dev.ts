@@ -13,7 +13,7 @@
 
 import { renderToString as builtinRenderToString } from 'what-framework/server';
 import type { PluginOption } from 'vite';
-import { importBundle, parseEnvFile } from './shared.js';
+import { importBundle, loadEnvFiles } from './shared.js';
 import { loadConfig } from '../config-loader.js';
 import { createDevBundler, type DevBuildOptions, type DevBundle } from './dev-bundles.js';
 import { changedFiles, createStandaloneReload, emptiedFiles, sourceSnapshot, watchStandaloneSource } from './standalone-reload.js';
@@ -23,6 +23,7 @@ import {
   matchPageRoute,
   compileRoutes,
   matchApiPath,
+  queryFromUrl,
   getLogger,
   wrapDocument,
   DEFAULT_PAGE_TITLE,
@@ -119,33 +120,6 @@ export function isTaskAdminRequestAuthorized(
   const normalizedRemoteAddr = normalizeSocketRemoteAddress(remoteAddress);
   const isLocal = normalizedRemoteAddr === '127.0.0.1' || normalizedRemoteAddr === '::1';
   return !taskSecret && isExplicitNonProduction && isLocal;
-}
-
-/**
- * Load .env files into process.env without overriding existing values.
- * Priority order: .env.local > .env.{NODE_ENV} > .env
- * (earlier files take precedence — later files don't override)
- */
-async function loadEnvFiles(projectRoot: string): Promise<void> {
-  const { readFile: rf } = await import('node:fs/promises');
-  const { join: pjoin } = await import('node:path');
-
-  const nodeEnv = process.env.NODE_ENV || 'development';
-  const envFiles = ['.env.local', `.env.${nodeEnv}`, '.env'];
-
-  for (const envFile of envFiles) {
-    try {
-      const content = await rf(pjoin(projectRoot, envFile), 'utf-8');
-      for (const { key, value } of parseEnvFile(content)) {
-        // Don't override existing env vars (earlier files take precedence)
-        if (process.env[key] === undefined) {
-          process.env[key] = value;
-        }
-      }
-    } catch {
-      // A missing or unreadable file is skipped.
-    }
-  }
 }
 
 export async function devCommand(args: string[]): Promise<void> {
@@ -838,7 +812,7 @@ export async function startStandaloneServer(
             if (isStreamingPage(runtimePage)) {
               let streamed = await devStreamRouteFor(pageMatch.page, reloadScript)({
                 path: url.pathname,
-                query: Object.fromEntries(url.searchParams.entries()),
+                query: queryFromUrl(url),
                 route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage },
                 params: pageMatch.params,
                 request: webReq,
@@ -855,7 +829,7 @@ export async function startStandaloneServer(
 
             const result = await devRenderRouteFor(pageMatch.page, reloadScript)({
               path: url.pathname,
-              query: Object.fromEntries(url.searchParams.entries()),
+              query: queryFromUrl(url),
               config: { mode: 'server' as const },
               route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage },
               params: pageMatch.params,

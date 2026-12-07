@@ -14,25 +14,19 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, join } from 'node:path';
 import { buildManifest, type RouteManifest } from '@celsian/vura-core';
 import { loadConfig } from '../config-loader.js';
-import { parseEnvFile } from './shared.js';
+import { isMissingPath, parseEnvFile } from './shared.js';
 import { renderDashboardHtml } from './admin-dashboard.js';
 
 export { renderDashboardHtml };
 
 export const ADMIN_ENV_MAX_BODY_BYTES = 128 * 1024;
 
-/** Whether an fs error means the path (or a folder on it) is not there. */
-function isAbsent(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | null)?.code;
-  return code === 'ENOENT' || code === 'ENOTDIR';
-}
-
 /** A file's text, or null when it does not exist. Other errors are thrown. */
 export async function readIfPresent(file: string): Promise<string | null> {
   try {
     return await readFile(file, 'utf-8');
   } catch (error) {
-    if (isAbsent(error)) return null;
+    if (isMissingPath(error)) return null;
     throw error;
   }
 }
@@ -42,7 +36,7 @@ export async function listIfPresent(dir: string, recursive = false): Promise<str
   try {
     return (await readdir(dir, { recursive })).map(String);
   } catch (error) {
-    if (isAbsent(error)) return [];
+    if (isMissingPath(error)) return [];
     throw error;
   }
 }
@@ -52,7 +46,7 @@ async function exists(path: string): Promise<boolean> {
     await stat(path);
     return true;
   } catch (error) {
-    if (isAbsent(error)) return false;
+    if (isMissingPath(error)) return false;
     throw error;
   }
 }
@@ -152,7 +146,7 @@ async function getProject({ project, res }: AdminRequest): Promise<void> {
   const pkg = JSON.parse((await readIfPresent(join(project.root, 'package.json'))) ?? '{}');
   const builtManifest = await readIfPresent(join(dist, 'manifest.json'));
   const lastBuild: string | null = builtManifest === null ? null : JSON.parse(builtManifest).timestamp ?? null;
-  const hasServerEntry = (await readIfPresent(join(dist, 'server', 'entry.js'))) !== null;
+  const hasServerEntry = await exists(join(dist, 'server', 'entry.js'));
   const functions = await listIfPresent(join(dist, 'functions'));
   const staticPageCount = (await listIfPresent(join(dist, 'static'), true)).filter(f => f.endsWith('.html')).length;
   const adapterOutput: Record<string, boolean> = {};
@@ -190,36 +184,39 @@ async function getEnv({ project, res }: AdminRequest): Promise<void> {
 }
 
 async function saveEnv({ project, req, res }: AdminRequest): Promise<void> {
-  try {
-    const chunks: Buffer[] = [];
-    let totalBytes = 0;
-    for await (const chunk of req) {
-      const buffer = chunk as Buffer;
-      totalBytes += buffer.byteLength;
-      if (totalBytes > ADMIN_ENV_MAX_BODY_BYTES) {
-        sendJson(res, 413, { error: 'Env save payload too large' });
-        req.destroy();
-        return;
-      }
-      chunks.push(buffer);
-    }
-    // A JSON `null` body throws on the property reads below, and lands in the catch.
-    const body = JSON.parse(Buffer.concat(chunks).toString()) as { file?: unknown; content?: unknown };
-
-    if (body.file !== '.env' && body.file !== '.env.local') {
-      sendJson(res, 400, { error: 'Invalid file' });
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of req) {
+    const buffer = chunk as Buffer;
+    totalBytes += buffer.byteLength;
+    if (totalBytes > ADMIN_ENV_MAX_BODY_BYTES) {
+      sendJson(res, 413, { error: 'Env save payload too large' });
+      req.destroy();
       return;
     }
-    if (typeof body.content !== 'string') {
-      sendJson(res, 400, { error: 'Invalid env content' });
-      return;
-    }
-
-    await writeFile(join(project.root, body.file), body.content, 'utf-8');
-    sendJson(res, 200, { ok: true });
-  } catch (err) {
-    sendJson(res, 400, { error: err instanceof SyntaxError ? 'Invalid JSON body' : 'Failed to save env file' });
+    chunks.push(buffer);
   }
+  let body: { file?: unknown; content?: unknown } | null;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString()) as typeof body;
+  } catch {
+    sendJson(res, 400, { error: 'Invalid JSON body' });
+    return;
+  }
+
+  if (body?.file !== '.env' && body?.file !== '.env.local') {
+    sendJson(res, 400, { error: 'Invalid file' });
+    return;
+  }
+  if (typeof body.content !== 'string') {
+    sendJson(res, 400, { error: 'Invalid env content' });
+    return;
+  }
+
+  // A failed write is the server's fault, not the request's: the handler's
+  // catch answers 500 with the error.
+  await writeFile(join(project.root, body.file), body.content, 'utf-8');
+  sendJson(res, 200, { ok: true });
 }
 
 async function getDeployments({ project, res }: AdminRequest): Promise<void> {
@@ -351,7 +348,7 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
     const route = ADMIN_API_ROUTES.get(`${method} ${url.pathname}`);
     if (route) {
       await route({ project, req, res });
-    } else if (url.pathname === '/' || url.pathname.startsWith('/admin')) {
+    } else if (url.pathname === '/' || url.pathname === '/admin' || url.pathname.startsWith('/admin/')) {
       res.writeHead(200, adminApiHeaders('text/html; charset=utf-8'));
       res.end(renderDashboardHtml(adminToken));
     } else {

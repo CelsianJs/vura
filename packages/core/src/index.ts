@@ -112,6 +112,8 @@ export {
   matchApiPath,
   compilePageRoutes,
   matchPageRoute,
+  queryFromUrl,
+  QUERY_FROM_URL_SOURCE,
 } from './match.js';
 
 export type {

@@ -21,6 +21,7 @@ import {
   buildManifest,
   matchPageRoute as coreMatchPageRoute,
   matchApiPath,
+  queryFromUrl,
   compileRoutes,
   wrapDocument,
   DEFAULT_PAGE_TITLE,
@@ -743,14 +744,9 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
             module: { ...mod, default: Component },
             layoutModules,
           };
-          const query: Record<string, string | string[]> = Object.create(null);
-          for (const key of new Set(url.searchParams.keys())) {
-            const values = url.searchParams.getAll(key);
-            query[key] = values.length > 1 ? values : values[0]!;
-          }
           const routeMatch = {
             path: url.pathname,
-            query,
+            query: queryFromUrl(url),
             config: { mode: 'server' as const },
             route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage },
             params: matched.params,

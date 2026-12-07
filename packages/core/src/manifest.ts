@@ -128,8 +128,8 @@ function replaceSegments(source: string, open: string, close: string, replace: (
   return parts.join('') + source.slice(cursor);
 }
 
-/** A readdir error that only means there is no such directory to scan. */
-function isMissingDir(err: unknown): boolean {
+/** An fs error that only means the path, or a folder on it, is not there. */
+export function isMissingDir(err: unknown): boolean {
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
   return code === 'ENOENT' || code === 'ENOTDIR';
 }

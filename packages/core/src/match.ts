@@ -191,3 +191,32 @@ export function matchPageRoute(
 
   return null;
 }
+
+/**
+ * A request's query string as every target hands it to routes, pages and
+ * middleware: a key that appears once maps to its value, a repeated key to
+ * every value in order. The Node server's router (Celsian) answers the same
+ * way, so the function, Lambda and Cloudflare entries run the same function
+ * as source text (`QUERY_FROM_URL_SOURCE`). `__proto__`, `constructor` and
+ * `prototype` are dropped there, so they are dropped here too.
+ */
+export function queryFromUrl(url: URL): Record<string, string | string[]> {
+  const query: Record<string, string | string[]> = Object.create(null);
+  for (const [key, value] of url.searchParams) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    const previous = query[key];
+    query[key] = previous === undefined ? value : Array.isArray(previous) ? [...previous, value] : [previous, value];
+  }
+  return query;
+}
+
+/** `queryFromUrl` as JavaScript source, for the generated entries. A test holds the two to the same answers. */
+export const QUERY_FROM_URL_SOURCE: string = `function queryFromUrl(url) {
+  const query = Object.create(null);
+  for (const [key, value] of url.searchParams) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    const previous = query[key];
+    query[key] = previous === undefined ? value : Array.isArray(previous) ? [...previous, value] : [previous, value];
+  }
+  return query;
+}`;

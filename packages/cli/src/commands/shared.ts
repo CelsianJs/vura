@@ -4,7 +4,7 @@
  * `.env` files, for `vura dev` and `vura admin`.
  */
 
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -108,6 +108,12 @@ export async function importBundle(
   }
 }
 
+/** Whether an fs error means the path, or a folder on it, is not there. */
+export function isMissingPath(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
 /** `KEY=value` lines of an env file; blank lines, comments and lines without a key are skipped. */
 export function parseEnvFile(content: string): Array<{ key: string; value: string }> {
   const vars: Array<{ key: string; value: string }> = [];
@@ -125,4 +131,24 @@ export function parseEnvFile(content: string): Array<{ key: string; value: strin
     }
   }
   return vars;
+}
+
+/**
+ * Loads `.env.local`, `.env.{NODE_ENV}` and `.env` into `env`, in that order
+ * of precedence, without overriding a variable that is already set. A missing
+ * file is skipped; a file that exists and cannot be read is an error.
+ */
+export async function loadEnvFiles(projectRoot: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  for (const envFile of ['.env.local', `.env.${env.NODE_ENV || 'development'}`, '.env']) {
+    let content: string;
+    try {
+      content = await readFile(join(projectRoot, envFile), 'utf-8');
+    } catch (err) {
+      if (isMissingPath(err)) continue;
+      throw err;
+    }
+    for (const { key, value } of parseEnvFile(content)) {
+      if (env[key] === undefined) env[key] = value;
+    }
+  }
 }
