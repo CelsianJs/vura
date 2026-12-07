@@ -77,11 +77,12 @@ function whatFrameworkRange(): string {
 
 let _cached: Awaited<ReturnType<typeof _scaffoldAndBuild>> | null = null;
 
-export async function scaffoldAndBuild(): Promise<{
+export async function scaffoldAndBuild(extraDependencies?: Record<string, string>): Promise<{
   dir: string;
   cliBin: string;
   readManifest: () => any;
 }> {
+  if (extraDependencies) return _scaffoldAndBuild(extraDependencies);
   if (_cached) return _cached;
   _cached = await _scaffoldAndBuild();
   return _cached;
@@ -815,7 +816,7 @@ export default function HookHybrid() {
 
 // ─── Core scaffoldAndBuild impl ────────────────────────────────────────────────
 
-async function _scaffoldAndBuild(): Promise<{
+async function _scaffoldAndBuild(extraDependencies: Record<string, string> = {}): Promise<{
   dir: string;
   cliBin: string;
   readManifest: () => any;
@@ -839,6 +840,7 @@ async function _scaffoldAndBuild(): Promise<{
       // exists to catch exactly that.
       'what-framework': whatFrameworkRange(),
       'ws': '^8.23.1',
+      ...extraDependencies,
     },
   };
   await writeFile(join(dir, 'package.json'), JSON.stringify(packageJson, null, 2) + '\n');

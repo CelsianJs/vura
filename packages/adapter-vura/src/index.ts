@@ -75,10 +75,10 @@ interface VuraProjectLink {
  * shared by this adapter's `buildEnd` hook and the `vura deploy` CLI command.
  */
 export interface DeployToVuraOptions {
-  /** Directory containing the built artifacts (the `dist/` output). */
+  /** Directory containing the built artifacts, usually `dist/`. */
   distDir: string;
   /**
-   * Project root containing dist/, package.json, and node_modules/. Required
+   * Project root containing the build directory, package.json, and node_modules/. Required
    * when the manifest includes Dedicated API routes or server/hybrid pages.
    */
   projectRoot?: string;
@@ -124,15 +124,13 @@ export function vuraAdapter(options: VuraAdapterOptions = {}): VuraAdapter {
       // 1. Resolve authentication
       const token = await resolveToken(options);
       if (!token) {
-        console.error('\x1b[31m[vura] Not authenticated. Run `vura login` first.\x1b[0m');
-        process.exit(1);
+        throw new Error('[vura] Not authenticated. Run `vura login` first.');
       }
 
       // 2. Resolve project
       const projectId = await resolveProjectId(options, ctx.projectRoot);
       if (!projectId) {
-        console.error('\x1b[31m[vura] Project not linked. Set VURA_PROJECT_ID, or run `vura projects create <name>` in this directory.\x1b[0m');
-        process.exit(1);
+        throw new Error('[vura] Project not linked. Set VURA_PROJECT_ID, or run `vura projects create <name>` in this directory.');
       }
 
       // 3. Get git info
@@ -153,8 +151,7 @@ export function vuraAdapter(options: VuraAdapterOptions = {}): VuraAdapter {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        console.error(`\x1b[31m[vura] Deployment failed: ${message}\x1b[0m`);
-        process.exit(1);
+        throw new Error(`[vura] Deployment failed: ${message}`, { cause: err });
       }
 
       // 7. Print result
@@ -371,11 +368,12 @@ async function copyVisibleDependency(
   );
 }
 
-async function createProjectContextTarball(projectRoot: string, outputPath: string): Promise<void> {
+async function createProjectContextTarball(projectRoot: string, distDir: string, outputPath: string): Promise<void> {
   const root = await realpath(projectRoot);
-  const distRoot = await realpath(join(root, 'dist'));
+  const distRoot = await realpath(distDir);
   const modulesRoot = await realpath(join(root, 'node_modules'));
   assertInsideBoundary(root, distRoot, 'dist');
+  if (distRoot === root) throw new Error('Refusing to package the project root as build output.');
   assertInsideBoundary(root, modulesRoot, 'node_modules');
 
   const packageJsonPath = join(root, 'package.json');
@@ -556,9 +554,9 @@ async function readBuiltManifest(distDir: string): Promise<DeployManifest> {
 async function assertProjectContext(projectRoot: string, distDir: string): Promise<void> {
   const root = resolve(projectRoot);
   const built = resolve(distDir);
-  if (relative(root, built) !== 'dist') {
+  if (dirname(built) !== root) {
     throw new Error(
-      'Dedicated routes and server-rendered pages require dist/ directly under the project root. ' +
+      'Dedicated routes and server-rendered pages require build output directly under the project root. ' +
       `Received build output at ${distDir}.`,
     );
   }
@@ -627,7 +625,7 @@ export async function deployToVura(options: DeployToVuraOptions): Promise<Deploy
         );
       }
       await assertProjectContext(projectRoot, distDir);
-      await createProjectContextTarball(resolve(projectRoot), tarballPath);
+      await createProjectContextTarball(projectRoot, distDir, tarballPath);
     } else {
       await createTarball(distDir, tarballPath);
     }

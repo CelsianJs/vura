@@ -3,9 +3,17 @@
 `vura build` writes everything into `dist/`. This page describes what ends up
 where, and the one property of it that changes how you write code.
 
-Each CLI build prepares its artifacts in a staging directory and replaces
-`dist/` after the build and adapter finish. A failed build keeps the previous
-output. Start production processes from the completed build output.
+Each CLI build prepares its artifacts in a staging directory. After the build
+and adapter finish, the CLI moves the previous `dist/` to a backup and renames
+the staged output into place. Readers can briefly see no `dist/` between the
+two renames. Start production processes from the completed build output.
+
+A failure before publication leaves the previous output in place. If the final
+rename fails, the CLI attempts to restore the backup. If that also fails or
+publication is interrupted, check `.vura-build-lock/`. After confirming no
+publisher is running, restore `.vura-build-lock/dist` to `dist/` if `dist/` is
+missing and the backup exists. Remove the lock directory once the desired
+output is in place, then retry the build.
 
 ```
 dist/

@@ -19,8 +19,6 @@ beforeEach(() => {
   process.env.HOME = dir;
   delete process.env.VURA_TOKEN;
   delete process.env.VURA_PROJECT_ID;
-  vi.spyOn(process, 'exit').mockImplementation(((code?: number) => { throw new Error(`exit ${code}`); }) as never);
-  vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -41,7 +39,7 @@ describe('vura adapter config files', () => {
     mkdirSync(join(dir, '.vura'));
     writeFileSync(join(dir, '.vura/credentials'), '{ not json');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(buildEnd({})).rejects.toThrow('exit 1');
+    await expect(buildEnd({})).rejects.toThrow('Run `vura login` first.');
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[vura\] ignoring ~\/\.vura\/credentials: /));
   });
 
@@ -49,23 +47,19 @@ describe('vura adapter config files', () => {
     mkdirSync(join(dir, '.vura'));
     writeFileSync(join(dir, '.vura/project.json'), '{ not json');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(buildEnd({ token: 't' })).rejects.toThrow('exit 1');
+    await expect(buildEnd({ token: 't' })).rejects.toThrow('run `vura projects create <name>` in this directory.');
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[vura\] ignoring \.vura\/project\.json: /));
   });
 
   it('names the vura commands that fix a missing login or project link', async () => {
-    const error = vi.mocked(console.error);
-    await expect(buildEnd({})).rejects.toThrow('exit 1');
-    expect(error).toHaveBeenLastCalledWith(expect.stringContaining('Run `vura login` first.'));
-    await expect(buildEnd({ token: 't' })).rejects.toThrow('exit 1');
-    expect(error).toHaveBeenLastCalledWith(expect.stringContaining('run `vura projects create <name>` in this directory.'));
-    expect(error.mock.calls.flat().join('\n')).not.toMatch(/`then /);
+    await expect(buildEnd({})).rejects.toThrow('Run `vura login` first.');
+    await expect(buildEnd({ token: 't' })).rejects.toThrow('run `vura projects create <name>` in this directory.');
   });
 
   it('says nothing when the files are missing', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(buildEnd({})).rejects.toThrow('exit 1');
-    await expect(buildEnd({ token: 't' })).rejects.toThrow('exit 1');
+    await expect(buildEnd({})).rejects.toThrow('Run `vura login` first.');
+    await expect(buildEnd({ token: 't' })).rejects.toThrow('run `vura projects create <name>` in this directory.');
     expect(warn).not.toHaveBeenCalled();
   });
 });
