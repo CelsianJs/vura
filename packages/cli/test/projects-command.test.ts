@@ -142,6 +142,10 @@ describe('CLI projects command', () => {
       }
 
       expect(process.exitCode).toBeFalsy();
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+        'https://api.test/v1/teams/acme',
+        'https://api.test/v1/projects?teamId=t1',
+      ]);
     });
   });
 

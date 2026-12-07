@@ -463,7 +463,7 @@ describe('cloudflareAdapter', () => {
       const ctx = makeRealAdapterContext(manifest);
       await adapter.buildEnd(ctx);
 
-      expect(warnSpy).not.toHaveBeenCalled();
+      expect(warnSpy.mock.calls).toEqual([]);
     } finally {
       warnSpy.mockRestore();
     }

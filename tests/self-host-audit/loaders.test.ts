@@ -155,7 +155,10 @@ describe('L4: a hybrid page keeps its loader data across hydration', () => {
     const dir = join(app.dir, 'dist', 'static', '_then', 'pages', 'loaders');
     const bundleName = readdirSync(dir).find(f => f.startsWith('island.') && f.endsWith('.js'));
     // Resolve executable imports, ignoring import examples inside diagnostic strings.
-    await build({ entryPoints: [join(dir, bundleName!)], platform: 'browser', format: 'esm', bundle: true, write: false });
+    const result = await build({ entryPoints: [join(dir, bundleName!)], platform: 'browser', format: 'esm', bundle: true, write: false, logLevel: 'silent' });
+    expect(result.errors).toEqual([]);
+    // A browser build fails to resolve a Node built-in, so no errors means none is imported.
+    expect(result.outputFiles).toHaveLength(1);
   });
 });
 

@@ -576,7 +576,7 @@ describe('lambdaAdapter', () => {
 
       await adapter.buildEnd(makeBuildContext(manifest));
 
-      expect(warnSpy).not.toHaveBeenCalled();
+      expect(warnSpy.mock.calls).toEqual([]);
     } finally {
       warnSpy.mockRestore();
     }
