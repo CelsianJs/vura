@@ -11,7 +11,7 @@ describe('static.publicCacheControl', () => {
     expect(checkPublicCacheControl('public, max-age=3600', 'vura.config static.publicCacheControl')).toBe('public, max-age=3600');
   });
 
-  it.each([[''], ['  '], [3600], [false], ['public\r\nset-cookie: a=b']])('rejects %j naming the key', (value) => {
+  it.each([[''], ['  '], [3600], [false], ['public\r\nset-cookie: a=b'], ['public\nset-cookie: a=b'], ['public\r'], ['public\0']])('rejects %j naming the key', (value) => {
     expect(() => checkPublicCacheControl(value, 'vura.config static.publicCacheControl'))
       .toThrow(/\[vura\] vura\.config static\.publicCacheControl must be a non-empty single-line Cache-Control value/);
   });

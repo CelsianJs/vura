@@ -4,6 +4,7 @@ import {
   validate,
   withValidation,
   validateRequest,
+  VALIDATE_REQUEST_SOURCE,
 } from '../src/validation.js';
 import type { ThenRequest, ThenReply } from '../src/handler.js';
 import type { RouteSchema, ZodLikeSchema } from '../src/validation.js';
@@ -415,6 +416,54 @@ describe('validateRequest', () => {
     expect(error!.statusCode).toBe(400);
     expect(req.parsedQuery).toBeUndefined();
     expect(req.query).toEqual({ page: 'abc' });
+  });
+});
+
+describe('VALIDATE_REQUEST_SOURCE, the copy inlined into generated entries', () => {
+  // dist/functions/ and the Lambda and Cloudflare handlers cannot import core;
+  // they run this source on the plain request object they build.
+  type Inlined = (req: Record<string, any>, schema: Record<string, unknown>) => { statusCode: number; body: any } | null;
+  const inlinedValidate = new Function(`${VALIDATE_REQUEST_SOURCE}\nreturn validateRequest;`)() as Inlined;
+  const pass = (coerce: (data: any) => unknown) => ({ safeParse: (data: unknown) => ({ success: true, data: coerce(data) }) });
+  const fail = (path: string, message: string) => ({
+    safeParse: () => ({ success: false, error: { issues: [{ path: [path], message, code: 'invalid_type' }] } }),
+  });
+
+  it('refuses a request when a single target fails, and attaches nothing', () => {
+    const req: Record<string, any> = { parsedBody: {}, query: { page: '2' }, params: { id: '7' } };
+    const error = inlinedValidate(req, { body: fail('name', 'Required') });
+    expect(error).toEqual({
+      statusCode: 400,
+      body: {
+        error: 'Validation failed',
+        message: 'Validation failed: \u2022 name: Required',
+        statusCode: 400,
+        code: 'VALIDATION_FAILED',
+        issues: [{ path: ['name'], message: 'Required' }],
+      },
+    });
+    expect(req.validated).toBeUndefined();
+  });
+
+  it('reports the first failing target only, as the Node server does', () => {
+    const error = inlinedValidate({ parsedBody: {}, query: {}, params: {} }, { body: fail('a', 'x'), query: fail('b', 'y') });
+    expect(error!.body.message).toBe('Validation failed: \u2022 a: x');
+    expect(error!.body.issues).toEqual([{ path: ['a'], message: 'x' }]);
+    const queryOnly = inlinedValidate({ parsedBody: {}, query: {}, params: {} }, { body: pass((b) => b), query: fail('b', 'y') });
+    expect(queryOnly!.body.issues).toEqual([{ path: ['b'], message: 'y' }]);
+  });
+
+  it('replaces query and params with the coerced output, so raw strings never reach the handler', () => {
+    const req: Record<string, any> = { parsedBody: { n: 1 }, query: { page: '2' }, params: { id: '7' } };
+    const error = inlinedValidate(req, {
+      query: pass((q) => ({ page: Number(q.page) })),
+      params: pass((p) => ({ id: Number(p.id) })),
+    });
+    expect(error).toBeNull();
+    expect(req.query).toEqual({ page: 2 });
+    expect(req.parsedQuery).toEqual({ page: 2 });
+    expect(req.params).toEqual({ id: 7 });
+    expect(req.validated).toEqual({ body: { n: 1 }, query: { page: 2 }, params: { id: 7 } });
   });
 });
 

@@ -68,6 +68,9 @@ beforeAll(async () => {
   server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://localhost');
     const publicCacheControl = url.searchParams.get('cc') ?? undefined;
+    // A Vary set before the static server runs, as middleware's would be.
+    const vary = url.searchParams.get('vary');
+    if (vary) res.setHeader('vary', vary);
     if (await serveStaticIfFound([publicDir, staticDir], url.pathname, req.method!, res, 0, false, req.headers['accept-encoding'], { requestHeaders: req.headers, publicCacheControl })) return;
     res.writeHead(404).end();
   });
@@ -166,6 +169,30 @@ describe('precompressed static assets', () => {
     expect(linked.status).toBe(200);
     expect(linked.headers['content-encoding']).toBeUndefined();
     expect(linked.body.toString()).toBe(bundleSource);
+  });
+
+  it('skips only the copy that links outside, and still sends the gzip copy beside it', async () => {
+    const res = await get('/linked.js', 'br, gzip');
+    expect(res.headers['content-encoding']).toBe('gzip');
+    expect(gunzipSync(res.body).toString()).toBe(bundleSource);
+  });
+
+  it('refuses a symlink into a sibling directory whose name starts with the static dir name', async () => {
+    // dist/static-leak/ shares the prefix "dist/static", so only a separator-
+    // aware check keeps it out.
+    const sibling = join(root, 'dist', 'static-leak');
+    mkdirSync(sibling, { recursive: true });
+    writeFileSync(join(sibling, 'secret.txt'), 'sibling secret');
+    symlinkSync(join(sibling, 'secret.txt'), join(root, 'dist', 'static', 'leak.txt'));
+    const res = await get('/leak.txt');
+    expect(res.status).toBe(404);
+    expect(res.body.toString()).not.toContain('sibling secret');
+  });
+
+  it('extends a Vary already on the response instead of replacing it', async () => {
+    const res = await get(`${BUNDLE}?vary=Cookie`, 'br');
+    expect(res.headers.vary).toBe('Cookie, Accept-Encoding');
+    expect((await get(BUNDLE, 'br')).headers.vary).toBe('Accept-Encoding');
   });
 });
 
@@ -275,6 +302,26 @@ describe('precompressed copies changed after they were first served', () => {
     rmSync(join(staticDir(), 'escape.js.br'));
     symlinkSync(join(root, 'dist', 'secret.js.br'), join(staticDir(), 'escape.js.br'));
     const res = await get('/escape.js', 'br');
+    expect(res.headers['content-encoding']).toBeUndefined();
+    expect(res.body.toString()).toBe(source('a'));
+  });
+
+  it('refuses a copy swapped for a symlink to a file of the same size and mtime', async () => {
+    // Size and mtime match what was cached, so only opening the copy without
+    // following a symlink tells the swap apart.
+    const name = 'lookalike.js';
+    writeFileSync(join(staticDir(), name), source('a'));
+    await precompressStaticAssets([staticDir()]);
+    const stamp = new Date(Math.floor(Date.now() / 1000) * 1000 + 30_000);
+    for (const file of [name, `${name}.br`, `${name}.gz`]) utimesSync(join(staticDir(), file), stamp, stamp);
+    const first = await get(`/${name}`, 'br');
+    expect(first.headers['content-encoding']).toBe('br');
+    const outside = join(root, 'dist', 'lookalike-outside.br');
+    writeFileSync(outside, Buffer.alloc(first.body.length, 0x41));
+    utimesSync(outside, stamp, stamp);
+    rmSync(join(staticDir(), `${name}.br`));
+    symlinkSync(outside, join(staticDir(), `${name}.br`));
+    const res = await get(`/${name}`, 'br');
     expect(res.headers['content-encoding']).toBeUndefined();
     expect(res.body.toString()).toBe(source('a'));
   });

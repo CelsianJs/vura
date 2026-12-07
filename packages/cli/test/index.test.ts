@@ -11,13 +11,31 @@ vi.mock('../src/commands/deploy.js', () => ({ deployCommand }));
 vi.mock('../src/commands/teams.js', () => ({ teamsCommand }));
 
 import { run } from '../src/index.js';
-import { USAGE, subcommandProblem, subcommands } from '../src/usage.js';
+import { USAGE, subcommandProblem, subcommands, unknownFlag } from '../src/usage.js';
 
 afterEach(() => {
   deployCommand.mockClear();
   teamsCommand.mockClear();
   vi.restoreAllMocks();
 });
+
+/**
+ * Runs the CLI with process.exit turned into a throw and returns what this
+ * call wrote to stderr. A second spyOn in the same test hands back the spy
+ * already in place, calls included, so they are cleared first: without that a
+ * later case passes on an earlier case's message.
+ */
+function runExpectingExit(args: string[]) {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  error.mockClear();
+  vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+    throw new Error(`exit ${code}`);
+  }) as never);
+  return run(args).then(
+    () => ({ exited: null as string | null, stderr: error.mock.calls.flat().join('\n') }),
+    (err: Error) => ({ exited: err.message, stderr: error.mock.calls.flat().join('\n') }),
+  );
+}
 
 describe('CLI help routing', () => {
   it('prints help without executing a subcommand', async () => {
@@ -76,17 +94,6 @@ describe('vura <command> --help', () => {
 });
 
 describe('unknown flags', () => {
-  function runExpectingExit(args: string[]) {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new Error(`exit ${code}`);
-    }) as never);
-    return run(args).then(
-      () => ({ exited: null as string | null, stderr: error.mock.calls.flat().join('\n'), exit }),
-      (err: Error) => ({ exited: err.message, stderr: error.mock.calls.flat().join('\n'), exit }),
-    );
-  }
-
   it('exits 1 with the flag named, and runs nothing, for a flag the command does not take', async () => {
     const result = await runExpectingExit(['deploy', '--prodd']);
     expect(result.exited).toBe('exit 1');
@@ -110,23 +117,24 @@ describe('unknown flags', () => {
 });
 
 describe('subcommands', () => {
-  function runExpectingExit(args: string[]) {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new Error(`exit ${code}`);
-    }) as never);
-    return run(args).then(
-      () => ({ exited: null as string | null, stderr: error.mock.calls.flat().join('\n') }),
-      (err: Error) => ({ exited: err.message, stderr: error.mock.calls.flat().join('\n') }),
-    );
-  }
-
   it('reads each command\'s subcommands from its usage lines', () => {
     expect(subcommands('teams')).toEqual(['list', 'create']);
     expect(subcommands('routes')).toEqual(['inspect']);
     expect(subcommands('tasks')).toEqual(['list', 'run']);
     expect(subcommands('dev')).toEqual([]);
     expect(subcommands('mcp' in USAGE ? 'mcp' : 'build')).toEqual([]);
+  });
+
+  it('treats a flag where the subcommand belongs as a missing subcommand', () => {
+    expect(subcommandProblem('teams', ['--token', 'x'])).toBe('vura teams needs a subcommand: list or create');
+    expect(subcommandProblem('teams', [])).toBe('vura teams needs a subcommand: list or create');
+    expect(subcommandProblem('teams', ['lsit'])).toBe('Unknown subcommand for vura teams: lsit. It takes list or create.');
+  });
+
+  it('refuses single-dash flags a command does not take, but not a bare -', () => {
+    expect(unknownFlag('build', ['-x'])).toBe('Unknown flag for vura build: -x');
+    expect(unknownFlag('build', ['-'])).toBeNull();
+    expect(unknownFlag('dev', ['--port', '-1'])).toBeNull();
   });
 
   it('accepts every subcommand the usage table lists', () => {
