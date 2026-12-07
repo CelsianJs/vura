@@ -82,7 +82,8 @@ function vuraCoreSelfResolvePlugin() {
 //   export const onError = [(error, req, reply) => { ... }];
 //   export const onResponse = [(req, reply, info) => { ... }];
 
-const GLOBAL_HOOKS_FILENAMES = [
+/** The files, relative to the project root, Vura reads global hooks from, first match wins. */
+export const GLOBAL_HOOKS_FILENAMES: readonly string[] = [
   'src/api/_hooks.ts',
   'src/api/_hooks.js',
   'src/api/_hooks.mjs',
@@ -91,10 +92,8 @@ const GLOBAL_HOOKS_FILENAMES = [
   'src/hooks.mjs',
 ];
 
-/**
- * Find the global hooks file in the project, if one exists.
- */
-function findGlobalHooksFile(projectRoot: string): string | null {
+/** The project's global hooks file, relative to its root, or null. Every target and `vura dev` use this. */
+export function findGlobalHooksFile(projectRoot: string): string | null {
   for (const filename of GLOBAL_HOOKS_FILENAMES) {
     if (existsSync(join(projectRoot, filename))) {
       return filename;

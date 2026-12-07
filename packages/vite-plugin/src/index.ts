@@ -37,7 +37,8 @@ import {
   createApiApp,
   createWsUpgradeHandler,
   createNoServerWebSocketServer,
-  GLOBAL_HOOKS_FILENAMES,
+  findGlobalHooksFile,
+  isTaskAdminRequestAuthorized,
   nodeToWebRequest,
   writeWebResponse,
   generateClientPageEntry,
@@ -83,38 +84,8 @@ export interface VuraPluginOptions {
 /** @deprecated Use `VuraPluginOptions`, the same type. */
 export type ThenPluginOptions = VuraPluginOptions;
 
-type TaskAdminHeaders = {
-  authorization?: string | string[];
-};
-
-function normalizeSocketRemoteAddress(remoteAddress: string | undefined): string {
-  const addr = remoteAddress || '';
-  return addr.startsWith('::ffff:') ? addr.slice(7) : addr;
-}
-
-export function isTaskAdminRequestAuthorized(
-  headers: TaskAdminHeaders,
-  remoteAddress: string | undefined,
-  env: { THEN_TASK_SECRET?: string; NODE_ENV?: string } = process.env,
-): boolean {
-  const taskSecret = (env.THEN_TASK_SECRET || '').trim();
-  const authHeader = headers.authorization;
-  const authorization = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-  if (taskSecret && authorization === `Bearer ${taskSecret}`) return true;
-
-  const nodeEnv = (env.NODE_ENV || '').toLowerCase();
-  const isExplicitNonProduction = nodeEnv === 'development' || nodeEnv === 'dev' || nodeEnv === 'test';
-  const normalizedRemoteAddr = normalizeSocketRemoteAddress(remoteAddress);
-  const isLocal = normalizedRemoteAddr === '127.0.0.1' || normalizedRemoteAddr === '::1';
-  return !taskSecret && isExplicitNonProduction && isLocal;
-}
-
-function findGlobalHooksFile(projectRoot: string): string | null {
-  for (const filename of GLOBAL_HOOKS_FILENAMES) {
-    if (existsSync(join(projectRoot, filename))) return filename;
-  }
-  return null;
-}
+/** The task admin check, from core so every server answers the same way. */
+export { isTaskAdminRequestAuthorized };
 
 /**
  * Build a CelsianApp from the current manifest by loading each non-task route

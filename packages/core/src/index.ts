@@ -45,6 +45,8 @@ export {
   // Adapters emit per-route artifacts into their own output directory and hit
   // the same accretion problem core's build() does, so they share the sweep.
   pruneStaleOutputs,
+  GLOBAL_HOOKS_FILENAMES,
+  findGlobalHooksFile,
 } from './build.js';
 
 export type {
@@ -126,20 +128,6 @@ export type {
   CompiledPageRoute,
   PageRouteMatch,
 } from './match.js';
-
-/**
- * Canonical list of filenames (relative to project root) that Vura treats as
- * global hook files. Exported here so vite-plugin and cli stay in sync without
- * duplicating the list.
- */
-export const GLOBAL_HOOKS_FILENAMES: readonly string[] = [
-  'src/api/_hooks.ts',
-  'src/api/_hooks.js',
-  'src/api/_hooks.mjs',
-  'src/hooks.ts',
-  'src/hooks.js',
-  'src/hooks.mjs',
-] as const;
 
 export {
   finalizeNodeHandlerResult,
@@ -338,6 +326,7 @@ export {
   runTaskOnce,
   createTaskResultStore,
   isTaskAdminAuthorized,
+  isTaskAdminRequestAuthorized,
   registerTaskCrons,
   readOptionalJsonBody,
   buildTaskEnvelope,

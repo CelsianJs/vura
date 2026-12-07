@@ -639,10 +639,8 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
    * starts a run, `GET /__tasks/<id>` reports one. Local or token-authorized requests only.
    */
   async function serveTaskAdmin(nodeReq: IncomingMessage, nodeRes: ServerResponse, url: URL): Promise<void> {
-    const remoteAddr = nodeReq.socket?.remoteAddress ?? '';
-    const normalised = remoteAddr.startsWith('::ffff:') ? remoteAddr.slice(7) : remoteAddr;
     const webHeaders = new Headers(nodeReq.headers as Record<string, string>);
-    if (!isTaskAdminAuthorized(webHeaders, normalised)) {
+    if (!isTaskAdminAuthorized(webHeaders, nodeReq.socket?.remoteAddress ?? '')) {
       nodeRes.writeHead(403, { 'content-type': 'application/json' });
       nodeRes.end(JSON.stringify({ error: 'Forbidden' }));
       return;

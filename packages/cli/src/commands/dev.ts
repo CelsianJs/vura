@@ -41,6 +41,10 @@ import {
   createWsUpgradeHandler,
   createNoServerWebSocketServer,
   GLOBAL_HOOKS_FILENAMES,
+  findGlobalHooksFile,
+  isTaskAdminRequestAuthorized,
+  taskNameFromPattern,
+  taskRunConfig,
   nodeToWebRequest,
   writeWebResponse,
   registerActionModules,
@@ -97,31 +101,8 @@ export function isLanDevHost(host: string): boolean {
   return host === '0.0.0.0' || host === '::' || (!['127.0.0.1', 'localhost', '::1'].includes(host));
 }
 
-type TaskAdminHeaders = {
-  authorization?: string | string[];
-};
-
-function normalizeSocketRemoteAddress(remoteAddress: string | undefined): string {
-  const addr = remoteAddress || '';
-  return addr.startsWith('::ffff:') ? addr.slice(7) : addr;
-}
-
-export function isTaskAdminRequestAuthorized(
-  headers: TaskAdminHeaders,
-  remoteAddress: string | undefined,
-  env: { THEN_TASK_SECRET?: string; NODE_ENV?: string } = process.env,
-): boolean {
-  const taskSecret = (env.THEN_TASK_SECRET || '').trim();
-  const authHeader = headers.authorization;
-  const authorization = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-  if (taskSecret && authorization === `Bearer ${taskSecret}`) return true;
-
-  const nodeEnv = (env.NODE_ENV || '').toLowerCase();
-  const isExplicitNonProduction = nodeEnv === 'development' || nodeEnv === 'dev' || nodeEnv === 'test';
-  const normalizedRemoteAddr = normalizeSocketRemoteAddress(remoteAddress);
-  const isLocal = normalizedRemoteAddr === '127.0.0.1' || normalizedRemoteAddr === '::1';
-  return !taskSecret && isExplicitNonProduction && isLocal;
-}
+/** The task admin check, from core so every server answers the same way. */
+export { isTaskAdminRequestAuthorized };
 
 export async function devCommand(args: string[]): Promise<void> {
   const opts = parseDevOptions(args);
@@ -335,13 +316,6 @@ export async function startStandaloneServer(
     }
   }
 
-  function findGlobalHooksFile(): string | null {
-    for (const filename of GLOBAL_HOOKS_FILENAMES) {
-      if (existsSync(join(opts.projectRoot, filename))) return filename;
-    }
-    return null;
-  }
-
   /**
    * Build a CelsianApp from the GIVEN manifest by loading each non-task route
    * module via esbuild + dynamic import. Called on startup (initial manifest)
@@ -364,7 +338,7 @@ export async function startStandaloneServer(
     actionModules: Record<string, Record<string, unknown>>;
     actionIds: Set<string>;
   }> {
-    const hooksFile = findGlobalHooksFile();
+    const hooksFile = findGlobalHooksFile(opts.projectRoot);
     await preloadModules([
       ...forManifest.api.map((route) => route.filePath),
       ...(hooksFile ? [hooksFile] : []),
@@ -515,7 +489,7 @@ export async function startStandaloneServer(
       const taskName = url.pathname.slice('/__tasks/'.length);
       const taskRoutes = scope.manifest.api.filter(r => r.kind === 'task');
       const taskRoute = taskRoutes.find(r =>
-        r.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.') === taskName
+        taskNameFromPattern(r.urlPattern) === taskName
       );
       if (!taskRoute) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -553,17 +527,14 @@ export async function startStandaloneServer(
         const localChildDispatch: LocalChildDispatch = async (childName, childPayload) => {
           const childRoute = scope.manifest.api.find(
             (r) => r.kind === 'task' &&
-              r.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.') === childName,
+              taskNameFromPattern(r.urlPattern) === childName,
           );
           if (!childRoute) return { ok: false, error: `Task not found: ${childName}` };
           const childMod = await loadHandlerCached(childRoute.filePath, scope.modules);
           if (typeof childMod.POST !== 'function') return { ok: false, error: 'Task must export POST handler' };
           const childRes = await runTaskOnce({
             name: childName,
-            config: {
-              retries: typeof childRoute.config.retries === 'number' ? childRoute.config.retries : 0,
-              timeout: typeof childRoute.config.timeout === 'number' ? childRoute.config.timeout : 30_000,
-            },
+            config: taskRunConfig(childRoute.config),
             handler: childMod.POST as (ctx: { attempt: number; input: unknown }) => unknown,
           }, { input: childPayload, hasPlatform: false, localChildDispatch });
           return childRes.status === 'completed'
@@ -573,10 +544,7 @@ export async function startStandaloneServer(
 
         const runResult = await runTaskOnce({
           name: taskName,
-          config: {
-            retries: typeof taskRoute.config.retries === 'number' ? taskRoute.config.retries : 0,
-            timeout: typeof taskRoute.config.timeout === 'number' ? taskRoute.config.timeout : 30_000,
-          },
+          config: taskRunConfig(taskRoute.config),
           handler: mod.POST as (ctx: { attempt: number; input: unknown }) => unknown,
           inputSchema: isCronDispatch ? undefined : mod.input,
         }, {
@@ -990,7 +958,7 @@ export async function startStandaloneServer(
       // Validate every rebuilt server entry and browser bundle before telling a
       // page to reload. A failed page/middleware/task import is a failed
       // generation, not a success event followed by an unusable browser refresh.
-      const hooksFile = findGlobalHooksFile();
+      const hooksFile = findGlobalHooksFile(opts.projectRoot);
       const serverEntries = [
         ...nextManifest.api.map((route) => route.filePath),
         ...(hooksFile ? [hooksFile] : []),
