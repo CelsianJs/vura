@@ -16,6 +16,7 @@ import {
   maskNonCode,
   readPageConfig,
   readRouteConfig,
+  readRouteExports,
   hasLegacyServerImport,
 } from '@celsian/vura-compiler';
 import { ACTIONS_DIR, actionModuleId, extractActionExports } from './actions-build.js';
@@ -28,9 +29,7 @@ export type {
   RouteKind, PageMode, HttpMethod, ApiRoute, PageRoute, LayoutRoute, ActionModule, RouteManifest,
 } from '@celsian/vura-contract';
 
-// ─── HTTP Method Detection ───
-
-const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'];
+// ─── API Route Exports ───
 
 /**
  * Extract exported HTTP methods, route config, and websocket presence from a
@@ -43,22 +42,7 @@ export function extractApiExports(source: string): {
   hasWebsocket: boolean;
   config: Record<string, unknown>;
 } {
-  const code = maskNonCode(source);
-  const methods: HttpMethod[] = [];
-
-  for (const method of HTTP_METHODS) {
-    // Match: export async function GET | export function GET | export const GET
-    const pattern = new RegExp(
-      `export\\s+(?:async\\s+)?(?:function\\s+${method}|const\\s+${method}\\s*=)`,
-    );
-    if (pattern.test(code)) {
-      methods.push(method);
-    }
-  }
-
-  // Detect `export function websocket` or `export const websocket = …`
-  // Word boundary after `websocket` prevents false matches on `websocketHelper`, etc.
-  const hasWebsocket = /export\s+(?:async\s+)?(?:function\s+websocket\b|const\s+websocket\s*=)/.test(code);
+  const { methods, hasWebsocket } = readRouteExports(source);
   const { kind, config } = readRouteConfig(source);
 
   return { methods, kind, hasWebsocket, config };
