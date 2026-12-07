@@ -29,7 +29,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { tasksCommand, taskNameFromPattern } from '../src/commands/tasks.js';
+import { tasksCommand } from '../src/commands/tasks.js';
 
 // ─── Fixture setup ───────────────────────────────────────────────────────────
 
@@ -97,16 +97,6 @@ export async function POST(job) {
 afterEach(() => {
   rmSync(fixtureRoot, { recursive: true, force: true });
   process.exitCode = previousExitCode;
-});
-
-// ─── taskNameFromPattern unit tests ──────────────────────────────────────────
-
-describe('taskNameFromPattern', () => {
-  it('strips /api/ prefix and converts slashes to dots', () => {
-    expect(taskNameFromPattern('/api/report')).toBe('report');
-    expect(taskNameFromPattern('/api/jobs/notify')).toBe('jobs.notify');
-    expect(taskNameFromPattern('/api/a/b/c')).toBe('a.b.c');
-  });
 });
 
 // ─── vura tasks list ─────────────────────────────────────────────────────────

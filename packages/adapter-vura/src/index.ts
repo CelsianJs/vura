@@ -3,7 +3,7 @@
  *
  * Adapts Vura build output for deployment on Vura.io.
  *
- * This adapter runs after `then build` and:
+ * This adapter runs after `vura build` and:
  *   1. Packages the build output (plus runtime dependencies when required)
  *   2. Uploads it to the Vura API
  *   3. Streams deployment logs back to the terminal
@@ -124,14 +124,14 @@ export function vuraAdapter(options: VuraAdapterOptions = {}): VuraAdapter {
       // 1. Resolve authentication
       const token = await resolveToken(options);
       if (!token) {
-        console.error('\x1b[31m[vura] Not authenticated. Run `then login` first.\x1b[0m');
+        console.error('\x1b[31m[vura] Not authenticated. Run `vura login` first.\x1b[0m');
         process.exit(1);
       }
 
       // 2. Resolve project
       const projectId = await resolveProjectId(options, ctx.projectRoot);
       if (!projectId) {
-        console.error('\x1b[31m[vura] Project not linked. Run `then link` first.\x1b[0m');
+        console.error('\x1b[31m[vura] Project not linked. Set VURA_PROJECT_ID, or run `vura projects create <name>` in this directory.\x1b[0m');
         process.exit(1);
       }
 

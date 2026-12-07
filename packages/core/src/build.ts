@@ -36,6 +36,7 @@ import { readNodeManifest } from './node-manifest.js';
 import { HOOK_HELPERS_SOURCE } from './hooks.js';
 import { VALIDATE_REQUEST_SOURCE } from './validation.js';
 import { PARSE_BODY_SOURCE } from './body-parser.js';
+import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 
 
@@ -501,8 +502,7 @@ export function generateTaskEntry(route: ApiRoute, projectRoot: string, security
   const varName = routeToVarName(route);
   const timeoutMs = (route.config.timeout as number) || 30000;
   const retries = typeof route.config.retries === 'number' ? route.config.retries : 0;
-  // Dot-form task name — must match the hot server + platform (deriveTaskName).
-  const taskName = route.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.');
+  const taskName = taskNameFromPattern(route.urlPattern);
 
   return `import * as ${varName} from './route.js';
 import { runTaskOnce, buildTaskEnvelope } from '@celsian/vura-core';

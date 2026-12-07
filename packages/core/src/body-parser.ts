@@ -67,12 +67,7 @@ export function parseNodeBody(
   });
 }
 
-/**
- * `parseBody(request)` as source text, for the generated API entries that
- * cannot import core (`dist/functions/`, the Lambda and Cloudflare handlers):
- * JSON (null when malformed), a form as an object, any other body as text,
- * and null without a body.
- */
+/** JSON (null when malformed), a form as an object, other bodies as text, null without a body. */
 export const PARSE_BODY_SOURCE: string = `function parseBody(request) {
   const ct = request.headers.get('content-type') || '';
   if (!request.body) return Promise.resolve(null);

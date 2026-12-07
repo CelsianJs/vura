@@ -61,6 +61,7 @@ Upgrade all nine Vura JavaScript packages together. What Framework, core, compil
 - The Node server and `vura dev` send `.csv` files as `text/csv`, `.md` as `text/markdown` and `.gz` as `application/gzip` (they were `application/octet-stream`). The server now uses the same MIME table as `getMimeType` and `streamFile`.
 - **Fixed:** an API route that exported `OPTIONS` or `HEAD` stopped the Node server from starting (`TypeError: app[registrar] is not a function`), because Celsian has no `app.options` or `app.head`. Routes are now registered through `app.route`, which takes every method.
 - The public types carry the Vura name: `VuraConfig`, `VuraAdapter`, `VuraRequest`, `VuraReply`, `VuraHandler` and `VuraPluginOptions`, and the Vite plugin is `vuraPlugin`. The old names (`ThenConfig`, `ThenAdapter`, `ThenRequest`, `ThenReply`, `ThenHandler`, `ThenPluginOptions` and `thenPlugin`) stay exported as deprecated aliases of the same types and the same function, so existing apps and adapters compile unchanged and editors mark the old names as deprecated. The Vite plugin's default export is unchanged. Log lines from `vura build`, build-time rendering and the Vite plugin that began with `[then]` now begin with `[vura]`, like every other line.
+- **Fixed:** `@celsian/vura-adapter-vura` told a build with no login to run `then login`, and one with no linked project to run `then link`. Neither command exists. It now says `vura login`, and to set `VURA_PROJECT_ID` or run `vura projects create <name>`.
 
 ## 0.9.0 - 2026-10-13
 

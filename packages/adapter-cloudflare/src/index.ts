@@ -36,6 +36,7 @@ import {
   HOOK_HELPERS_SOURCE,
   VALIDATE_REQUEST_SOURCE,
   PARSE_BODY_SOURCE,
+  taskNameFromPattern,
 } from '@celsian/vura-core';
 import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { RouteManifest, ApiRoute, PageRoute } from '@celsian/vura-core';
@@ -300,7 +301,7 @@ export function generateWorkerEntry(
     const varName = `${routeToVarName(route)}_task_${index}`;
     const importPath = `./routes/${moduleNames.get(route)}`;
     taskImports.push(`import * as ${varName} from '${importPath}';`);
-    const taskName = route.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.');
+    const taskName = taskNameFromPattern(route.urlPattern);
     const schedule = route.config.schedule ? `'${route.config.schedule}'` : 'null';
     taskTable.push(`  { name: '${taskName}', handler: ${varName}.POST, schedule: ${schedule} },`);
   }

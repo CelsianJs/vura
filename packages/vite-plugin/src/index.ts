@@ -51,6 +51,8 @@ import {
   resolveSecurityHeaders,
   setSecurityHeaders,
   isSecurityHeader,
+  taskNameFromPattern,
+  taskRunConfig,
 } from '@celsian/vura-core';
 import type {
   RouteManifest,
@@ -66,7 +68,7 @@ import type {
 type CelsianApp = ReturnType<typeof createApiApp>;
 import type { Plugin, ViteDevServer } from 'vite';
 import { existsSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export interface VuraPluginOptions {
   /** Project root (default: process.cwd()) */
@@ -272,7 +274,6 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         const revision = sourceRevision;
 
         const { build: esbuild } = await import('esbuild');
-        const { dirname, basename, resolve } = await import('node:path');
         const absPath = resolve(projectRoot, page.filePath);
 
         let jsxImportSource = '@celsian/vura-core';
@@ -534,9 +535,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
 
         if (url.pathname.startsWith('/__tasks/') && method === 'POST') {
           const taskName = url.pathname.slice('/__tasks/'.length);
-          const taskRoute = taskRoutes.find(r =>
-            r.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.') === taskName
-          );
+          const taskRoute = taskRoutes.find(r => taskNameFromPattern(r.urlPattern) === taskName);
           if (!taskRoute) {
             res.statusCode = 404;
             res.setHeader('Content-Type', 'application/json');
@@ -568,10 +567,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
 
             const runResult = await runTaskOnce({
               name: taskName,
-              config: {
-                retries: typeof taskRoute.config.retries === 'number' ? taskRoute.config.retries : 0,
-                timeout: typeof taskRoute.config.timeout === 'number' ? taskRoute.config.timeout : 30_000,
-              },
+              config: taskRunConfig(taskRoute.config),
               handler: handlerFn as (ctx: { attempt: number; input: unknown }) => unknown,
               inputSchema: isCronDispatch ? undefined : mod.input,
             }, { input });

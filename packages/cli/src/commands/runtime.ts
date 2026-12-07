@@ -1,10 +1,6 @@
 import { buildManifest } from '@celsian/vura-core';
 import { adviseRuntime } from './runtime-profile.js';
 
-function hasJsonFlag(args: string[]): boolean {
-  return args.includes('--json');
-}
-
 export async function runtimeCommand(args: string[], projectRoot?: string): Promise<void> {
   const subcommand = args[0];
   const root = projectRoot ?? process.cwd();
@@ -19,7 +15,7 @@ export async function runtimeCommand(args: string[], projectRoot?: string): Prom
   const manifest = await buildManifest(root);
   const result = adviseRuntime(manifest);
 
-  if (hasJsonFlag(args)) {
+  if (args.includes('--json')) {
     console.log(JSON.stringify(result, null, 2));
     return;
   }

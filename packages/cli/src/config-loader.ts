@@ -23,9 +23,7 @@ export async function loadConfig(projectRoot: string): Promise<VuraConfig> {
     const configPath = join(root, filename);
     if (!existsSync(configPath)) continue;
 
-    // For .ts files, we need to use a loader or compile first.
-    // For now, support .js and .mjs directly. TypeScript support
-    // will come via the Vite plugin or tsx loader.
+    // Node 22.18 and later import a .ts config directly (type stripping).
     if (filename.endsWith('.ts')) {
       let mod: { default?: unknown };
       try {
