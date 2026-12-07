@@ -31,8 +31,8 @@ describe('createVuraCache', () => {
   it('uses a fresh Redis namespace for lookups', async () => {
     const get = vi.fn().mockResolvedValue(null);
     const { store } = createVuraCache({ store: 'redis', redisClient: { get } });
-    await store.get('example');
-    expect(get).toHaveBeenCalledWith('vura-isr-v2:cache:example');
+    expect(await store.get('example')).toBeNull();
+    expect(get.mock.calls).toEqual([['vura-isr-v2:cache:example']]);
   });
 
   it('starts a fresh filesystem namespace on upgrade', async () => {
