@@ -1,12 +1,42 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { open, realpath, rm } from 'node:fs/promises';
+import * as nodeModule from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, checkSecurityConfig, type VuraConfig } from '@celsian/vura-core/build';
 import { CONFIG_FILES } from './config-files.js';
 
 async function importTypeScriptConfig(configPath: string): Promise<Record<string, unknown>> {
+  if (typeof nodeModule.registerHooks !== 'function' && typeof nodeModule.register !== 'function') {
+    return importBundledConfig(configPath);
+  }
+
+  const url = pathToFileURL(await realpath(configPath)).href;
+  if (typeof nodeModule.registerHooks === 'function') {
+    const { registerConfigHooks } = await import('./config-hooks.js');
+    const hooks = registerConfigHooks(url);
+    try {
+      return await import(url);
+    } finally {
+      hooks.deregister();
+    }
+  }
+
+  // Node 20 cannot remove an async hook. Deactivate it synchronously so it
+  // delegates every subsequent resolution and load, including after errors.
+  const active = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  Atomics.store(active, 0, 1);
+  nodeModule.register(`./config-hooks.js?${randomUUID()}`, import.meta.url, { data: { url, active } });
+  try {
+    return await import(url);
+  } finally {
+    Atomics.store(active, 0, 0);
+  }
+}
+
+// Node 20.0 through 20.5 lack programmatic loader registration.
+async function importBundledConfig(configPath: string): Promise<Record<string, unknown>> {
   const { build } = await import('esbuild');
   const source = await realpath(configPath);
   const { outputFiles } = await build({
