@@ -258,7 +258,6 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
 
         let jsxImportSource = '@celsian/vura-core';
         try {
-          // @ts-ignore — optional peer dep
           await import('what-framework/jsx-runtime');
           jsxImportSource = 'what-framework';
         } catch { /* not installed — keep default */ }

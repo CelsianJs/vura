@@ -43,7 +43,6 @@ let jsxSource: Promise<string> | undefined;
 /** `what-framework` when it is installed, else Vura's own JSX runtime. */
 export function devJsxImportSource(): Promise<string> {
   return jsxSource ??= import(
-    // @ts-ignore — optional peer dep
     'what-framework/jsx-runtime'
   ).then(() => 'what-framework', () => '@celsian/vura-core');
 }
