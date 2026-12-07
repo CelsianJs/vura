@@ -5,32 +5,31 @@ import { extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { transformSync } from 'esbuild';
 
-function configGraph(entry: string, active: () => boolean) {
-  const modules = new Set([entry]);
+const configLoader = new URL('./config-loader.js', import.meta.url).href;
+const configModules = new Set<string>();
 
-  function contains(url: string): boolean {
-    return active() && modules.has(url);
+function isConfigImport(specifier: string, parent: string | undefined): parent is string {
+  if (!parent) return false;
+  // Only the CLI's selected TypeScript config can start a graph.
+  if (parent === configLoader) return specifier.startsWith('file:') && specifier.endsWith('/vura.config.ts');
+  return configModules.has(parent);
+}
+
+function transpile(url: string) {
+  if (!configModules.has(url)) return;
+  const filename = new URL(url);
+  if (filename.pathname.endsWith('.cts')) {
+    throw new Error(`Cannot load CommonJS TypeScript config helper ${fileURLToPath(filename)}. Use an ES module (.ts or .mts) or compile it to .cjs.`);
   }
-
-  return {
-    contains,
-    add(url: string) {
-      if (url.startsWith('file:')) modules.add(url);
-    },
-    transpile(url: string) {
-      if (!contains(url)) return;
-      const filename = new URL(url);
-      if (!/\.[cm]?ts$/.test(filename.pathname)) return;
-      const { code } = transformSync(readFileSync(filename, 'utf8'), {
-        loader: 'ts',
-        format: 'esm',
-        target: 'node20',
-        sourcefile: fileURLToPath(filename),
-        sourcemap: 'inline',
-      });
-      return { format: 'module' as const, source: code, shortCircuit: true };
-    },
-  };
+  if (!/\.m?ts$/.test(filename.pathname)) return;
+  const { code } = transformSync(readFileSync(filename, 'utf8'), {
+    loader: 'ts',
+    target: 'node20',
+    tsconfigRaw: { compilerOptions: { verbatimModuleSyntax: true } },
+    sourcefile: fileURLToPath(filename),
+    sourcemap: 'inline',
+  });
+  return { format: 'module' as const, source: code, shortCircuit: true };
 }
 
 // Keep Node's resolver in charge of packages, package exports and exact file
@@ -56,35 +55,28 @@ function relativeSpecifier(specifier: string, parent: string): string {
   return specifier;
 }
 
-export function registerConfigHooks(entry: string) {
-  const graph = configGraph(entry, () => true);
-  return nodeModule.registerHooks({
+export function registerConfigHooks(): void {
+  nodeModule.registerHooks({
     resolve(specifier, context, nextResolve) {
       const parent = context.parentURL;
-      if (!parent || !graph.contains(parent)) return nextResolve(specifier, context);
+      if (context.conditions.includes('require') || !isConfigImport(specifier, parent)) return nextResolve(specifier, context);
       const resolved = nextResolve(relativeSpecifier(specifier, parent), context);
-      graph.add(resolved.url);
+      if (resolved.url.startsWith('file:')) configModules.add(resolved.url);
       return resolved;
     },
     load(url, context, nextLoad) {
-      return graph.transpile(url) ?? nextLoad(url, context);
+      return transpile(url) ?? nextLoad(url, context);
     },
   });
 }
 
-// These exports are called on Node 20's loader thread.
-let graph: ReturnType<typeof configGraph>;
-
-export function initialize({ url, active }: { url: string; active: Int32Array }): void {
-  graph = configGraph(url, () => Atomics.load(active, 0) === 1);
-}
-
+// Node calls these exports on its async loader thread.
 export const resolve: ResolveHook = async (specifier, context, nextResolve) => {
   const parent = context.parentURL;
-  if (!parent || !graph.contains(parent)) return nextResolve(specifier, context);
+  if (!isConfigImport(specifier, parent)) return nextResolve(specifier, context);
   const resolved = await nextResolve(relativeSpecifier(specifier, parent), context);
-  graph.add(resolved.url);
+  if (resolved.url.startsWith('file:')) configModules.add(resolved.url);
   return resolved;
 };
 
-export const load: LoadHook = (url, context, nextLoad) => graph.transpile(url) ?? nextLoad(url, context);
+export const load: LoadHook = (url, context, nextLoad) => transpile(url) ?? nextLoad(url, context);

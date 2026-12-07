@@ -11,7 +11,7 @@ import { publishPackages } from './package-list.mjs';
 const root = process.cwd();
 
 function run(cmd, args, opts = {}) {
-  const res = spawnSync(cmd, args, { cwd: opts.cwd ?? root, encoding: 'utf8', stdio: opts.stdio ?? 'pipe' });
+  const res = spawnSync(cmd, args, { cwd: opts.cwd ?? root, env: opts.env, encoding: 'utf8', stdio: opts.stdio ?? 'pipe' });
   if (res.status !== 0) {
     const details = [res.stdout, res.stderr].filter(Boolean).join('\n');
     throw new Error(`${cmd} ${args.join(' ')} failed with ${res.status}\n${details}`);
@@ -267,6 +267,10 @@ try {
 
   assertInstalledBins(smoke);
   assertHelpCommands(smoke);
+  run(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--maxWorkers=1', 'packages/cli/test/config-loader.test.ts'], {
+    env: { ...process.env, VURA_TEST_CLI_BIN: realpathSync(installedBinPath(smoke, 'vura')) },
+    stdio: 'inherit',
+  });
 
   const check = `
     import('@celsian/vura-contract').then(() => import('@celsian/vura-core')).then(() => import('@celsian/vura-compiler')).then(() => import('@celsian/vura-adapter-cloudflare')).then(() => import('@celsian/vura-adapter-lambda')).then(() => import('@celsian/vura-adapter-vura')).then(() => import('@celsian/vura-vite-plugin')).then(() => console.log('VURA_PUBLISH_VERIFY_OK'));

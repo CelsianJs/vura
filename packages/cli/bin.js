@@ -2,7 +2,7 @@
 
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const builtEntry = join(here, 'dist', 'bin.js');
@@ -12,4 +12,4 @@ if (!existsSync(builtEntry)) {
   process.exit(1);
 }
 
-await import(`file://${builtEntry}`);
+await import(pathToFileURL(builtEntry).href);
