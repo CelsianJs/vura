@@ -3,7 +3,7 @@ import { lstatSync } from 'node:fs';
 import { open, realpath, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkBodyLimit, checkPublicCacheControl, checkSecurityConfig, type VuraConfig } from '@celsian/vura-core/build';
+import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, checkSecurityConfig, type VuraConfig } from '@celsian/vura-core/build';
 import { CONFIG_FILES } from './config-files.js';
 
 async function importTypeScriptConfig(configPath: string): Promise<Record<string, unknown>> {
@@ -62,6 +62,9 @@ function normalizeConfig(raw: unknown, filename: string): Partial<VuraConfig> {
   }
   const config = raw as Partial<VuraConfig>;
   checkBodyLimit(config.api?.bodyLimit, `${filename} api.bodyLimit`);
+  if (config.cache?.store === undefined || config.cache.store === 'memory') {
+    checkCacheMaxEntries(config.cache?.maxEntries, `${filename} cache.maxEntries`);
+  }
   checkSecurityConfig(config.security, `${filename} security`);
   checkPublicCacheControl(config.static?.publicCacheControl, `${filename} static.publicCacheControl`);
   return config;

@@ -29,7 +29,7 @@ import { existsSync } from 'node:fs';
 import { join, dirname, extname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMissingDir, type RouteManifest, type ApiRoute, type PageRoute } from './manifest.js';
-import { checkBodyLimit, checkPublicCacheControl, type VuraConfig, type AdapterBuildContext } from './config.js';
+import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, type VuraConfig, type AdapterBuildContext } from './config.js';
 import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
@@ -281,7 +281,12 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
   // dir passes through verbatim — a relative dir resolves from the server
   // process cwd (Docker WORKDIR /app → /app/.vura/cache with dist/Dockerfile).
   if (cacheConfig?.dir !== undefined) lines.push(`    dir: ${JSON.stringify(cacheConfig.dir)},`);
-  if (cacheConfig?.maxEntries !== undefined) lines.push(`    maxEntries: ${JSON.stringify(cacheConfig.maxEntries)},`);
+  if (cacheConfig?.maxEntries !== undefined) {
+    if (cacheConfig.store !== 'filesystem') {
+      checkCacheMaxEntries(cacheConfig.maxEntries, 'vura.config cache.maxEntries');
+    }
+    lines.push(`    maxEntries: ${JSON.stringify(cacheConfig.maxEntries)},`);
+  }
   lines.push('    revalidateSecret: process.env.VURA_REVALIDATE_SECRET,');
   if (cacheConfig?.cdn) {
     lines.push('    cdn: {');

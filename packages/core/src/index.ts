@@ -26,6 +26,7 @@ export type {
 export {
   defineConfig,
   checkBodyLimit,
+  checkCacheMaxEntries,
   checkPublicCacheControl,
 } from './config.js';
 

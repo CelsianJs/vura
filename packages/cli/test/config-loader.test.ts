@@ -77,6 +77,13 @@ describe('vura.config.ts', () => {
     expect(run.stderr).toContain('[vura] Could not load vura.config.ts:');
   });
 
+  it('rejects a negative memory cache capacity before building', () => {
+    const root = project({ 'vura.config.ts': 'export default { cache: { maxEntries: -1 } };' });
+    const run = cli(root, 'build');
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('vura.config.ts cache.maxEntries must be a whole number of entries');
+  });
+
   it('rejects a non-object default export', () => {
     const run = cli(project({ 'vura.config.ts': 'export default null;' }), 'manifest');
     expect(run.status).toBe(1);

@@ -124,6 +124,14 @@ export function checkBodyLimit(value: unknown, name: string): number | undefined
   return value;
 }
 
+export function checkCacheMaxEntries(value: unknown, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`[vura] ${name} must be a whole number of entries, 0 or more (0 disables storage).`);
+  }
+  return value;
+}
+
 /** Default `static.publicCacheControl`: browsers revalidate, and get a 304. */
 export const DEFAULT_PUBLIC_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
 

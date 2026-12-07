@@ -8,6 +8,7 @@
  */
 
 import { join } from 'node:path';
+import { checkCacheMaxEntries } from '../config.js';
 import {
   createCacheEngine,
   createMemoryStore,
@@ -99,7 +100,7 @@ export interface VuraCacheConfig {
    * Required when store === 'redis' (createRedisStore throws at construction if absent).
    */
   redisClient?: unknown;
-  /** Max in-memory entries for memory store (default: 1000) */
+  /** Max in-memory entries for memory store (default: 1000, 0 disables storage) */
   maxEntries?: number;
   /**
    * Shared secret for the POST /__vura/revalidate webhook.
@@ -118,6 +119,13 @@ export interface VuraCacheConfig {
 
 /** The Redis key namespace and the folder under `dir`; one value, so both stores move together. */
 const CACHE_NAMESPACE = 'vura-isr-v2';
+
+function createVuraMemoryStore(value: number | undefined) {
+  const maxEntries = checkCacheMaxEntries(value, 'cache.maxEntries') ?? 1000;
+  // What ISR 0.15 declares `max` but reads `maxEntries` at runtime.
+  const options = { max: maxEntries, maxEntries };
+  return createMemoryStore(options);
+}
 
 /**
  * Build a what-isr cache engine configured for vura.
@@ -145,7 +153,7 @@ export function createVuraCache(config: VuraCacheConfig) {
       ? createFilesystemStore({ dir: join(config.dir ?? '.vura/cache', CACHE_NAMESPACE) })
       : config.store === 'redis'
         ? createRedisStore(redisOptions)
-        : createMemoryStore({ max: config.maxEntries ?? 1000 });
+        : createVuraMemoryStore(config.maxEntries);
 
   // --- cdn adapter (optional) ---
   const cdnConfig = config.cdn;

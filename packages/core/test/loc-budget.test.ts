@@ -344,7 +344,10 @@ describe('A1.4 success metric', () => {
     // Scheduled task parity (2026-12-06): +26 to separate the portable runner
     //   from Node task administration, bundle it for the adapters and share
     //   retry backoff with the Lambda invocation budget. Actual 12262.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12263);
+    // ISR memory capacity (2026-12-06): +22 for the What ISR option name
+    // and one capacity check shared by the CLI, build and runtime.
+    // Measured: 12284.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12285);
 
   });
 });

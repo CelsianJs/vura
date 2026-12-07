@@ -71,7 +71,7 @@ These are the fields of `VuraCacheConfig`, nested under the `cache` key.
 | `cache.store` | `'memory' \| 'filesystem' \| 'redis'` | `'memory'` | Backing store for the ISR cache. `filesystem` persists across server restarts; `redis` shares state across multiple instances. |
 | `cache.dir` | `string` | `.vura/cache` | Directory for `filesystem` store. Ignored when `store` is not `'filesystem'`. |
 | `cache.redisClient` | `unknown` | `undefined` | An already-constructed Redis client (e.g. from `ioredis`). Required when `store === 'redis'`. Vura does not own the connection lifecycle — open and close it yourself. |
-| `cache.maxEntries` | `number` | `1000` | Maximum in-memory cache entries for `memory` store. Ignored for other stores. |
+| `cache.maxEntries` | `number` | `1000` | Maximum in-memory cache entries for the `memory` store. Use a whole number of entries, 0 or more. `0` disables storage. Ignored for other stores. |
 | `cache.revalidateSecret` | `string` | `undefined` | Shared secret for the `POST /__vura/revalidate` webhook. If omitted, the webhook handler is not registered and on-demand revalidation is disabled. |
 | `cache.cdn.provider` | `'cloudflare' \| 'fastly'` | `undefined` | Optional edge-purge CDN adapter. |
 | `cache.cdn.zoneId` | `string` | — | Cloudflare zone ID. Required when `provider === 'cloudflare'`. |
