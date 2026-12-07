@@ -428,7 +428,7 @@ export {
   LOADER_PAYLOAD_ID,
 } from './runtime/loader.js';
 
-export { createVuraStreamRoute, isStreamingPage } from './runtime/pages.js';
+export { createVuraStreamRoute, isStreamingPage, NOT_FOUND_HTML } from './runtime/pages.js';
 export type { RenderRouteOptions } from './runtime/pages.js';
 
 export type {

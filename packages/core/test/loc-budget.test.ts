@@ -324,14 +324,15 @@ describe('A1.4 success metric', () => {
     //   isTaskAdminRequestAuthorized, both copied before in `vura dev` and the
     //   Vite plugin; index.ts's second GLOBAL_HOOKS_FILENAMES list is gone.
     //   Measured: actual 12149, ceiling 12150 (unchanged).
-    // Last duplicates (2026-12-06): +29. hooks.ts holds RUN_API_REQUEST_SOURCE
+    // Last duplicates (2026-12-06): +32. hooks.ts holds RUN_API_REQUEST_SOURCE
     //   (reply shim, hooks, validation, handler, onError, onResponse) and
     //   HEADER_ACCESSORS_SOURCE (+84, index.ts +2). The same pipeline leaves
     //   build.ts's function entry (-57) and both adapters (Cloudflare -68,
     //   Lambda -65, outside this count), which each held a copy, and the
-    //   header accessors leave both adapters. Measured: actual 12178, ceiling
-    //   12179.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12179);
+    //   header accessors leave both adapters. runtime/pages.ts holds
+    //   NOT_FOUND_HTML (+3), which replaces its own two copies and one in each
+    //   adapter. Measured: actual 12181, ceiling 12182.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12182);
 
   });
 });

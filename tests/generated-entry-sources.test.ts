@@ -2,10 +2,11 @@
  * The three generated API entries that cannot import core (`dist/functions/`,
  * the Lambda handler and the Cloudflare Worker) run a request through core's
  * RUN_API_REQUEST_SOURCE, and the two that build req.headers as a plain object
- * add `.get`/`.has` with HEADER_ACCESSORS_SOURCE. One copy each, so the
- * targets cannot drift apart. The per-target behaviour is pinned end to end in
- * hook-answer-before-validation.test.ts and the adapters' global-hooks tests;
- * this file runs the sources themselves.
+ * add `.get`/`.has` with HEADER_ACCESSORS_SOURCE. The Worker and the Lambda
+ * pages function answer a page miss with core's NOT_FOUND_HTML. One copy each,
+ * so the targets cannot drift apart. The per-target behaviour is pinned end to
+ * end in hook-answer-before-validation.test.ts and the adapters' global-hooks
+ * tests; this file runs the sources themselves.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,6 +14,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { HEADER_ACCESSORS_SOURCE, HOOK_HELPERS_SOURCE, RUN_API_REQUEST_SOURCE } from '../packages/core/src/hooks.js';
 import { VALIDATE_REQUEST_SOURCE } from '../packages/core/src/validation.js';
+import { NOT_FOUND_HTML } from '../packages/core/src/runtime/pages.js';
 import { generateFunctionEntry } from '../packages/core/src/build.js';
 import { generateWorkerEntry } from '../packages/adapter-cloudflare/src/index.js';
 import { lambdaAdapter } from '../packages/adapter-lambda/src/index.js';
@@ -20,12 +22,15 @@ import type { ApiRoute } from '../packages/core/src/manifest.js';
 
 const route: ApiRoute = { filePath: 'src/api/item.ts', urlPattern: '/api/item', methods: ['POST'], kind: 'serverless', config: {} };
 
-async function lambdaEntry(): Promise<string> {
-  const root = mkdtempSync(join(tmpdir(), 'vura-api-request-'));
+/** The Lambda API handler, and the pages function a public/ file makes it emit. */
+async function lambdaEntries(): Promise<{ api: string; pages: string }> {
+  const root = mkdtempSync(join(tmpdir(), 'vura-entry-sources-'));
   try {
     mkdirSync(join(root, 'src', 'api'), { recursive: true });
     writeFileSync(join(root, route.filePath), 'export function POST() { return { ok: true }; }');
     const outDir = join(root, 'dist');
+    mkdirSync(join(outDir, 'public'), { recursive: true });
+    writeFileSync(join(outDir, 'public', 'robots.txt'), 'User-agent: *');
     await lambdaAdapter().buildEnd({
       serverEntry: join(outDir, 'server', 'entry.js'),
       clientDir: join(outDir, 'client'),
@@ -33,7 +38,10 @@ async function lambdaEntry(): Promise<string> {
       projectRoot: root,
       outDir,
     });
-    return readFileSync(join(outDir, 'lambda', 'api_item_post', 'index.js'), 'utf8');
+    return {
+      api: readFileSync(join(outDir, 'lambda', 'api_item_post', 'index.js'), 'utf8'),
+      pages: readFileSync(join(outDir, 'lambda', '__pages', 'index.js'), 'utf8'),
+    };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -68,11 +76,12 @@ const numericBody = {
 };
 
 describe('one copy per generated entry', () => {
-  it('holds RUN_API_REQUEST_SOURCE once in each entry, and HEADER_ACCESSORS_SOURCE once in the Worker and the Lambda handler', async () => {
+  it('holds each shared source once: the request pipeline everywhere, header accessors and the page 404 where they are used', async () => {
+    const lambda = await lambdaEntries();
     const entries = {
       functions: generateFunctionEntry(route, '/project'),
-      cloudflare: generateWorkerEntry([route], '/project', '/project/dist/cloudflare'),
-      lambda: await lambdaEntry(),
+      cloudflare: generateWorkerEntry([route], '/project', '/project/dist/cloudflare', [], null, false, true),
+      lambda: lambda.api,
     };
     for (const [target, entry] of Object.entries(entries)) {
       expect(entry.split(RUN_API_REQUEST_SOURCE), target).toHaveLength(2);
@@ -82,6 +91,13 @@ describe('one copy per generated entry', () => {
     for (const target of ['cloudflare', 'lambda'] as const) {
       expect(entries[target].split(HEADER_ACCESSORS_SOURCE), target).toHaveLength(2);
       expect(entries[target].match(/function withHeaderAccessors\(/g), target).toHaveLength(1);
+    }
+    // The page 404 is core's, byte for byte, in the Worker and the Lambda pages function.
+    for (const [target, entry] of [['cloudflare', entries.cloudflare], ['lambda pages', lambda.pages]]) {
+      const declared = entry.match(/^const NOT_FOUND_HTML = (.*);$/gm);
+      expect(declared, target).toHaveLength(1);
+      expect(JSON.parse(declared![0].replace(/^const NOT_FOUND_HTML = |;$/g, '')), target).toBe(NOT_FOUND_HTML);
+      expect(entry.split('<h1>404').length - 1, target).toBe(1);
     }
   });
 });

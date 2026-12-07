@@ -28,6 +28,7 @@ import {
   securityHeadersSource,
   HOOK_HELPERS_SOURCE,
   HEADER_ACCESSORS_SOURCE,
+  NOT_FOUND_HTML,
   RUN_API_REQUEST_SOURCE,
   QUERY_FROM_URL_SOURCE,
   VALIDATE_REQUEST_SOURCE,
@@ -745,7 +746,7 @@ const ASSET_ROOT = join(dirname(fileURLToPath(import.meta.url)), 'assets');
 // their name; every other file, public/ included, revalidates.
 const HASHED_CLIENT_BUNDLE = ${HASHED_CLIENT_BUNDLE};
 
-const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>';
+const NOT_FOUND_HTML = ${JSON.stringify(NOT_FOUND_HTML)};
 
 // Not core's getMimeType table: that one is public and is what the Node server
 // sends, and it answers .js as application/javascript with no charset and has

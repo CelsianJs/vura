@@ -35,6 +35,7 @@ import {
   securityHeadersSource,
   HOOK_HELPERS_SOURCE,
   HEADER_ACCESSORS_SOURCE,
+  NOT_FOUND_HTML,
   RUN_API_REQUEST_SOURCE,
   QUERY_FROM_URL_SOURCE,
   ROUTE_PARAMS_SOURCE,
@@ -354,9 +355,8 @@ function matchRoute(pathname, method) {
   return null;
 }
 
-// Byte-identical to what-fw's own unmatched-route 404, which is what the Node
-// server returns for a path that is not an API route and not a page.
-const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 \u2014 Not Found</h1></body></html>';
+// What the Node server returns for a path that is not an API route and not a page.
+const NOT_FOUND_HTML = ${JSON.stringify(NOT_FOUND_HTML)};
 
 ${PARSE_BODY_SOURCE}
 
