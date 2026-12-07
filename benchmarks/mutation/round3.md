@@ -167,6 +167,19 @@ existing tests kill 7 of 11:
 `mcp-protocol.test.ts` and `asset-security-headers.test.ts` now import the
 source directly, so every one of these is killed without a build.
 
+## After #201 and #202
+
+VA1 to VA3 above ran on the generated validator at `803a905`. #201 replaced it with one that answers the Node server's body, and #202 made the path join safe for symbols. The same runner, on the merged branch:
+
+| Id | Site | Mutation | Tests run | Result | Killed by |
+|---|---|---|---|---|---|
+| VA1b | `packages/core/src/validation.ts:433` | generated validateRequest lets a failing body through | task-input-schema, validation, validation-parity, validation-zod4 | killed | validation-parity (3 tests), validation (2 tests) |
+| VA2b | `packages/core/src/validation.ts:443` | generated validateRequest leaves raw query in req.query | same | killed | validation › replaces query and params with the coerced output |
+| VA3b | `packages/core/src/validation.ts:448` | generated validateRequest drops coerced params | same | killed | validation › replaces query and params with the coerced output |
+| VA5b | `packages/core/src/validation.ts:370` | issue path joined without `String()`, so a symbol segment throws | same | killed | validation-zod4 › reports a symbol path segment instead of throwing |
+
+A fifth site (params checked before query) was not run: its search string occurs twice in the file. Totals after the merge: 113 sites run, 113 killed.
+
 ## Reproduce
 
 `round3-sites.json` holds every site (`find` and `replace` strings) and

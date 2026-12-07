@@ -435,17 +435,22 @@ describe('VALIDATE_REQUEST_SOURCE, the copy inlined into generated entries', () 
     expect(error).toEqual({
       statusCode: 400,
       body: {
-        error: 'Validation failed: 1 issue in body',
-        code: 'VALIDATION_ERROR',
-        details: [{ target: 'body', issues: [{ path: 'name', message: 'Required', code: 'invalid_type' }] }],
+        error: 'Validation failed',
+        message: 'Validation failed: \u2022 name: Required',
+        statusCode: 400,
+        code: 'VALIDATION_FAILED',
+        issues: [{ path: ['name'], message: 'Required' }],
       },
     });
     expect(req.validated).toBeUndefined();
   });
 
-  it('counts issues across targets', () => {
+  it('reports the first failing target only, as the Node server does', () => {
     const error = inlinedValidate({ parsedBody: {}, query: {}, params: {} }, { body: fail('a', 'x'), query: fail('b', 'y') });
-    expect(error!.body.error).toBe('Validation failed: 2 issues in body, query');
+    expect(error!.body.message).toBe('Validation failed: \u2022 a: x');
+    expect(error!.body.issues).toEqual([{ path: ['a'], message: 'x' }]);
+    const queryOnly = inlinedValidate({ parsedBody: {}, query: {}, params: {} }, { body: pass((b) => b), query: fail('b', 'y') });
+    expect(queryOnly!.body.issues).toEqual([{ path: ['b'], message: 'y' }]);
   });
 
   it('replaces query and params with the coerced output, so raw strings never reach the handler', () => {
