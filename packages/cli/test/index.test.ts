@@ -103,8 +103,9 @@ describe('unknown flags', () => {
   });
 
   it('accepts every documented flag, and skips the value after one that takes a value', async () => {
+    vi.mocked(deployCommand).mockClear();
     await run(['deploy', '--prod', '--token', '--looks-like-a-flag', '--api-url', 'http://127.0.0.1:1', '--project-id', 'p1']);
-    expect(deployCommand).toHaveBeenCalledWith(['--prod', '--token', '--looks-like-a-flag', '--api-url', 'http://127.0.0.1:1', '--project-id', 'p1']);
+    expect(vi.mocked(deployCommand).mock.calls).toEqual([[['--prod', '--token', '--looks-like-a-flag', '--api-url', 'http://127.0.0.1:1', '--project-id', 'p1']]]);
   });
 });
 
@@ -154,7 +155,8 @@ describe('subcommands', () => {
   });
 
   it('runs the command for a listed subcommand', async () => {
+    vi.mocked(teamsCommand).mockClear();
     await run(['teams', 'list']);
-    expect(teamsCommand).toHaveBeenCalledWith(['list']);
+    expect(vi.mocked(teamsCommand).mock.calls).toEqual([[['list']]]);
   });
 });
