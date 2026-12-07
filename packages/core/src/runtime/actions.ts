@@ -40,6 +40,12 @@ import { formatErrorResponse, getErrorMode } from '../errors.js';
 
 // ─── Types ───
 
+/**
+ * Any server action. The parameters are `any[]` on purpose: this one type has
+ * to accept every action, which `unknown[]` would refuse for an action with
+ * typed parameters, and to call one with its JSON-decoded arguments, which
+ * `never[]` would refuse.
+ */
 export type ActionFn = (...args: any[]) => unknown;
 
 export interface ActionRegistry {
