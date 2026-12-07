@@ -1,76 +1,115 @@
 /**
- * `vura.config.ts` loading, run through the built CLI (`bin.js` -> `dist/`) as
- * a user runs it. In-process tests cannot see this: Vitest's own loader
- * imports TypeScript on every Node version, Node 20 included.
- *
- * Needs `pnpm build` first, like every test that runs `dist/`.
+ * Run the built CLI in a separate Node process. Vitest's own TS loader would
+ * otherwise mask differences in how Node versions import TypeScript.
  */
-
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const BIN = fileURLToPath(new URL('../bin.js', import.meta.url));
 const roots: string[] = [];
 
-function manifestJson(config: string, filename = 'vura.config.ts'): { status: number | null; stdout: string; stderr: string } {
+function project(files: Record<string, string> = {}): string {
   const root = mkdtempSync(join(tmpdir(), 'vura-config-loader-'));
   roots.push(root);
-  mkdirSync(join(root, 'src', 'pages'), { recursive: true });
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }));
-  writeFileSync(join(root, 'src', 'pages', 'index.tsx'), "export const page = { mode: 'static' };\nexport default function Home() { return null; }\n");
-  writeFileSync(join(root, filename), config);
-  return spawnSync(process.execPath, [BIN, 'manifest', '--json'], { cwd: root, encoding: 'utf8', timeout: 30_000 });
+  for (const [path, content] of Object.entries({ 'package.json': '{"type":"module"}', ...files })) {
+    const file = join(root, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  }
+  return root;
+}
+
+function cli(root: string, ...args: string[]) {
+  return spawnSync(process.execPath, [BIN, ...args], { cwd: root, encoding: 'utf8', timeout: 10_000 });
 }
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-// Node 22.18 and later strip TypeScript types on import; Node 20 cannot import
-// a .ts file at all.
-const canImportTypeScript = Boolean((process.features as { typescript?: unknown }).typescript);
-
 describe('vura.config.ts', () => {
-  it.runIf(canImportTypeScript)('loads a TypeScript config', () => {
-    const run = manifestJson("const pages: string = 'src/pages';\nexport default { pages: { dir: pages } };\n");
+  it('uses a non-default project root from a config with a local TS import', () => {
+    const root = project({
+      'vura.config.ts': `
+        import { sourceDir } from './settings.ts';
+        import { fileURLToPath } from 'node:url';
+        export default { root: fileURLToPath(new URL(sourceDir, import.meta.url)) };
+      `,
+      'settings.ts': "export const sourceDir: string = './alternate/';",
+      'alternate/src/pages/configured.tsx': 'export default function Page() { return null; }',
+    });
+
+    const run = cli(root, 'manifest', '--json');
     expect(run.stderr).toBe('');
     expect(run.status).toBe(0);
-    expect(JSON.parse(run.stdout).pages).toHaveLength(1);
+    expect(JSON.parse(run.stdout).pages).toMatchObject([{ urlPattern: '/configured' }]);
+    expect(readdirSync(root).sort()).toEqual(['alternate', 'package.json', 'settings.ts', 'vura.config.ts']);
   });
 
-  it.runIf(canImportTypeScript)('stops on a config that throws, instead of running with the defaults', () => {
-    const run = manifestJson("throw new Error('config exploded');\nexport default {};\n");
+  it('stops on a config that throws and returns a JSON diagnostic for scripts', () => {
+    const root = project({ 'vura.config.ts': "throw new Error('config exploded');\nexport default {};\n" });
+    const run = cli(root, 'manifest', '--json');
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain('Could not load vura.config.ts: config exploded');
-    // Under --json the failure is also JSON on stdout, and nothing else is.
-    expect(JSON.parse(run.stdout)).toEqual({ error: { message: '[vura] Could not load vura.config.ts: config exploded' } });
+    const message = '[vura] Could not load vura.config.ts: config exploded';
+    expect(run.stderr).toContain(message);
+    expect(JSON.parse(run.stdout)).toEqual({ error: { message } });
+    expect(readdirSync(root).sort()).toEqual(['package.json', 'vura.config.ts']);
   });
 
-  it.runIf(canImportTypeScript)('stops on an invalid value', () => {
-    const run = manifestJson('export default { api: { bodyLimit: -1 } };\n');
+  it.each(['build', 'dev', 'admin', 'manifest'])('stops vura %s on a checked invalid value', (command) => {
+    const root = project({ 'vura.config.ts': 'const limit: number = -1; export default { api: { bodyLimit: limit } };' });
+    const run = cli(root, command);
     expect(run.status).toBe(1);
-    expect(run.stderr).toContain('api.bodyLimit must be a whole number of bytes');
+    expect(run.stderr).toContain('vura.config.ts api.bodyLimit must be a whole number of bytes');
+    expect(readdirSync(root).sort()).toEqual(['package.json', 'vura.config.ts']);
   });
 
-  it.runIf(!canImportTypeScript)('falls back to the defaults with a warning where Node cannot import TypeScript', () => {
-    const run = manifestJson("throw new Error('never evaluated');\nexport default {};\n");
-    expect(run.status).toBe(0);
-    expect(run.stderr).toContain('cannot import vura.config.ts');
-    expect(JSON.parse(run.stdout).pages).toHaveLength(1);
+  it.each([
+    ['a syntax error', 'export default {'],
+    ['an unresolved import', "import './missing.ts'; export default {};"],
+  ])('names the config on %s', (_description, source) => {
+    const run = cli(project({ 'vura.config.ts': source }), 'manifest');
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('[vura] Could not load vura.config.ts:');
+  });
+
+  it('rejects a non-object default export', () => {
+    const run = cli(project({ 'vura.config.ts': 'export default null;' }), 'manifest');
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('vura.config.ts must export a config object');
   });
 });
 
-describe('vura.config.js', () => {
+describe('JavaScript config', () => {
+  it.each(['vura.config.js', 'vura.config.mjs'])('uses %s before TypeScript', (filename) => {
+    const root = project({
+      [filename]: "export default { root: new URL('./alternate', import.meta.url).pathname };",
+      'vura.config.ts': "throw new Error('lower priority config');",
+      'alternate/src/pages/configured.tsx': 'export default function Page() { return null; }',
+    });
+    const run = cli(root, 'manifest', '--json');
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe('');
+    expect(JSON.parse(run.stdout).pages).toMatchObject([{ urlPattern: '/configured' }]);
+  });
+
   it('names the file when it fails to parse or throws', () => {
-    const parse = manifestJson('export default {\n', 'vura.config.js');
+    const parse = cli(project({ 'vura.config.js': 'export default {\n' }), 'manifest', '--json');
     expect(parse.status).toBe(1);
     expect(parse.stderr).toContain('[vura] Could not load vura.config.js: ');
-    const thrown = manifestJson("throw new Error('config exploded');\nexport default {};\n", 'vura.config.mjs');
+    const thrown = cli(project({ 'vura.config.mjs': "throw new Error('config exploded');" }), 'manifest', '--json');
     expect(thrown.status).toBe(1);
     expect(thrown.stderr).toContain('[vura] Could not load vura.config.mjs: config exploded');
+  });
+
+  it('uses defaults when no config exists', () => {
+    const run = cli(project({ 'src/pages/index.tsx': 'export default function Page() { return null; }' }), 'manifest', '--json');
+    expect(run.status).toBe(0);
+    expect(run.stderr).toBe('');
+    expect(JSON.parse(run.stdout).pages).toMatchObject([{ urlPattern: '/' }]);
   });
 });

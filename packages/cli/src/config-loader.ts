@@ -1,54 +1,68 @@
-/**
- * Load vura.config.js from the project root.
- *
- * Supports:
- *   - vura.config.js (JavaScript)
- *   - vura.config.mjs (ESM)
- *   - vura.config.ts (TypeScript, only when the current runtime can import it)
- *
- * Falls back to default config if no file exists.
- */
-
-import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { lstatSync } from 'node:fs';
+import { open, realpath, rm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkBodyLimit, checkPublicCacheControl, checkSecurityConfig, type VuraConfig } from '@celsian/vura-core/build';
 import { CONFIG_FILES } from './config-files.js';
+
+async function importTypeScriptConfig(configPath: string): Promise<Record<string, unknown>> {
+  const { build } = await import('esbuild');
+  const source = await realpath(configPath);
+  const { outputFiles } = await build({
+    absWorkingDir: dirname(source),
+    entryPoints: [source],
+    bundle: true,
+    packages: 'external',
+    platform: 'node',
+    format: 'esm',
+    target: 'node20',
+    logLevel: 'silent',
+    write: false,
+  });
+
+  // Keep the bundle beside the config so Node resolves package imports and
+  // URLs relative to the project. Unique names let concurrent commands load it.
+  const output = join(dirname(source), `.vura-config-${randomUUID()}.mjs`);
+  const file = await open(output, 'wx', 0o600);
+  try {
+    await file.writeFile(outputFiles[0]!.contents).finally(() => file.close());
+    return await import(pathToFileURL(output).href);
+  } finally {
+    await rm(output, { force: true });
+  }
+}
 
 export async function loadConfig(projectRoot: string): Promise<VuraConfig> {
   const root = resolve(projectRoot);
 
   for (const filename of CONFIG_FILES) {
     const configPath = join(root, filename);
-    if (!existsSync(configPath)) continue;
-
-    let mod: { default?: unknown };
+    let mod: Record<string, unknown>;
     try {
-      mod = await import(pathToFileURL(configPath).href);
+      const entry = lstatSync(configPath, { throwIfNoEntry: false });
+      if (!entry) continue;
+      if (!entry.isFile() && !entry.isSymbolicLink()) throw new Error('expected a file');
+
+      mod = filename.endsWith('.ts') && !process.features.typescript
+        ? await importTypeScriptConfig(configPath)
+        : await import(pathToFileURL(configPath).href);
     } catch (error) {
-      // Node 22.18 and later import a .ts config directly (type stripping); only
-      // a runtime that cannot import TypeScript at all falls back. A config that
-      // throws, or fails to parse, stops here: building with the defaults
-      // instead would drop its adapter, cache and limits silently.
-      if (filename.endsWith('.ts') && (error as NodeJS.ErrnoException).code === 'ERR_UNKNOWN_FILE_EXTENSION') {
-        console.warn(`  ⚠ This Node cannot import ${filename}. Using the default config.`);
-        console.warn(`    Use Node 22.18 or later, or rename it to vura.config.js.`);
-        continue;
-      }
       throw new Error(`[vura] Could not load ${filename}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
-    return { root, ...normalizeConfig(mod.default ?? mod) };
+    return { root, ...normalizeConfig(Object.hasOwn(mod, 'default') ? mod.default : mod, filename) };
   }
 
-  // No config file found — return defaults
   return { root };
 }
 
-function normalizeConfig(raw: unknown): Partial<VuraConfig> {
-  if (!raw || typeof raw !== 'object') return {};
+function normalizeConfig(raw: unknown, filename: string): Partial<VuraConfig> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`[vura] ${filename} must export a config object.`);
+  }
   const config = raw as Partial<VuraConfig>;
-  checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit');
-  checkSecurityConfig(config.security, 'vura.config security');
-  checkPublicCacheControl(config.static?.publicCacheControl, 'vura.config static.publicCacheControl');
+  checkBodyLimit(config.api?.bodyLimit, `${filename} api.bodyLimit`);
+  checkSecurityConfig(config.security, `${filename} security`);
+  checkPublicCacheControl(config.static?.publicCacheControl, `${filename} static.publicCacheControl`);
   return config;
 }

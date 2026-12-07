@@ -68,7 +68,7 @@ Build the project for production.
 vura build
 ```
 
-No flags. Reads `vura.config.ts` (or `.js`) from the current directory.
+No flags. Reads the first project config it finds in the current directory: `vura.config.js`, `vura.config.mjs`, then `vura.config.ts`. TypeScript config works on all supported Node lines. See the [config reference](/reference/config/).
 
 **Expected output:**
 

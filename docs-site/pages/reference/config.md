@@ -1,6 +1,8 @@
 # vura.config reference
 
-Complete reference for `vura.config.ts`. Defaults shown are what you get with no config file at all.
+Place the config in the project root. If more than one file exists, Vura uses the first in this order: `vura.config.js`, `vura.config.mjs`, `vura.config.ts`. When none exists, Vura uses the defaults below.
+
+`vura build`, `vura dev`, `vura admin` and `vura manifest` can load a TypeScript config on Node 20, 22, 24 and 26. Use ES module syntax with a default export. Use TypeScript syntax that can be removed without generating JavaScript, such as type annotations and type-only imports. If the selected config cannot load or a setting fails validation, the command exits with an error that names the file.
 
 ```ts
 // vura.config.ts

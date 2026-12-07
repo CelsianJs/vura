@@ -72,7 +72,7 @@ describe('vura dev security headers', () => {
   it('rejects an invalid value when the config loads', async () => {
     const dir = writeProject({ 'package.json': FILES['package.json']!, 'vura.config.js': `export default { security: { headers: { 'x-frame-options': true } } };\n` });
     try {
-      await expect(loadConfig(dir)).rejects.toThrow(/vura\.config security\.headers\["x-frame-options"\] must be a non-empty single-line string/);
+      await expect(loadConfig(dir)).rejects.toThrow(/vura\.config\.js security\.headers\["x-frame-options"\] must be a non-empty single-line string/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

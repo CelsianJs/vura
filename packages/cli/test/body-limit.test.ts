@@ -101,7 +101,7 @@ describe('vura.config api.bodyLimit', () => {
     const dir = writeProject({ 'package.json': FILES['package.json']!, 'vura.config.js': `export default { api: { bodyLimit: ${literal} } };\n` });
     try {
       await expect(loadConfig(dir)).rejects.toThrow(
-        `[vura] vura.config api.bodyLimit must be a whole number of bytes, 0 or more (0 turns the limit off); got ${shown}.`,
+        `[vura] vura.config.js api.bodyLimit must be a whole number of bytes, 0 or more (0 turns the limit off); got ${shown}.`,
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
