@@ -14,6 +14,7 @@
  */
 
 import { renderToString as builtinRenderToString } from 'what-framework/server';
+import type { PluginOption } from 'vite';
 import { importBundle } from './shared.js';
 import { loadConfig } from '../config-loader.js';
 import { createDevBundler, type DevBuildOptions, type DevBundle } from './dev-bundles.js';
@@ -63,6 +64,10 @@ import type {
   SecurityConfig,
 } from '@celsian/vura-core';
 import { plural } from '../plural.js';
+
+/** `@celsian/vura-vite-plugin`, loaded only when Vite is installed. */
+const VITE_PLUGIN_PACKAGE = '@celsian/vura-vite-plugin';
+type VitePluginFactory = (options: Record<string, unknown>) => PluginOption;
 
 interface DevOptions {
   port: number;
@@ -174,9 +179,11 @@ export async function devCommand(args: string[]): Promise<void> {
   // Try to use Vite with our plugin
   try {
     const vite = await import('vite');
-    // @ts-ignore — resolved at runtime via workspace link
-    const pluginMod = await import('@celsian/vura-vite-plugin');
+    // An optional peer the CLI does not depend on, so the specifier is a
+    // variable and the module's shape is stated here.
+    const pluginMod = (await import(VITE_PLUGIN_PACKAGE)) as { thenPlugin?: VitePluginFactory; default?: VitePluginFactory };
     const thenPlugin = pluginMod.thenPlugin ?? pluginMod.default;
+    if (!thenPlugin) throw new Error(`${VITE_PLUGIN_PACKAGE} has no thenPlugin export`);
 
     const server = await vite.createServer({
       root: opts.projectRoot,
