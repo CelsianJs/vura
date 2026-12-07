@@ -96,16 +96,6 @@ function celsianDefaultStatus(error: unknown): number {
 /** Per-request marker so the onResponse hooks fire at most once. */
 const RESPONSE_HOOKS_RAN = '__vuraResponseHooksRan';
 
-// Map Vura HttpMethod → CelsianApp method registrar name
-const METHOD_REGISTRARS: Record<HttpMethod, 'get' | 'post' | 'put' | 'delete' | 'patch' | 'head' | 'options'> = {
-  GET: 'get',
-  POST: 'post',
-  PUT: 'put',
-  DELETE: 'delete',
-  PATCH: 'patch',
-  HEAD: 'head',
-  OPTIONS: 'options',
-};
 
 /**
  * Build a CelsianApp from a Vura route manifest.
@@ -140,7 +130,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
   // in the onResponse shim is as accurate as possible.
   if (onResponseHooks.length > 0) {
     app.addHook('onRequest', (req: CelsianRequest) => {
-      (req as any).__vuraStart = Date.now();
+      req.__vuraStart = Date.now();
     });
   }
 
@@ -260,20 +250,15 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
       const wrapped = (req: CelsianRequest, reply: CelsianReply) =>
         (handler as (r: unknown, rp: unknown) => unknown)(applyThenCompat(req), reply);
 
-      const registrar = METHOD_REGISTRARS[method];
-
-      if (schema) {
+      // app.route takes every method (Celsian has no app.head or app.options)
+      // and is what app.get(url, { schema, handler }) calls underneath.
+      app.route({
+        method,
+        url: route.urlPattern,
+        handler: wrapped,
         // Map vura's 'query' key to celsian's 'querystring'
-        const celsianSchema = schema.query !== undefined
-          ? { ...schema, querystring: schema.query }
-          : schema;
-        // Options-object signature: app.post(url, { schema, handler })
-        // Verified at celsian/packages/core/src/app.ts line 280:
-        //   _routeWithSchema resolves handler from opts.handler when no trailing arg.
-        (app as any)[registrar](route.urlPattern, { schema: celsianSchema, handler: wrapped });
-      } else {
-        (app as any)[registrar](route.urlPattern, wrapped);
-      }
+        ...(schema ? { schema: schema.query !== undefined ? { ...schema, querystring: schema.query } : schema } : {}),
+      });
     }
   }
 

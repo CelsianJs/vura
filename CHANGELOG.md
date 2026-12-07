@@ -42,6 +42,7 @@ Upgrade all nine Vura JavaScript packages together. What Framework, core, compil
 - **Fixed:** `validateRequest` threw `TypeError: Cannot set property body` when given a real `Request` (a `CelsianRequest`), because `body` is a getter with no setter. It now defines the validated body instead of assigning it.
 - Middleware's `ctx.cookies`, `cookieSession`, `readSession` and the server-action CSRF check read cookies with one parser, the one Celsian uses. Two visible effects: when a request carries two cookies with the same name, middleware and the CSRF check now take the last one, as Celsian and `cookieSession` already did; and `ctx.cookies` no longer reports `__proto__`, `constructor` or `prototype` as cookies. A CSRF cookie must also have the shape Vura mints (64 hex digits), so a cookie whose percent-escapes do not decode is still refused.
 - The Node server and `vura dev` send `.csv` files as `text/csv`, `.md` as `text/markdown` and `.gz` as `application/gzip` (they were `application/octet-stream`). The server now uses the same MIME table as `getMimeType` and `streamFile`.
+- **Fixed:** an API route that exported `OPTIONS` or `HEAD` stopped the Node server from starting (`TypeError: app[registrar] is not a function`), because Celsian has no `app.options` or `app.head`. Routes are now registered through `app.route`, which takes every method.
 
 ## 0.9.0 - 2026-10-13
 

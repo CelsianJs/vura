@@ -30,6 +30,18 @@ const coercingQuerySchema = {
 };
 
 describe('createApiApp', () => {
+  it('serves OPTIONS and HEAD exports, which Celsian has no app.options or app.head for', async () => {
+    const app = createApiApp({ routes: [{
+      urlPattern: '/api/cors', methods: ['OPTIONS', 'HEAD'], kind: 'serverless', filePath: 'src/api/cors.ts', config: {},
+      module: {
+        OPTIONS: (_req: unknown, reply: { status(n: number): { send(b: string): Response } }) => reply.status(204).send(''),
+        HEAD: (_req: unknown, reply: { status(n: number): { send(b: string): Response } }) => reply.status(200).send(''),
+      },
+    }] });
+    expect((await app.handle(new Request('http://localhost/api/cors', { method: 'OPTIONS' }))).status).toBe(204);
+    expect((await app.handle(new Request('http://localhost/api/cors', { method: 'HEAD' }))).status).toBe(200);
+  });
+
   it('registers manifest routes onto a CelsianApp and serves them', async () => {
     const app = createApiApp({ routes: [userRoute as any] });
     const res = await app.handle(new Request('http://localhost/api/users/42?v=1'));
