@@ -87,15 +87,20 @@ export async function functionEntry(project: Project, requests: TargetRequest[])
   return answers;
 }
 
-function runScript(script: string): Answer[] {
+function runScript<T = Answer[]>(script: string): T {
   return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' }));
 }
 
-export async function cloudflareWorker(project: Project, requests: TargetRequest[]): Promise<Answer[]> {
+async function buildCloudflare(project: Project): Promise<string> {
   const outDir = join(project.root, 'dist-cf');
   await cloudflareAdapter({ name: 'parity', compatibilityDate: '2026-05-10' })
     .buildEnd({ projectRoot: project.root, outDir, manifest: project.manifest, serverEntry: join(outDir, 'server/entry.js'), clientDir: join(outDir, 'client') });
-  return runScript(`const mod = await import(${JSON.stringify(pathToFileURL(join(outDir, 'cloudflare/entry.js')).href)});
+  return pathToFileURL(join(outDir, 'cloudflare/entry.js')).href;
+}
+
+export async function cloudflareWorker(project: Project, requests: TargetRequest[]): Promise<Answer[]> {
+  const entry = await buildCloudflare(project);
+  return runScript(`const mod = await import(${JSON.stringify(entry)});
 const answers = [];
 for (const { path, method, headers, body } of ${JSON.stringify(requests)}) {
   const response = await mod.default.fetch(new Request('https://example.com' + path, { method: method || 'GET', headers, body }), {}, {});
@@ -119,11 +124,16 @@ function apiGatewayParams(samPath: string, path: string): Record<string, string>
   return expected.length === actual.length ? params : null;
 }
 
-/** Lambda takes its params from API Gateway, so each event carries what API Gateway derives from the SAM template's Path. */
-export async function lambdaFunctions(project: Project, requests: TargetRequest[]): Promise<Answer[]> {
+async function buildLambda(project: Project): Promise<string> {
   const outDir = join(project.root, 'dist-lambda');
   await lambdaAdapter()
     .buildEnd({ projectRoot: project.root, outDir, manifest: project.manifest, serverEntry: join(outDir, 'server/entry.js'), clientDir: join(outDir, 'client') });
+  return outDir;
+}
+
+/** Lambda takes its params from API Gateway, so each event carries what API Gateway derives from the SAM template's Path. */
+export async function lambdaFunctions(project: Project, requests: TargetRequest[]): Promise<Answer[]> {
+  const outDir = await buildLambda(project);
   const template = readFileSync(join(outDir, 'template.yaml'), 'utf8');
   const functions = [...template.matchAll(/CodeUri: (\S+)[\s\S]*?Path: (\S+)\s+Method: (\S+)/g)]
     .map(([, codeUri, samPath, method]) => ({ codeUri, samPath, method }));
@@ -147,4 +157,33 @@ for (const { entry, event } of ${JSON.stringify(invocations)}) {
   answers.push({ status: result.statusCode, body: JSON.parse(result.body) });
 }
 process.stdout.write(JSON.stringify(answers));`);
+}
+
+/** Run a tick without Node's process global, as in a Worker without Node compatibility. */
+export async function cloudflareScheduled(project: Project, cron: string): Promise<unknown> {
+  const entry = await buildCloudflare(project);
+  return runScript<unknown>(`const { stdout } = process;
+delete globalThis.process;
+const { default: worker } = await import(${JSON.stringify(entry)});
+stdout.write(JSON.stringify(await worker.scheduled({ cron: ${JSON.stringify(cron)} }, {}, {})));`);
+}
+
+/** Invoke the task function configured for EventBridge in a single-task fixture. */
+export async function lambdaScheduled(project: Project): Promise<{ invocation: unknown; timeout: number }> {
+  const outDir = await buildLambda(project);
+  const template = readFileSync(join(outDir, 'template.yaml'), 'utf8');
+  const scheduled = /CodeUri: (\S+)\n(?:      Timeout: (\d+)\n)?      Events:\n        Schedule:/.exec(template);
+  if (!scheduled) throw new Error('No scheduled function in the SAM template');
+  const [, codeUri, timeoutOverride] = scheduled;
+  const timeout = Number(timeoutOverride ?? /^    Timeout: (\d+)$/m.exec(template)?.[1]);
+  const entry = pathToFileURL(join(outDir, codeUri, 'index.js')).href;
+  const invocation = runScript<unknown>(`const { handler } = await import(${JSON.stringify(entry)});
+const event = { source: 'aws.events', 'detail-type': 'Scheduled Event', id: 'evt-1', resources: ['arn:aws:events:rule/tick'] };
+try {
+  const response = await handler(event, {});
+  process.stdout.write(JSON.stringify({ status: response.statusCode, body: JSON.parse(response.body) }));
+} catch (error) {
+  process.stdout.write(JSON.stringify({ error: error.message }));
+}`);
+  return { invocation, timeout };
 }

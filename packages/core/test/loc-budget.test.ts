@@ -341,7 +341,10 @@ describe('A1.4 success metric', () => {
     //   Cloudflare adapters each wrote out with their own coreModuleExt (-46
     //   in each adapter, outside this count). Measured: actual 12236, ceiling
     //   12237.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12237);
+    // Scheduled task parity (2026-12-06): +26 to separate the portable runner
+    //   from Node task administration, bundle it for the adapters and share
+    //   retry backoff with the Lambda invocation budget. Actual 12262.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12263);
 
   });
 });
