@@ -26,7 +26,7 @@ import {
   checkSecurityConfig,
   withSecurityHeaders,
   securityHeadersSource,
-  ON_RESPONSE_RUNNER_SOURCE,
+  HOOK_HELPERS_SOURCE,
   VALIDATE_REQUEST_SOURCE,
   HASHED_CLIENT_BUNDLE,
 } from '@celsian/vura-core';
@@ -656,41 +656,9 @@ function withHeaderAccessors(headers) {
   return headers;
 }
 
-function normalizeHooks(hooks) {
-  if (!hooks) return undefined;
-  return {
-    onRequest: hooks.onRequest ? (Array.isArray(hooks.onRequest) ? hooks.onRequest : [hooks.onRequest]) : undefined,
-    onError: hooks.onError ? (Array.isArray(hooks.onError) ? hooks.onError : [hooks.onError]) : undefined,
-    onResponse: hooks.onResponse ? (Array.isArray(hooks.onResponse) ? hooks.onResponse : [hooks.onResponse]) : undefined,
-  };
-}
-
 ${VALIDATE_REQUEST_SOURCE}
 
-// Global hooks run before the route's own, in each phase. Same merge the
-// generated dist/functions/ entry does: an app-wide auth or audit hook has to
-// see a request before anything a single route registered.
-function mergeHooks(globalHooks, routeHooks) {
-  const merged = (name) => [...(globalHooks?.[name] || []), ...(routeHooks?.[name] || [])];
-  return { onRequest: merged('onRequest'), onError: merged('onError'), onResponse: merged('onResponse') };
-}
-
-async function runHooks(hooks, ...args) {
-  if (!hooks) return;
-  for (const hook of hooks) await hook(...args);
-}
-
-${ON_RESPONSE_RUNNER_SOURCE}
-
-async function runOnError(err, req, reply, lifecycleHooks) {
-  if (!lifecycleHooks?.onError?.length) return { handled: false, error: err };
-  let handled = false;
-  for (const hook of lifecycleHooks.onError) {
-    try { await hook(err, req, reply); handled = true; }
-    catch (hookErr) { err = hookErr; }
-  }
-  return { handled, error: err };
-}
+${HOOK_HELPERS_SOURCE}
 
 const handlers = routeMod;
 const routeHooks = normalizeHooks(routeMod.hooks || routeMod);
@@ -790,7 +758,7 @@ async function handleEvent(event, context) {
     // in core's generateFunctionEntry. Brand-keyed rather than an instanceof
     // check because each bundle inlines its own copy of core.
     statusCode = err && err[Symbol.for('vura.http-error')] === true && err.statusCode ? err.statusCode : 500;
-    const errorResult = await runOnError(err, req, reply, lifecycleHooks);
+    const errorResult = await runOnError(err, req, reply, lifecycleHooks.onError);
     if (!errorResult.handled && responseBody === null) {
       responseBody = JSON.stringify({ error: statusCode === 500 ? 'Internal Server Error' : (errorResult.error?.message || 'Request failed') });
     }

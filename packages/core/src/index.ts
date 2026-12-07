@@ -195,7 +195,7 @@ export {
   getHookRegistry,
   setDefaultHookRegistry,
   executeWithHooks,
-  ON_RESPONSE_RUNNER_SOURCE,
+  HOOK_HELPERS_SOURCE,
 } from './hooks.js';
 
 export type {

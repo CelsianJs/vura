@@ -326,14 +326,49 @@ export async function executeWithHooks(
 }
 
 /**
- * Source for the generated entries that cannot import core (`dist/functions/`,
- * the Lambda and Cloudflare handlers): `runOnResponse(hooks, ...args)` runs
- * every onResponse hook and reports one that throws the way HookRunner does,
- * then runs the rest. The response is already decided, so a failing hook
- * cannot change it, but it must not fail silently either.
+ * Hook plumbing for the generated API entries that cannot import core
+ * (`dist/functions/`, the Lambda and Cloudflare handlers). All three
+ * interpolate this one source, so they run the same hooks in the same order:
+ *
+ * - `normalizeHooks(mod)` reads onRequest, onError and onResponse off a hooks
+ *   file or route module, each as a list, empty when the module omits it.
+ * - `mergeHooks(global, route)` puts the global hooks first in every phase, so
+ *   an app-wide auth or audit hook sees a request before any route's own.
+ * - `runHooks(list, ...args)` runs onRequest hooks in order. A throw stops the
+ *   chain and goes to onError.
+ * - `runOnError(error, req, reply, list)` gives every onError hook the error.
+ *   One that throws replaces the error for the next; one that returns marks it
+ *   handled.
+ * - `runOnResponse(list, ...args)` runs every onResponse hook and reports one
+ *   that throws the way HookRegistry does, then runs the rest. The response is
+ *   already decided, so a failing hook cannot change it, but it must not fail
+ *   silently either.
  */
-export const ON_RESPONSE_RUNNER_SOURCE = `async function runOnResponse(hooks, ...args) {
-  for (const hook of hooks || []) {
+export const HOOK_HELPERS_SOURCE = `function normalizeHooks(hooks) {
+  const list = (value) => value ? (Array.isArray(value) ? value : [value]) : [];
+  return { onRequest: list(hooks.onRequest), onError: list(hooks.onError), onResponse: list(hooks.onResponse) };
+}
+
+function mergeHooks(globalHooks, routeHooks) {
+  const merged = (name) => [...globalHooks[name], ...routeHooks[name]];
+  return { onRequest: merged('onRequest'), onError: merged('onError'), onResponse: merged('onResponse') };
+}
+
+async function runHooks(hooks, ...args) {
+  for (const hook of hooks) await hook(...args);
+}
+
+async function runOnError(error, req, reply, hooks) {
+  let handled = false;
+  for (const hook of hooks) {
+    try { await hook(error, req, reply); handled = true; }
+    catch (hookError) { error = hookError; }
+  }
+  return { handled, error };
+}
+
+async function runOnResponse(hooks, ...args) {
+  for (const hook of hooks) {
     try {
       await hook(...args);
     } catch (error) {
