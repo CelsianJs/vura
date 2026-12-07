@@ -806,13 +806,9 @@ export async function startStandaloneServer(
           }
 
           if (typeof Component === 'function') {
-            // Rendered by the SAME function the production server uses.
-            // The dev server used to carry its own copy of this logic, and it
-            // drifted: it called the component directly instead of through
-            // `h()`, it knew only `getServerData` and not `loader`, and it had
-            // no layout data, no payload and no notFound/redirect. So RFC 0001
-            // loaders worked in a built app and failed in `vura dev`, which is
-            // where a developer meets the feature first.
+            // Rendered by the same function the production server uses, so
+            // loaders, layout data, the payload and notFound/redirect behave
+            // in `vura dev` as they do in a built app.
             const layoutModules: Record<string, unknown>[] = [];
             for (const layoutPath of pageMatch.page.layouts ?? []) {
               layoutModules.push(await loadHandlerCached(layoutPath, requestModules));

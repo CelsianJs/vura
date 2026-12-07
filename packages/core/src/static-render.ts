@@ -184,12 +184,10 @@ async function renderOnePage(
     // the whole difference between `static` and `server`: same loader code,
     // resolved at build instead of per request. `ctx.request` is absent, which
     // is why LoaderContext declares it optional.
-    // The layout chain runs here exactly as it does on the server path.
-    // Build-time pages used to skip layouts entirely: a `_layout.tsx` in a
-    // directory of static or hybrid pages was silently ignored, so the same
-    // page rendered with its layout in `vura dev` and without it in the
-    // build. The loader segments are keyed the same way as the server path
-    // (`layout:0`, `layout:1`, `page`), which is what lets a hybrid page's
+    // The layout chain runs here exactly as it does on the server path, so a
+    // static or hybrid page renders inside its `_layout.tsx` in the build as
+    // it does in `vura dev`. The loader segments are keyed the same way as the
+    // server path (`layout:0`, `layout:1`, `page`), which is what lets a hybrid page's
     // browser bundle rebuild the same tree from the serialized payload.
     const layoutMods: StaticPageModule[] = [];
     for (const layoutPath of page.layouts ?? []) {

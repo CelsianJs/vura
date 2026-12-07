@@ -70,11 +70,9 @@ export function extractPageConfig(source: string): {
   const hasLoader = /export\s+(?:async\s+)?function\s+loader\b|export\s+(?:const|let)\s+loader\b/.test(code);
   const hasGetServerData = /export\s+(?:async\s+)?function\s+getServerData|export\s+(?:const|let)\s+getServerData/.test(code);
 
-  // Inference only fills in a mode nobody declared. It used to run whenever the
-  // mode was `static`, which cannot tell "defaulted to static" from "the author
-  // wrote mode: 'static'" — so a deliberately static page with a loader was
-  // silently promoted to server rendering and lost its prerendered HTML. A
-  // static page's loader is legitimate: it runs at build time (RFC 0001).
+  // Inference only fills in a mode nobody declared. A page that declares
+  // mode: 'static' keeps it even with a loader, which then runs at build time
+  // (RFC 0001).
   if (!modeWasDeclared) {
     if (hasLoader ||
         hasGetServerData ||
