@@ -25,7 +25,8 @@ import type { ThenRequest, ThenReply } from './handler.js';
 /**
  * A Zod-compatible schema interface.
  * We don't import Zod directly — any object with .parse() and .safeParse()
- * methods will work. This keeps Zod as a true peer dependency.
+ * methods will work, so the app picks its own Zod version. Zod 3 and Zod 4
+ * both fit: Zod 4 types an issue path as `PropertyKey[]`, symbols included.
  */
 export interface ZodLikeSchema<T = unknown> {
   parse(data: unknown): T;
@@ -34,7 +35,7 @@ export interface ZodLikeSchema<T = unknown> {
     data?: T;
     error?: {
       issues: Array<{
-        path: Array<string | number>;
+        path: PropertyKey[];
         message: string;
         code?: string;
       }>;
@@ -365,7 +366,8 @@ function formatError(
   return {
     target,
     issues: error.issues.map(issue => ({
-      path: issue.path.join('.'),
+      // String() because join() throws on a symbol segment.
+      path: issue.path.map(segment => String(segment)).join('.'),
       message: issue.message,
       ...(issue.code ? { code: issue.code } : {}),
     })),
