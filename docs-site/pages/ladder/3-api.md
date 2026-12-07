@@ -27,8 +27,12 @@ export async function POST(req: CelsianRequest, reply: CelsianReply) {
 `req.parsedBody` is the parsed JSON body. `req.query` is the querystring as
 a plain object: a key that appears once is a string, a repeated key
 (`?tag=a&tag=b`) is an array of strings in order, on every target.
-`req.params` has path params for dynamic routes
-(`src/api/orders/[id].ts` → `req.params.id`).
+`req.params` has path params for dynamic routes, decoded
+(`src/api/orders/[id].ts` → `req.params.id`). A catch-all route gets the
+rest of the path as one string: `src/api/files/[...path].ts` answers
+`/api/files/a/b` with `req.params.path` set to `'a/b'`. A malformed escape
+in a param, such as `%ZZ`, is answered with a 400 before the route and its
+`onRequest` hooks run. Both are the same on every target.
 
 ## It runs on Function compute by default
 

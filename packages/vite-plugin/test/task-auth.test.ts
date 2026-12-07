@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { isTaskAdminRequestAuthorized as coreCheck } from '@celsian/vura-core';
 import { isTaskAdminRequestAuthorized } from '../src/index.js';
 
 describe('Vite task middleware authorization', () => {
+  it('is core\'s timing-safe check, not a copy', () => {
+    expect(isTaskAdminRequestAuthorized).toBe(coreCheck);
+  });
+
   it('does not trust X-Forwarded-For for localhost authorization', () => {
     expect(isTaskAdminRequestAuthorized(
       { authorization: undefined, 'x-forwarded-for': '127.0.0.1' } as any,
