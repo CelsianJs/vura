@@ -155,7 +155,7 @@ const ok = await mod.handler(event({ ok: true, redirect: true }), {});
 console.log(JSON.stringify({ invalid, blocked, ok }));
 `);
     expect(result.invalid.statusCode).toBe(400);
-    expect(JSON.parse(result.invalid.body).code).toBe('VALIDATION_ERROR');
+    expect(JSON.parse(result.invalid.body).code).toBe('VALIDATION_FAILED');
     expect(result.blocked.statusCode).toBe(500);
     expect(result.ok.statusCode).toBe(307);
     expect(result.ok.headers.location).toBe('/target');
@@ -276,7 +276,7 @@ console.log(JSON.stringify({ ok, invalid }));
     expect(okBody.validatedQuery).toEqual({ page: 2 });
     // invalid query → 400 unchanged
     expect(result.invalid.statusCode).toBe(400);
-    expect(JSON.parse(result.invalid.body).code).toBe('VALIDATION_ERROR');
+    expect(JSON.parse(result.invalid.body).code).toBe('VALIDATION_FAILED');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
