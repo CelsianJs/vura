@@ -117,6 +117,7 @@ export {
   matchPageRoute,
   queryFromUrl,
   QUERY_FROM_URL_SOURCE,
+  ROUTE_PARAMS_SOURCE,
 } from './match.js';
 
 export type {

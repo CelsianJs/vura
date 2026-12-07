@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { matchRoute } from 'what-framework/router';
-import { compileRoutes, matchApiPath, compilePageRoutes, matchPageRoute } from '../src/match.js';
+import { compileRoutes, matchApiPath, compilePageRoutes, matchPageRoute, ROUTE_PARAMS_SOURCE } from '../src/match.js';
 import type { ApiRoute, PageRoute } from '../src/manifest.js';
 import { fileToUrlPattern } from '../src/manifest.js';
 
@@ -184,5 +184,29 @@ describe('route ranking', () => {
       (urlPattern) => ({ filePath: urlPattern, urlPattern, methods: ['GET'], kind: 'serverless', config: {} }),
     );
     expect(compileRoutes(routes).map((r) => r.route.urlPattern)).toEqual(['/api/things/special', '/api/things/:id', '/api/things/*rest']);
+  });
+});
+
+describe('ROUTE_PARAMS_SOURCE', () => {
+  const { compileRoutePattern, routeParamsFromMatch } = new Function(
+    `${ROUTE_PARAMS_SOURCE}\nreturn { compileRoutePattern, routeParamsFromMatch };`,
+  )() as {
+    compileRoutePattern: (pattern: string) => { regex: RegExp; paramNames: string[] };
+    routeParamsFromMatch: (names: string[], match: RegExpMatchArray) => Record<string, string> | null;
+  };
+
+  it('compiles every pattern to the regex compileRoutes builds', () => {
+    for (const urlPattern of ['/api/hello', '/api/users/:id', '/api/v1.0/:id/*rest', '/api/assets/*', '/docs/*path', '/api/a+b/(x)/$/:id', '/a/::b', '/a/:/b', 'x:id', '/a/:id:x', '/a/*rest/:id', '/{a}/[b]/^c|d?\\e']) {
+      const [typed] = compileRoutes([{ filePath: 'x', urlPattern, methods: ['GET'], kind: 'serverless', config: {} }]);
+      const generated = compileRoutePattern(urlPattern);
+      expect(generated.regex.source).toBe(typed.regex.source);
+      expect(generated.paramNames).toEqual(typed.paramNames);
+    }
+  });
+
+  it('decodes params and gives null for a malformed escape', () => {
+    const { regex, paramNames } = compileRoutePattern('/api/:id/*rest');
+    expect(routeParamsFromMatch(paramNames, '/api/a%2Fb/x/caf%C3%A9'.match(regex)!)).toEqual({ id: 'a/b', rest: 'x/café' });
+    expect(routeParamsFromMatch(paramNames, '/api/a/x/%ZZ'.match(regex)!)).toBeNull();
   });
 });

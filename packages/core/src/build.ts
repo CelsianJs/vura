@@ -35,7 +35,7 @@ import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
 import { HOOK_HELPERS_SOURCE } from './hooks.js';
 import { VALIDATE_REQUEST_SOURCE } from './validation.js';
-import { QUERY_FROM_URL_SOURCE } from './match.js';
+import { QUERY_FROM_URL_SOURCE, ROUTE_PARAMS_SOURCE } from './match.js';
 import { PARSE_BODY_SOURCE } from './body-parser.js';
 import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
@@ -368,24 +368,12 @@ ${globalHooksFile ? "import * as globalHooksMod from './hooks.js';" : 'const glo
 ${securityHeadersSource(resolveSecurityHeaders(checkSecurityConfig(security, 'vura.config security')))}
 const handlers = { ${route.methods.map(m => `${m}: ${varName}.${m}`).join(', ')} };
 ${PARSE_BODY_SOURCE}
+${ROUTE_PARAMS_SOURCE}
+const routePattern = compileRoutePattern(${JSON.stringify(route.urlPattern)});
+// The platform chose this function, so a path the pattern does not match gets {}.
 function routeParams(pathname) {
-  const expected = ${JSON.stringify(route.urlPattern)}.split('/').filter(Boolean);
-  const actual = pathname.split('/').filter(Boolean);
-  const params = {};
-  let cursor = 0;
-  for (const segment of expected) {
-    if (segment === '*') {
-      params.wildcard = decodeURIComponent(actual.slice(cursor).join('/'));
-      cursor = actual.length;
-      break;
-    }
-    const value = actual[cursor];
-    if (value === undefined) return {};
-    if (segment.startsWith(':')) params[segment.slice(1)] = decodeURIComponent(value);
-    else if (segment !== value) return {};
-    cursor += 1;
-  }
-  return cursor === actual.length ? params : {};
+  const match = pathname.match(routePattern.regex);
+  return match ? routeParamsFromMatch(routePattern.paramNames, match) : {};
 }
 ${VALIDATE_REQUEST_SOURCE}
 
@@ -409,10 +397,11 @@ async function handle(request) {
       return new Response(JSON.stringify({ error: 'Method Not Allowed' }), { status: 405, headers: { 'content-type': 'application/json' } });
     }
 
+    const params = routeParams(url.pathname);
     const body = await parseBody(request);
     const req = request;
     Object.defineProperties(req, {
-      params: { value: routeParams(url.pathname), writable: true, configurable: true, enumerable: true },
+      params: { value: params || {}, writable: true, configurable: true, enumerable: true },
       query: { value: queryFromUrl(url), writable: true, configurable: true, enumerable: true },
       parsedBody: { value: body, writable: true, configurable: true, enumerable: true },
       body: { get() { return req.parsedBody; }, set(value) { req.parsedBody = value; }, configurable: true },
@@ -445,7 +434,13 @@ async function handle(request) {
     let result;
     let hadError = false;
     try {
-      await runHooks(lifecycleHooks.onRequest, req, reply);
+      if (params === null) {
+        // The Node server answers this from its router, before any hook.
+        statusCode = 400;
+        responseBody = MALFORMED_URI_BODY;
+      } else {
+        await runHooks(lifecycleHooks.onRequest, req, reply);
+      }
       if (routeSchema) {
         const validationError = validateRequest(req, routeSchema);
         if (validationError) {

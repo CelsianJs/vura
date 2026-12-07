@@ -35,6 +35,7 @@ import {
   securityHeadersSource,
   HOOK_HELPERS_SOURCE,
   QUERY_FROM_URL_SOURCE,
+  ROUTE_PARAMS_SOURCE,
   VALIDATE_REQUEST_SOURCE,
   PARSE_BODY_SOURCE,
   taskNameFromPattern,
@@ -336,34 +337,17 @@ const routes = [
 ${routeTable.join('\n')}
 ];
 
+${ROUTE_PARAMS_SOURCE}
+
+const compiledRoutes = routes.map(route => ({ route, ...compileRoutePattern(route.pattern) }));
+
+// params is null for a malformed escape in a matched segment, which the Node
+// server answers with a 400.
 function matchRoute(pathname, method) {
-  for (const route of routes) {
+  for (const { route, regex, paramNames } of compiledRoutes) {
     if (!route.methods.includes(method)) continue;
-    const paramNames = [];
-    let regexStr = '';
-    let i = 0;
-    while (i < route.pattern.length) {
-      if (route.pattern[i] === ':' && i > 0 && route.pattern[i-1] === '/') {
-        let name = ''; i++;
-        while (i < route.pattern.length && /[a-zA-Z0-9_]/.test(route.pattern[i])) { name += route.pattern[i]; i++; }
-        paramNames.push(name); regexStr += '([^/]+)';
-      } else if (route.pattern[i] === '*') {
-        let name = ''; i++;
-        while (i < route.pattern.length && /[a-zA-Z0-9_]/.test(route.pattern[i])) { name += route.pattern[i]; i++; }
-        paramNames.push(name || '*'); regexStr += '(.*)';
-      } else {
-        const ch = route.pattern[i];
-        if ('.+?^\${}()|[]\\\\'.includes(ch)) regexStr += '\\\\' + ch;
-        else regexStr += ch;
-        i++;
-      }
-    }
-    const match = pathname.match(new RegExp('^' + regexStr + '\$'));
-    if (match) {
-      const params = {};
-      paramNames.forEach((name, idx) => { try { params[name] = decodeURIComponent(match[idx + 1]); } catch { params[name] = match[idx + 1]; } });
-      return { route, params };
-    }
+    const match = pathname.match(regex);
+    if (match) return { route, params: routeParamsFromMatch(paramNames, match) };
   }
   return null;
 }
@@ -431,7 +415,7 @@ async function handleFetch(request, env, ctx) {
       method,
       url: url.pathname,
       headers: withHeaderAccessors(Object.fromEntries(request.headers.entries())),
-      params: match.params,
+      params: match.params || {},
       query: queryFromUrl(url),
       body,
       parsedBody: body,
@@ -466,7 +450,13 @@ async function handleFetch(request, env, ctx) {
     let result;
     let hadError = false;
     try {
-      await runHooks(lifecycleHooks.onRequest, req, reply);
+      if (match.params === null) {
+        // The Node server answers this from its router, before any hook.
+        statusCode = 400;
+        responseBody = MALFORMED_URI_BODY;
+      } else {
+        await runHooks(lifecycleHooks.onRequest, req, reply);
+      }
       // Validation runs after the onRequest hooks and inside the try: a hook's
       // 401 wins over the route's 400, and onResponse sees a rejected request.
       if (routeSchema && responseBody === null) {

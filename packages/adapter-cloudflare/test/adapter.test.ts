@@ -187,7 +187,7 @@ console.log(JSON.stringify(results));`);
         { status: 200, body: { id: '42', rest: 'a/b' } },
         { status: 200, body: { id: '42', rest: 'a/brest' } },
         { status: 200, body: { id: 'hello world', rest: 'a/b' } },
-        { status: 200, body: { id: '42', rest: '%ZZ' } },
+        { status: 400, body: { error: 'Malformed URI in path', statusCode: 400, code: 'MALFORMED_URI' } },
         { status: 404, body: { error: 'Not Found', path: '/api/v1X0/42/a/b' } },
       ]);
     } finally {

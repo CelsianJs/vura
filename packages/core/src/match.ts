@@ -80,6 +80,31 @@ function compilePattern(pattern: string): { regex: RegExp; paramNames: string[] 
   };
 }
 
+/**
+ * Route params as JavaScript source, for the function entry and the Cloudflare
+ * Worker. `compileRoutePattern` builds `compilePattern`'s regex (a test holds
+ * them equal); `routeParamsFromMatch` decodes as the Node server's router
+ * (Celsian) does, and gives null for a malformed escape, which it answers with
+ * a 400 (`MALFORMED_URI_BODY`).
+ */
+export const ROUTE_PARAMS_SOURCE: string = `function compileRoutePattern(pattern) {
+  const paramNames = [];
+  const source = pattern.replace(/\\/:(\\w*)|\\*(\\w*)|[.+?^\${}()|[\\]\\\\]/g, (token, param, rest) => {
+    if (param !== undefined) { paramNames.push(param); return '/([^/]+)'; }
+    if (rest !== undefined) { paramNames.push(rest || '*'); return '(.*)'; }
+    return '\\\\' + token;
+  });
+  return { regex: new RegExp('^' + source + '$'), paramNames };
+}
+function routeParamsFromMatch(paramNames, match) {
+  const params = {};
+  for (let i = 0; i < paramNames.length; i++) {
+    try { params[paramNames[i]] = decodeURIComponent(match[i + 1]); } catch { return null; }
+  }
+  return params;
+}
+const MALFORMED_URI_BODY = '{"error":"Malformed URI in path","statusCode":400,"code":"MALFORMED_URI"}';`;
+
 // ─── Rank ───
 
 /**
