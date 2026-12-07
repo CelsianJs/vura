@@ -31,6 +31,7 @@
  */
 
 import { parseCookieHeader } from '../cookie-header.js';
+import { queryFromUrl } from '../match.js';
 
 // ─── Types ───
 
@@ -186,15 +187,6 @@ export function parseCookies(header: string | null): MiddlewareCookies {
   };
 }
 
-function queryFrom(url: URL): Record<string, string | string[]> {
-  const query: Record<string, string | string[]> = {};
-  for (const key of new Set(url.searchParams.keys())) {
-    const all = url.searchParams.getAll(key);
-    query[key] = all.length > 1 ? all : all[0]!;
-  }
-  return query;
-}
-
 // ─── Runner ───
 
 export interface MiddlewareRunner {
@@ -246,7 +238,7 @@ export function createMiddlewareRunner(mod: MiddlewareModule | null | undefined)
         url: parsed,
         pathname,
         params,
-        query: queryFrom(parsed),
+        query: queryFromUrl(parsed),
         cookies: parseCookies(request.headers.get('cookie')),
         headers,
         redirect(to: string, status = 307) {

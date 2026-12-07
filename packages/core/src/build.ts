@@ -35,6 +35,7 @@ import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
 import { HOOK_HELPERS_SOURCE } from './hooks.js';
 import { VALIDATE_REQUEST_SOURCE } from './validation.js';
+import { QUERY_FROM_URL_SOURCE } from './match.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 
 
@@ -392,6 +393,8 @@ function routeParams(pathname) {
 }
 ${VALIDATE_REQUEST_SOURCE}
 
+${QUERY_FROM_URL_SOURCE}
+
 ${HOOK_HELPERS_SOURCE}
 
 const globalHooks = normalizeHooks(globalHooksMod);
@@ -414,7 +417,7 @@ async function handle(request) {
     const req = request;
     Object.defineProperties(req, {
       params: { value: routeParams(url.pathname), writable: true, configurable: true, enumerable: true },
-      query: { value: Object.fromEntries(url.searchParams.entries()), writable: true, configurable: true, enumerable: true },
+      query: { value: queryFromUrl(url), writable: true, configurable: true, enumerable: true },
       parsedBody: { value: body, writable: true, configurable: true, enumerable: true },
       body: { get() { return req.parsedBody; }, set(value) { req.parsedBody = value; }, configurable: true },
     });

@@ -34,6 +34,7 @@ import {
   withSecurityHeaders,
   securityHeadersSource,
   HOOK_HELPERS_SOURCE,
+  QUERY_FROM_URL_SOURCE,
   VALIDATE_REQUEST_SOURCE,
 } from '@celsian/vura-core';
 import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
@@ -399,6 +400,8 @@ function withHeaderAccessors(headers) {
 
 ${VALIDATE_REQUEST_SOURCE}
 
+${QUERY_FROM_URL_SOURCE}
+
 ${HOOK_HELPERS_SOURCE}
 
 const globalHooks = normalizeHooks(globalHooksMod);
@@ -436,7 +439,7 @@ async function handleFetch(request, env, ctx) {
       url: url.pathname,
       headers: withHeaderAccessors(Object.fromEntries(request.headers.entries())),
       params: match.params,
-      query: Object.fromEntries(url.searchParams.entries()),
+      query: queryFromUrl(url),
       body,
       parsedBody: body,
       __cf_env: env,

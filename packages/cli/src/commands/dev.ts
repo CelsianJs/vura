@@ -23,6 +23,7 @@ import {
   matchPageRoute,
   compileRoutes,
   matchApiPath,
+  queryFromUrl,
   getLogger,
   wrapDocument,
   DEFAULT_PAGE_TITLE,
@@ -838,7 +839,7 @@ export async function startStandaloneServer(
             if (isStreamingPage(runtimePage)) {
               let streamed = await devStreamRouteFor(pageMatch.page, reloadScript)({
                 path: url.pathname,
-                query: Object.fromEntries(url.searchParams.entries()),
+                query: queryFromUrl(url),
                 route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage },
                 params: pageMatch.params,
                 request: webReq,
@@ -855,7 +856,7 @@ export async function startStandaloneServer(
 
             const result = await devRenderRouteFor(pageMatch.page, reloadScript)({
               path: url.pathname,
-              query: Object.fromEntries(url.searchParams.entries()),
+              query: queryFromUrl(url),
               config: { mode: 'server' as const },
               route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage },
               params: pageMatch.params,

@@ -27,6 +27,7 @@ import {
   withSecurityHeaders,
   securityHeadersSource,
   HOOK_HELPERS_SOURCE,
+  QUERY_FROM_URL_SOURCE,
   VALIDATE_REQUEST_SOURCE,
   HASHED_CLIENT_BUNDLE,
 } from '@celsian/vura-core';
@@ -652,6 +653,8 @@ function withHeaderAccessors(headers) {
 
 ${VALIDATE_REQUEST_SOURCE}
 
+${QUERY_FROM_URL_SOURCE}
+
 ${HOOK_HELPERS_SOURCE}
 
 const handlers = routeMod;
@@ -694,7 +697,7 @@ async function handleEvent(event, context) {
     url: url.pathname,
     headers: withHeaderAccessors(Object.fromEntries(request.headers.entries())),
     params: event.pathParameters || {},
-    query: event.queryStringParameters || {},
+    query: queryFromUrl(url),
     body,
     parsedBody: body,
     __lambda_context: context,
