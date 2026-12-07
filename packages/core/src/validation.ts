@@ -404,7 +404,7 @@ function formatValidationResponse(errors: ValidationError[]): {
  * `{ error, message, statusCode, code: 'VALIDATION_FAILED', issues }`. A
  * client therefore sees one validation error shape on every target.
  */
-export const VALIDATE_REQUEST_SOURCE = `function validationFailure(error) {
+export const VALIDATE_REQUEST_SOURCE: string = `function validationFailure(error) {
   const issues = error && Array.isArray(error.issues)
     ? error.issues.map((issue) => ({
         message: issue.message,
