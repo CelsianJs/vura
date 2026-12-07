@@ -85,8 +85,10 @@ export async function precompressStaticAssets(dirs: string[]): Promise<number> {
   // zlib runs on libuv's thread pool; a few files in flight keep it busy
   // without reading every asset of a large app into memory at once.
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(8, sources.length) }, async () => {
+  const workers = await Promise.allSettled(Array.from({ length: Math.min(8, sources.length) }, async () => {
     while (next < sources.length) await compressOne(sources[next++]!);
   }));
+  const failure = workers.find(worker => worker.status === 'rejected');
+  if (failure) throw failure.reason;
   return written;
 }

@@ -21,7 +21,7 @@ export interface AdapterBuildContext {
   manifest: import('./manifest.js').RouteManifest;
   /** Project root */
   projectRoot: string;
-  /** Output directory */
+  /** Directory for generated artifacts. The CLI moves it to dist after a successful build. */
   outDir: string;
   /** vura.config `security`, for the adapter's generated handlers. */
   security?: import('./security-headers.js').SecurityConfig;

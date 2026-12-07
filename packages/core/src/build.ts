@@ -537,12 +537,8 @@ export default {
  * deploys `dist` wholesale. `dist` accreted deleted code until somebody ran
  * `rm -rf` by hand.
  *
- * Pruning *after* the writes rather than wiping the directory first is
- * deliberate, and is the same choice `pruneStaleBundles` already made for the
- * hashed client bundles. A build that fails partway then leaves the previous
- * output intact instead of leaving nothing to serve or deploy: the worst case
- * is the stale artifact this function exists to remove, which is where we
- * started, rather than an empty `dist`.
+ * Prune after writing so callers that build in place retain outputs until
+ * the new files have been emitted.
  *
  * Empty directories left behind by a removed route are removed too. `fs` is
  * injected so the behaviour can be tested without touching a disk.
@@ -609,11 +605,11 @@ export async function build(
   manifest: RouteManifest,
   config: VuraConfig,
   projectRoot: string,
+  outDir = join(projectRoot, 'dist'),
 ): Promise<BuildResult> {
   // Refuse invalid/unsupported artifacts before mkdir, writes, source bundling,
   // pruning, or adapter dispatch. Validation preserves the full input object.
   manifest = readNodeManifest(manifest);
-  const outDir = join(projectRoot, 'dist');
   const serverDir = join(outDir, 'server');
   const functionsDir = join(outDir, 'functions');
 

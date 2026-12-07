@@ -3,6 +3,10 @@
 `vura build` writes everything into `dist/`. This page describes what ends up
 where, and the one property of it that changes how you write code.
 
+Each CLI build prepares its artifacts in a staging directory and replaces
+`dist/` after the build and adapter finish. A failed build keeps the previous
+output. Start production processes from the completed build output.
+
 ```
 dist/
   server/

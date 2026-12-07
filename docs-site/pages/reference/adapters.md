@@ -4,6 +4,12 @@ Adapters tell `vura build` what to emit. The built-in Node adapter requires no c
 
 ---
 
+
+Custom adapters should read and write generated files using the paths in
+`buildEnd(ctx)`. The CLI gives adapters a staging `ctx.outDir` and moves it
+to `dist/` on success. Use paths relative to the emitted files for references
+that must still resolve after the move.
+
 ## Built-in: Node (no adapter needed)
 
 When `adapter` is omitted from `vura.config.ts`, `vura build` emits a Node-compatible server:
