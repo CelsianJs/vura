@@ -181,7 +181,6 @@ it('dispatches packed Vite API routes under a colliding api directory and keeps 
     await production.kill();
   }
 
-  writeFileSync(join(root, 'public/api/status'), 'ordinary public asset');
   const vite = await bootDevServer({}, { dir: root, cliBin: viteApp.cliBin });
   try {
     expect(vite.stdout()).toContain('[vura] Scanned');
@@ -219,3 +218,57 @@ it('dispatches packed Vite API routes under a colliding api directory and keeps 
     await vite.kill();
   }
 });
+
+it.each(['api', 'src/api'])('serves public API assets before handlers with api.dir=%s in packed production and Vite', async (apiDir) => {
+  const dir = mkdtempSync(join(tmpdir(), 'vura-public-api-'));
+  try {
+    symlinkSync(join(viteApp.dir, 'node_modules'), join(dir, 'node_modules'), 'junction');
+    for (const child of [apiDir, 'src', 'public/api']) mkdirSync(join(dir, child), { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{ "type": "module" }');
+    writeFileSync(join(dir, 'vura.config.js'), `export default ${JSON.stringify({ api: { dir: apiDir } })};`);
+    writeFileSync(join(dir, 'public/api/guide.txt'), 'API guide');
+    writeFileSync(join(dir, 'public/api/guide%20winter.txt'), 'literal percent');
+    writeFileSync(join(dir, 'public/api/guide winter.txt'), 'space');
+    writeFileSync(join(dir, 'public/api/status'), 'public status');
+    writeFileSync(join(dir, apiDir, 'ready.ts'), 'export function GET() { return { ready: true }; }');
+    writeFileSync(join(dir, apiDir, 'status.ts'), `
+      export function GET() { return { handler: 'get' }; }
+      export function POST() { return { handler: 'post' }; }
+    `);
+    writeFileSync(join(dir, 'src/middleware.ts'), `
+      export default ({ request }) => {
+        if (request.headers.has('x-deny')) return new Response('closed', { status: 401 });
+      };
+    `);
+    const build = spawnSync(process.execPath, [viteApp.cliBin, 'build'], { cwd: dir, encoding: 'utf8' });
+    expect(build.status, build.stdout + build.stderr).toBe(0);
+    for (const mode of ['production', 'vite']) {
+      const server = mode === 'production'
+        ? await bootServer({ NODE_ENV: 'production', PORT: '0', HOST: '127.0.0.1' }, dir)
+        : await bootDevServer({}, { dir, cliBin: viteApp.cliBin });
+      try {
+        for (const [path, expected] of [
+          ['/api/guide.txt', 'API guide'], ['/api/status', 'public status'],
+          ['/api/guide%2520winter.txt', 'literal percent'], ['/api/guide%20winter.txt', 'space'],
+        ]) {
+          const response = await fetch(server.url + path);
+          expect.soft([response.status, await response.text()], mode + ' ' + path).toEqual([200, expected]);
+          const head = await fetch(server.url + path, { method: 'HEAD' });
+          expect.soft([head.status, await head.text()], mode + ' HEAD ' + path).toEqual([200, '']);
+          const denied = await fetch(server.url + path, { headers: { 'x-deny': 'yes' } });
+          expect.soft([denied.status, await denied.text()], mode + ' middleware ' + path).toEqual([401, 'closed']);
+        }
+        const post = await fetch(server.url + '/api/status', { method: 'POST' });
+        expect(post.status).toBe(200);
+        expect(await post.json()).toEqual({ handler: 'post' });
+        const ready = await fetch(server.url + '/api/ready');
+        expect(ready.status).toBe(200);
+        expect(await ready.json()).toEqual({ ready: true });
+      } finally {
+        await server.kill();
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);

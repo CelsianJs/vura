@@ -42,6 +42,7 @@ import {
   findGlobalHooksFile,
   isTaskAdminRequestAuthorized,
   nodeToWebRequest,
+  serveStaticIfFound,
   writeWebResponse,
   generateClientPageEntry,
   vuraBrowserResolvePlugin,
@@ -73,7 +74,7 @@ import type {
 // CelsianApp type derived from createApiApp return — avoids needing @celsian/core as a direct dep
 type CelsianApp = ReturnType<typeof createApiApp>;
 import type { Plugin, ViteDevServer } from 'vite';
-import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -187,6 +188,14 @@ function isDirectoryOrMissing(path: string): boolean {
   try {
     const entry = lstatSync(path, { throwIfNoEntry: false });
     return !entry || entry.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
   } catch {
     return false;
   }
@@ -359,6 +368,11 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       server.watcher.on('add', rescanOnChange);
       server.watcher.on('unlink', rescanOnChange);
 
+      function withoutBase(pathname: string): string {
+        const base = server.config.base;
+        return base !== '/' && pathname.startsWith(base) ? '/' + pathname.slice(base.length) : pathname;
+      }
+
       // Vite's default source server can serve private modules directly,
       // bypassing the browser bundle's action stubs. This HTTP-only boundary
       // blocks normal, ?raw, encoded and /@fs URLs; ssrLoadModule still loads
@@ -382,16 +396,19 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
           res.end('Invalid source path');
           return;
         }
-        const base = server.config.base;
-        if (base !== '/' && pathname.startsWith(base)) pathname = '/' + pathname.slice(base.length);
+        pathname = withoutBase(pathname);
         const source = pathname.startsWith('/@fs/')
           ? pathname.slice('/@fs'.length)
           : resolve(projectRoot, '.' + pathname);
         const candidates = [realPath(source)];
         // Vite serves publicDir files at / rather than /public/. A public
         // symlink must not offer a second route to private server source.
+        let publicPath: string | undefined;
         if (!pathname.startsWith('/@fs/') && server.config.publicDir) {
-          candidates.push(realPath(resolve(server.config.publicDir, '.' + pathname)));
+          const publicName = decodeURIComponent(withoutBase(requestPath));
+          publicPath = realPath(resolve(server.config.publicDir, '.' + publicName));
+          candidates.push(publicPath);
+          if (publicName !== pathname) candidates.push(realPath(resolve(server.config.publicDir, '.' + pathname)));
         }
         const privateDirectories = privateRoots.map(realPath);
         const privateFiles = [manifest.middleware, findGlobalHooksFile(projectRoot), ...(manifest.actions ?? []).map(action => action.filePath), ...manifest.api.map(route => route.filePath)]
@@ -403,19 +420,15 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         if (privateCandidates.length > 0 ||
           privateRoots.some(dir => isInside(dir, resolve(source)))) {
           const matched = apiForPath(requestPath);
-          // A route in api.dir may share its URL with that directory. Only a
-          // registered route without a source file or alias can dispatch here,
-          // and its response never falls through to Vite's source server.
-          if (matched && !pathname.startsWith('/@fs/') && isInside(apiRoot, source) &&
+          // A public asset or API handler can share the API directory's URL.
+          // Handle it here so a miss never falls through to Vite's source server.
+          const publicRead = (req.method === 'GET' || req.method === 'HEAD') && publicPath && isFile(publicPath);
+          if ((matched || publicRead) && !pathname.startsWith('/@fs/') && isInside(apiRoot, source) &&
               [source, ...privateCandidates].every(path => !privateFiles.includes(path) && isDirectoryOrMissing(path))) {
             const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
-            return runProjectMiddleware(req, res, () => serveApi(matched, req, res, url));
+            return runProjectMiddleware(req, res, () => servePublicOrApi(matched, req, res, url));
           }
-          res.statusCode = 403;
-          res.setHeader('Cache-Control', 'private, no-store');
-          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-          res.end('Server-only source');
-          return;
+          return denySource(res);
         }
         next();
       });
@@ -614,8 +627,20 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       });
 
       // ─── API route middleware (served by CelsianApp.handle) ───
-      async function serveApi(app: CelsianApp, req: IncomingMessage, res: ServerResponse, url: URL) {
+      function denySource(res: ServerResponse) {
+        res.statusCode = 403;
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('Server-only source');
+      }
+
+      async function servePublicOrApi(app: CelsianApp | null, req: IncomingMessage, res: ServerResponse, url: URL) {
         try {
+          if (server.config.publicDir && await serveStaticIfFound(
+            [server.config.publicDir], withoutBase(url.pathname), req.method ?? 'GET', res, 0, !!manifest.middleware,
+            undefined, { requestHeaders: req.headers },
+          )) return;
+          if (!app) return denySource(res);
           const webReq = nodeToWebRequest(req, url);
           const webRes = await app.handle(webReq);
           // Once a route matches, its response is final, including 404 and 405.
@@ -635,7 +660,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         const isAction = url.pathname === ACTION_ENDPOINT && (manifest.actions?.length ?? 0) > 0;
         const matched = isAction ? apiApp : apiForPath(url.pathname);
         if (!matched) return next();
-        return serveApi(matched, req, res, url);
+        return servePublicOrApi(matched, req, res, url);
       });
 
       // ─── Browser page bundle middleware (client/hybrid) ───
@@ -687,7 +712,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         if (server.config.publicDir) {
           try {
             const file = resolve(server.config.publicDir, '.' + decodeURIComponent(url.pathname));
-            if (isInside(server.config.publicDir, file) && statSync(file).isFile()) return next();
+            if (isInside(server.config.publicDir, file) && isFile(file)) return next();
           } catch { /* Missing files remain routable. */ }
         }
         // Authored pages may contain dots, including catch-all parameters.
