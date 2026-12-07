@@ -23,6 +23,49 @@ A page's path under `src/pages/` is its URL. An API route's path under `src/api/
 
 When several files match a URL, the one with fewer dynamic segments wins and a catch-all comes after every other route. So `src/pages/items/item-03.tsx` answers `/items/item-03` even though `src/pages/items/[id].tsx` matches it too. `vura dev` and the production server rank routes the same way.
 
+## Layouts
+
+A `_layout.tsx` file wraps every page in its folder and in the folders below it. Layouts nest: a page under `src/pages/shop/` renders inside `src/pages/shop/_layout.tsx`, which renders inside `src/pages/_layout.tsx`. A layout is not a page and has no URL of its own.
+
+```tsx
+// src/pages/_layout.tsx
+import type { VNodeChild } from 'what-framework';
+
+export default function RootLayout({ children }: { children?: VNodeChild }) {
+  return (
+    <div class="site">
+      <nav><a href="/">Home</a> <a href="/shop">Shop</a></nav>
+      <main>{children}</main>
+    </div>
+  );
+}
+```
+
+```tsx
+// src/pages/shop/_layout.tsx
+import type { VNodeChild } from 'what-framework';
+import { useLoaderData } from '@celsian/vura-core';
+
+export async function loader() {
+  return { section: 'Shop' };
+}
+
+export default function ShopLayout({ children }: { children?: VNodeChild }) {
+  const { section } = useLoaderData<typeof loader>();
+  return (
+    <section>
+      <h2>{section}</h2>
+      {children}
+    </section>
+  );
+}
+```
+
+- The default export receives the page as `children`. On a `server` page it also receives the matched `params`.
+- A layout may export a `loader`, read with `useLoaderData` like a page's. Layout and page loaders run in parallel; see [data fetching](/reference/data-fetching).
+- Layouts apply in every page mode: at build time for `static` and `hybrid` pages, per request for `server` pages, and in the browser for `client` pages.
+- A folder in parentheses can hold a layout too, so `src/pages/(marketing)/_layout.tsx` wraps only the pages in that group. `layout.tsx` without the underscore also works.
+
 ---
 
 ## `static`

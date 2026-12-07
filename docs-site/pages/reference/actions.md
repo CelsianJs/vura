@@ -5,7 +5,7 @@ exports can be called from client code by importing it.
 
 ```ts
 // src/actions/todos.ts
-import { db } from '../lib/db';
+import { db } from '../lib/db.js';
 
 export async function addTodo(text: string) {
   const todo = await db.todos.insert({ text });
@@ -15,7 +15,7 @@ export async function addTodo(text: string) {
 
 ```tsx
 // src/pages/index.tsx
-import { addTodo } from '../actions/todos';
+import { addTodo } from '../actions/todos.js';
 
 export const page = { mode: 'hybrid', title: 'Todos' };
 
@@ -176,7 +176,7 @@ The stub is an ordinary async function, so anything that awaits works:
 
 ```tsx
 import { signal } from 'what-framework';
-import { addTodo } from '../actions/todos';
+import { addTodo } from '../actions/todos.js';
 
 const status = signal('');
 

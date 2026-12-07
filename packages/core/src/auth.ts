@@ -115,8 +115,8 @@ export interface ReadSessionOpts {
 
 /**
  * Read the verified session `cookieSession` wrote, from anywhere that has the
- * request: `src/middleware.ts`, a page or layout loader, an action, an API
- * route. Returns the session data, or `null` when there is no session cookie
+ * request: `src/middleware.ts`, a page or layout loader, an API route. A
+ * server action receives no request, so it cannot call this. Returns the session data, or `null` when there is no session cookie
  * or it does not verify (forged, tampered with, unsigned, signed under another
  * secret, oversized).
  *
