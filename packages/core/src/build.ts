@@ -33,7 +33,7 @@ import { checkBodyLimit, checkPublicCacheControl, type VuraConfig, type AdapterB
 import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
-import { HOOK_HELPERS_SOURCE } from './hooks.js';
+import { HOOK_HELPERS_SOURCE, RUN_API_REQUEST_SOURCE } from './hooks.js';
 import { VALIDATE_REQUEST_SOURCE } from './validation.js';
 import { QUERY_FROM_URL_SOURCE, ROUTE_PARAMS_SOURCE } from './match.js';
 import { PARSE_BODY_SOURCE } from './body-parser.js';
@@ -380,6 +380,11 @@ ${QUERY_FROM_URL_SOURCE}
 
 ${HOOK_HELPERS_SOURCE}
 
+${RUN_API_REQUEST_SOURCE}
+
+// The Node server answers this from its router, before any hook.
+const MALFORMED_PATH = { statusCode: 400, body: MALFORMED_URI_BODY };
+
 const globalHooks = normalizeHooks(globalHooksMod);
 // The module itself, not \`${varName}.onError\` and friends: a route exports any
 // subset, and a bundler warns on a static read of a name it does not export.
@@ -406,72 +411,10 @@ async function handle(request) {
       body: { get() { return req.parsedBody; }, set(value) { req.parsedBody = value; }, configurable: true },
     });
 
-    let statusCode = 200;
-    const responseHeaders = { 'content-type': 'application/json' };
-    let responseBody = null;
-    // reply.headers is the header record itself, and the response below is
-    // built from reply.headers rather than from this variable, so a hook that
-    // replaces the property is read rather than ignored. cookieSession is why:
-    // it commits a session by putting a Proxy here whose ownKeys/get traps add
-    // set-cookie only when the session changed, which is the one seam that
-    // covers a handler returning a plain object — that path never calls
-    // reply.json. Without the property the hook crashed on a Proxy over undefined
-    // before any handler ran; with it but reading the local, every plain-object
-    // response silently lost its Set-Cookie. Measured in workerd: the Headers
-    // constructor drives ownKeys, getOwnPropertyDescriptor and get on the
-    // Proxy, so the injected header reaches the wire.
-    const reply = {
-      headers: responseHeaders,
-      status(code) { statusCode = code; return reply; },
-      header(name, value) { responseHeaders[name] = value; return reply; },
-      json(data) { responseBody = JSON.stringify(data); return null; },
-      send(data) { responseBody = data; return null; },
-      redirect(url, status) { statusCode = status || 302; responseHeaders['location'] = url; responseBody = 'Redirecting to ' + url; return null; },
-    };
-
-    const startedAt = performance.now();
-    let result;
-    let hadError = false;
-    try {
-      if (params === null) {
-        // The Node server answers this from its router, before any hook.
-        statusCode = 400;
-        responseBody = MALFORMED_URI_BODY;
-      } else {
-        await runHooks(lifecycleHooks.onRequest, req, reply);
-      }
-      // A hook that answered ends the request, as on the Node server: a denied
-      // caller gets the hook's 401, never a 400 that describes the schema.
-      if (routeSchema && responseBody === null) {
-        const validationError = validateRequest(req, routeSchema);
-        if (validationError) {
-          statusCode = validationError.statusCode;
-          responseBody = JSON.stringify(validationError.body);
-        }
-      }
-      if (responseBody === null) result = await handlerFn(req, reply);
-    } catch (error) {
-      hadError = true;
-      // Only an error Vura constructed may choose its own status. A library
-      // error that happens to carry a statusCode must not be able to pick one
-      // and, by picking a non-500, opt itself out of the sanitisation below —
-      // that is how a connection string ends up on the wire. The brand is
-      // Symbol.for-keyed because every bundle inlines its own copy of core, so
-      // an instanceof check is false for exactly the errors this must allow.
-      statusCode = error && error[Symbol.for('vura.http-error')] === true && error.statusCode ? error.statusCode : 500;
-      const handled = await runOnError(error, req, reply, lifecycleHooks.onError);
-      if (!handled.handled && responseBody === null) {
-        responseBody = JSON.stringify({
-          error: statusCode === 500 ? 'Internal Server Error' : (handled.error?.message || 'Request failed'),
-        });
-      }
-    } finally {
-      const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-      await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
-    }
-    if (result instanceof Response) return result;
-    if (responseBody !== null) return new Response(responseBody, { status: statusCode, headers: reply.headers });
-    if (result && typeof result === 'object') return new Response(JSON.stringify(result), { status: statusCode, headers: reply.headers });
+    const outcome = await runApiRequest(req, handlerFn, lifecycleHooks, routeSchema, params === null ? MALFORMED_PATH : null);
+    if (outcome.result instanceof Response) return outcome.result;
+    if (outcome.body !== null) return new Response(outcome.body, { status: outcome.statusCode, headers: outcome.headers });
+    if (outcome.result && typeof outcome.result === 'object') return new Response(JSON.stringify(outcome.result), { status: outcome.statusCode, headers: outcome.headers });
     return new Response(null, { status: 204 });
 }
 

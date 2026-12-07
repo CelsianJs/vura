@@ -82,6 +82,8 @@ export {
   collectPageAssets,
   copyPageAssets,
   writeAssetSecurityHeaders,
+  adapterCorePackageDir,
+  serverlessRuntimeShimPlugin,
 } from './adapter-pages.js';
 
 export type { PageAsset } from './adapter-pages.js';
@@ -195,6 +197,8 @@ export {
   setDefaultHookRegistry,
   executeWithHooks,
   HOOK_HELPERS_SOURCE,
+  HEADER_ACCESSORS_SOURCE,
+  RUN_API_REQUEST_SOURCE,
 } from './hooks.js';
 
 export type {
@@ -324,6 +328,7 @@ export type {
 
 export {
   runTaskOnce,
+  createLocalChildDispatch,
   createTaskResultStore,
   isTaskAdminAuthorized,
   isTaskAdminRequestAuthorized,
@@ -426,7 +431,7 @@ export {
   LOADER_PAYLOAD_ID,
 } from './runtime/loader.js';
 
-export { createVuraStreamRoute, isStreamingPage } from './runtime/pages.js';
+export { createVuraStreamRoute, isStreamingPage, NOT_FOUND_HTML } from './runtime/pages.js';
 export type { RenderRouteOptions } from './runtime/pages.js';
 
 export type {

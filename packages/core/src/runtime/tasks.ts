@@ -297,6 +297,31 @@ export async function runTaskOnce(
   return { status: 'failed', error: lastError, attempts: maxAttempts, attemptRecords, steps: stepsOut() };
 }
 
+/**
+ * The off-platform child dispatcher for `step.waitForTask`: runs the named
+ * child task in-process and answers its terminal result. Only consulted when
+ * no durable platform is present; on a real deployment the platform enqueues
+ * and links children and the run suspends. `loadTask` finds a child's route
+ * config and module, or null: the Node server, `vura dev` and the Vite plugin
+ * each load modules their own way.
+ */
+export function createLocalChildDispatch(
+  loadTask: (name: string) => Promise<{ config: Record<string, unknown>; module: Record<string, unknown> } | null | undefined>,
+): LocalChildDispatch {
+  const dispatch: LocalChildDispatch = async (childName, payload) => {
+    const task = await loadTask(childName);
+    if (!task) return { ok: false, error: `Task not found: ${childName}` };
+    const handler = taskHandlerOf(task.module);
+    if (!handler) return { ok: false, error: 'Task must export POST handler' };
+    const childRes = await runTaskOnce(
+      { name: childName, config: taskRunConfig(task.config), handler },
+      { input: payload, hasPlatform: false, localChildDispatch: dispatch },
+    );
+    return childRes.status === 'completed' ? { ok: true, result: childRes.result } : { ok: false, error: childRes.error };
+  };
+  return dispatch;
+}
+
 // ─── Task result store ───────────────────────────────────────────────────────
 
 export interface TaskAdminJob {

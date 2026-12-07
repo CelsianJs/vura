@@ -33,6 +33,7 @@ import {
   reportError,
   getLogger,
   runTaskOnce,
+  createLocalChildDispatch,
   buildTaskEnvelope,
   createApiApp,
   createWsUpgradeHandler,
@@ -528,13 +529,26 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
             }
 
             const dispatch = readTaskDispatch(await parseNodeBody(req), req.headers);
+            // What the Node server hands the runner: the platform wrapper's runId
+            // and persisted steps for replay, and an in-process child dispatcher
+            // for step.waitForTask when no durable platform is present.
+            const localChildDispatch = createLocalChildDispatch(async (childName) => {
+              const childRoute = taskRoutes.find(r => taskNameFromPattern(r.urlPattern) === childName);
+              return childRoute && { config: childRoute.config, module: await server.ssrLoadModule(`/${childRoute.filePath}`) };
+            });
 
             const runResult = await runTaskOnce({
               name: taskName,
               config: taskRunConfig(taskRoute.config),
               handler: handlerFn as (ctx: { attempt: number; input: unknown }) => unknown,
               inputSchema: dispatch.cron ? undefined : mod.input,
-            }, { input: dispatch.input });
+            }, {
+              input: dispatch.input,
+              runId: dispatch.runId,
+              steps: dispatch.steps,
+              hasPlatform: dispatch.platform ? true : undefined,
+              localChildDispatch,
+            });
 
             if (runResult.validationError) {
               res.statusCode = runResult.validationError.statusCode;

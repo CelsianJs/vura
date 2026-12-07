@@ -363,3 +363,87 @@ async function runOnResponse(hooks, ...args) {
     catch (error) { console.error('[vura] onResponse hook error', { error: error instanceof Error ? error.message : String(error), hook: hook.name || '<anonymous>' }); }
   }
 }`;
+
+/**
+ * `req.headers` for the Lambda and Cloudflare entries, which build it as a
+ * plain lowercased object while the hot server and `dist/functions/` hand
+ * hooks a `Headers`. Non-enumerable `.get`/`.has` let one hooks file
+ * (`req.headers.get('authorization')`) run on every target and leave
+ * `Object.keys`, spread, `JSON.stringify` and `req.headers['x-thing']` as they
+ * were.
+ */
+export const HEADER_ACCESSORS_SOURCE: string = `function withHeaderAccessors(headers) {
+  const read = (name) => {
+    const value = headers[String(name).toLowerCase()];
+    return value === undefined ? null : value;
+  };
+  Object.defineProperties(headers, {
+    get: { value: read, writable: true, configurable: true, enumerable: false },
+    has: { value: (name) => read(name) !== null, writable: true, configurable: true, enumerable: false },
+  });
+  return headers;
+}`;
+
+/**
+ * One API request through the generated entries, in the Node server's order:
+ * onRequest hooks, then schema validation, then the handler, with onError and
+ * onResponse around them. A hook that answers (reply.json/send/redirect) ends
+ * the request, so a denied caller gets the hook's 401, never the schema's 400.
+ * `rejection` is an answer the Node server gives from its router before any
+ * hook (a malformed escape in the path); onResponse still sees it. Needs
+ * HOOK_HELPERS_SOURCE and VALIDATE_REQUEST_SOURCE. Each entry turns the
+ * outcome into its own response type.
+ */
+export const RUN_API_REQUEST_SOURCE: string = `async function runApiRequest(req, handlerFn, lifecycleHooks, routeSchema, rejection) {
+  let statusCode = 200;
+  let body = null;
+  const responseHeaders = { 'content-type': 'application/json' };
+  // reply.headers is the header record itself, and the entry builds its
+  // response from reply.headers, so a hook that replaces the property is read
+  // rather than ignored. cookieSession commits a session that way: a Proxy
+  // whose ownKeys/get traps add set-cookie only when the session changed,
+  // which also covers a handler that returns a plain object and never calls
+  // reply.json.
+  const reply = {
+    headers: responseHeaders,
+    status(code) { statusCode = code; return reply; },
+    header(name, value) { responseHeaders[name] = value; return reply; },
+    json(data) { body = JSON.stringify(data); return null; },
+    send(data) { body = data; return null; },
+    redirect(url, status) { statusCode = status || 302; responseHeaders.location = url; body = 'Redirecting to ' + url; return null; },
+  };
+  const startedAt = performance.now();
+  let result;
+  let hadError = false;
+  try {
+    if (rejection) {
+      statusCode = rejection.statusCode;
+      body = rejection.body;
+    } else {
+      await runHooks(lifecycleHooks.onRequest, req, reply);
+    }
+    if (routeSchema && body === null) {
+      const validationError = validateRequest(req, routeSchema);
+      if (validationError) {
+        statusCode = validationError.statusCode;
+        body = JSON.stringify(validationError.body);
+      }
+    }
+    if (body === null) result = await handlerFn(req, reply);
+  } catch (error) {
+    hadError = true;
+    // Only an error Vura constructed may choose its own status, so a library
+    // error carrying a statusCode cannot opt out of the sanitised 500 body.
+    // Brand-keyed: each bundle inlines its own copy of core, so instanceof is
+    // false for exactly the errors this must allow.
+    statusCode = error && error[Symbol.for('vura.http-error')] === true && error.statusCode ? error.statusCode : 500;
+    const handled = await runOnError(error, req, reply, lifecycleHooks.onError);
+    if (!handled.handled && body === null) {
+      body = JSON.stringify({ error: statusCode === 500 ? 'Internal Server Error' : (handled.error?.message || 'Request failed') });
+    }
+  } finally {
+    const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
+    await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
+  }
+  return { result, statusCode, body, headers: reply.headers };
+}`;
