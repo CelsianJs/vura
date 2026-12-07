@@ -320,6 +320,18 @@ describe('withValidation', () => {
 });
 
 describe('validateRequest', () => {
+  it('validates a real Request, whose body is a getter with no setter', () => {
+    const schema = defineSchema({
+      body: objectSchema<{ name: string }>({ name: { type: 'string' } }),
+    });
+    const req = Object.assign(new Request('http://x/users', { method: 'POST', body: '{"name":"Bob"}' }), {
+      parsedBody: { name: 'Bob' }, query: {}, params: {},
+    });
+    expect(validateRequest(req, schema)).toBeNull();
+    expect(req.body).toEqual({ name: 'Bob' });
+    expect(req.parsedBody).toEqual({ name: 'Bob' });
+  });
+
   it('returns null on success and attaches validated data', () => {
     const schema = defineSchema({
       body: objectSchema<{ name: string }>({ name: { type: 'string' } }),

@@ -30,6 +30,7 @@
  * entry states, and those reasons are about the runtime, not about the list.
  */
 
+import type { PluginBuild } from 'esbuild';
 import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -101,7 +102,7 @@ export function vuraCoreRuntimeShimContents(options: RuntimeShimOptions = {}): s
     // jwt and createJWTGuard are NOT here. They are Celsian's, and
     // @celsian/jwt imports @celsian/core, so they carry that same package root
     // with them wherever they go. See auth-jwt.ts.
-    `export { cookieSession } from './auth.${ext('auth')}';`,
+    `export { cookieSession, readSession } from './auth.${ext('auth')}';`,
     // Two of the five streaming helpers are pure string functions: a content
     // type from an extension, and the byte offsets in a Range header. A Worker
     // serving an R2 object needs both. They were excluded only because they
@@ -200,7 +201,7 @@ export function vuraBrowserResolvePlugin(options: { packageDir?: string } = {}) 
     join(packageDir, `client.${coreModuleExt('client', packageDir)}`);
   return {
     name: 'vura-core-browser-resolve',
-    setup(build: any) {
+    setup(build: PluginBuild) {
       build.onResolve({ filter: /^@celsian\/vura-core(\/client)?$/ }, () => ({
         path: clientModule(),
       }));

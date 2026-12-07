@@ -47,6 +47,8 @@ beforeAll(async () => {
   writeFileSync(join(staticDir, 'tiny.js'), 'export {};\n');
   writeFileSync(join(staticDir, 'edited.js'), bundleSource);
   writeFileSync(join(staticDir, 'linked.js'), bundleSource);
+  writeFileSync(join(publicDir, 'data.csv'), 'a,b\n1,2\n');
+  writeFileSync(join(publicDir, 'notes.md'), '# Notes\n');
   writeFileSync(join(publicDir, 'logo.svg'), `<svg xmlns="http://www.w3.org/2000/svg">${'<g/>'.repeat(500)}</svg>`);
   // Outside every static dir: must never be served, under any name.
   writeFileSync(join(root, 'dist', 'secret.js'), 'secret');
@@ -79,6 +81,14 @@ afterAll(async () => {
 });
 
 describe('precompressed static assets', () => {
+  it('serves with the same MIME table as getMimeType and streamFile', async () => {
+    // The Node server kept its own table, which lacked .csv and .md and sent
+    // them as application/octet-stream.
+    expect((await get('/data.csv')).headers['content-type']).toBe('text/csv');
+    expect((await get('/notes.md')).headers['content-type']).toBe('text/markdown');
+    expect((await get('/logo.svg')).headers['content-type']).toBe('image/svg+xml');
+  });
+
   it('writes brotli and gzip copies only for compressible files above the size threshold', () => {
     const staticDir = join(root, 'dist', 'static');
     expect(existsSync(join(staticDir, BUNDLE.slice(1) + '.br'))).toBe(true);

@@ -386,6 +386,16 @@ export function isTaskAdminAuthorized(
 
 // ─── Cron wiring ─────────────────────────────────────────────────────────────
 
+/** A task module's `POST` export, the handler the runner calls. */
+export type TaskHandler = (ctx: { attempt: number; input: unknown }) => unknown;
+
+/** The task handler a loaded route module exports, if it exports one. */
+export function taskHandlerOf(module: Record<string, unknown>): TaskHandler | undefined {
+  const post = module.POST;
+  // A module export is untyped; a function is the only shape the runner calls.
+  return typeof post === 'function' ? (post as TaskHandler) : undefined;
+}
+
 /**
  * Register task cron jobs and admin routes on the Celsian app.
  *
@@ -411,9 +421,10 @@ export function registerTaskCrons(
   const running = new Set<string>();
 
   for (const route of taskRoutes) {
+    const moduleSchedule = route.module.schedule;
     const schedule = (route.config.schedule as string | undefined) ??
-      (typeof (route.module as any).schedule === 'string' ? (route.module as any).schedule : undefined);
-    const handler = (route.module as any).POST as ((ctx: { attempt: number; input: unknown }) => unknown) | undefined;
+      (typeof moduleSchedule === 'string' ? moduleSchedule : undefined);
+    const handler = taskHandlerOf(route.module);
     const taskName = taskNameFromPattern(route.urlPattern);
 
     registeredTasks.push({ name: taskName, schedule });

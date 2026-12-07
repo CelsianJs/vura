@@ -168,6 +168,7 @@ export {
   withValidation,
   validateRequest,
   validateTaskInput,
+  VALIDATE_REQUEST_SOURCE,
 } from './validation.js';
 
 export type {
@@ -176,6 +177,7 @@ export type {
   ValidatedData,
   ValidationError,
   ValidationResult,
+  ValidatableRequest,
   TaskInputSchema,
   TaskInputValidation,
 } from './validation.js';
@@ -388,6 +390,7 @@ export type { CelsianRequest, CelsianReply } from '@celsian/core';
 
 export {
   cookieSession,
+  readSession,
 } from './auth.js';
 
 // Separate module, same public path: see ./auth-jwt.ts for why these two
@@ -399,7 +402,11 @@ export {
 
 export type {
   CookieSessionOpts,
+  ReadSessionOpts,
+  SessionRequest,
+  SessionReply,
 } from './auth.js';
+export type { SessionData } from './signed-cookie.js';
 
 // ─── Server-side data fetching (RFC 0001) ───
 

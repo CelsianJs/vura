@@ -181,7 +181,7 @@ describe('the @celsian/vura-core runtime shim', () => {
     // streaming-headers.ts joined them once their Node dependencies were
     // removed rather than worked around, which is why they are asserted by the
     // symbol a user writes rather than by the module it came from.
-    for (const portable of ['enqueue', 'getLogger', 'cookieSession', 'getMimeType', 'parseRangeHeader']) {
+    for (const portable of ['enqueue', 'getLogger', 'cookieSession', 'readSession', 'getMimeType', 'parseRangeHeader']) {
       expect(functionBundle, `${portable} should be buildable on a serverless adapter`).toContain(portable);
     }
     // The three that cannot be. Asserted, not assumed: a Worker with no
@@ -207,7 +207,7 @@ describe('the @celsian/vura-core runtime shim', () => {
       // here for both of its own reasons at once — node:crypto for the HMAC and
       // @celsian/core for the cookie serialiser, the second of which drags a
       // Node HTTP server in behind it.
-      const names = ['getLogger', 'createLogger', 'enqueue', 'badRequest', 'cookieSession', 'getMimeType', 'parseRangeHeader'];
+      const names = ['getLogger', 'createLogger', 'enqueue', 'badRequest', 'cookieSession', 'readSession', 'getMimeType', 'parseRangeHeader'];
       writeFileSync(
         entry,
         `import { ${names.join(', ')} } from '@celsian/vura-core';\n` +

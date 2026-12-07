@@ -135,6 +135,19 @@ export function defineSchema<
 }
 
 /**
+ * The request fields validation reads, and replaces with the schema's output
+ * on success. A `CelsianRequest` (or `ThenRequest`) is one; so is the plain
+ * object a task payload is validated through.
+ */
+export interface ValidatableRequest {
+  parsedBody?: unknown;
+  query?: unknown;
+  params?: unknown;
+  parsedQuery?: unknown;
+  validated?: { body: unknown; query: unknown; params: unknown };
+}
+
+/**
  * Validate a request against a schema definition.
  * Returns a result with typed validated data or structured errors.
  *
@@ -146,7 +159,7 @@ export function validate<
   TQuery = unknown,
   TParams = unknown,
 >(
-  req: ThenRequest,
+  req: ValidatableRequest,
   schema: RouteSchema<TBody, TQuery, TParams>,
 ): ValidationResult<TBody, TQuery, TParams> {
   const errors: ValidationError[] = [];
@@ -237,7 +250,7 @@ export function validateRequest<
   TQuery = unknown,
   TParams = unknown,
 >(
-  req: ThenRequest,
+  req: ValidatableRequest,
   schema: RouteSchema<TBody, TQuery, TParams>,
 ): { statusCode: number; body: unknown } | null {
   const result = validate(req, schema);
@@ -248,21 +261,22 @@ export function validateRequest<
     };
   }
 
-  // Attach validated data to request
-  (req as any).validated = result.data;
-  req.parsedBody = result.data!.body;
-  // body is shadowed via defineProperty by applyThenCompat; use cast for legacy compat path
-  (req as any).body = result.data!.body;
+  const data = result.data!;
+  req.validated = data;
+  req.parsedBody = data.body;
+  // `body` is a getter with no setter, on Request.prototype and on a request
+  // applyThenCompat patched, so assigning it throws in strict mode. Define it.
+  Object.defineProperty(req, 'body', { value: data.body, configurable: true, writable: true });
   // Match the celsian runtime: once a query schema has run, `req.query` holds
   // the validated+coerced output, not the raw strings. Reading the ergonomic
   // property must never hand back input that skipped the schema you declared.
   // `req.parsedQuery` is the explicitly-typed alias. Only assigned when the
   // schema actually declares a query (mirrors the adapter templates).
   if (schema.query) {
-    req.parsedQuery = result.data!.query;
-    (req as any).query = result.data!.query;
+    req.parsedQuery = data.query;
+    req.query = data.query;
   }
-  req.params = result.data!.params as Record<string, string>;
+  req.params = data.params;
   return null;
 }
 
@@ -312,7 +326,7 @@ export function validateTaskInput(
 
   // Reuse the standard request validator against a synthesized request-like
   // object. Task payloads map to `body`; query/params are unused for tasks.
-  const reqLike = { parsedBody: payload, query: {}, params: {} } as unknown as ThenRequest;
+  const reqLike: ValidatableRequest = { parsedBody: payload, query: {}, params: {} };
   const err = validateRequest(reqLike, schema);
   if (err) {
     return {
@@ -377,3 +391,54 @@ function formatValidationResponse(errors: ValidationError[]): {
     details: errors,
   };
 }
+
+/**
+ * Source for the generated entries that cannot import core (`dist/functions/`,
+ * the Lambda and Cloudflare handlers): `validateRequest(req, schema)` with the
+ * same coercion rules on the plain request object those entries build. It
+ * returns null on success, or a 400 result with a VALIDATION_ERROR body.
+ */
+export const VALIDATE_REQUEST_SOURCE = `function validationIssues(target, error) {
+  const issues = error && Array.isArray(error.issues)
+    ? error.issues
+    : [{ path: [], message: error?.message || 'Invalid value' }];
+  return { target, issues: issues.map((issue) => ({
+      path: Array.isArray(issue.path) ? issue.path.join('.') : String(issue.path || ''),
+      message: issue.message || 'Invalid value',
+      ...(issue.code ? { code: issue.code } : {}),
+  })) };
+}
+
+function validateRequest(req, schema) {
+  const errors = [];
+  if (schema.body) {
+    const result = schema.body.safeParse(req.parsedBody);
+    if (!result.success) errors.push(validationIssues('body', result.error));
+    else { req.parsedBody = result.data; req.body = result.data; }
+  }
+  if (schema.query) {
+    const result = schema.query.safeParse(req.query);
+    if (!result.success) errors.push(validationIssues('query', result.error));
+    // Match the celsian runtime: the validated+coerced output replaces
+    // req.query, so reading it never hands back input that skipped the schema.
+    // req.parsedQuery is the explicitly-typed alias.
+    else { req.parsedQuery = result.data; req.query = result.data; }
+  }
+  if (schema.params) {
+    const result = schema.params.safeParse(req.params);
+    if (!result.success) errors.push(validationIssues('params', result.error));
+    else req.params = result.data;
+  }
+  if (errors.length) {
+    const issueCount = errors.reduce((count, error) => count + error.issues.length, 0);
+    const message = 'Validation failed: ' + issueCount + ' issue' + (issueCount > 1 ? 's' : '')
+      + ' in ' + errors.map((error) => error.target).join(', ');
+    return { statusCode: 400, body: { error: message, code: 'VALIDATION_ERROR', details: errors } };
+  }
+  req.validated = {
+    body: req.parsedBody,
+    query: schema.query ? req.parsedQuery : req.query,
+    params: req.params,
+  };
+  return null;
+}`;

@@ -27,16 +27,24 @@ Now any route can read and write `req.session`. The cookie is committed automati
 
 ```ts
 // src/api/login.ts
-export function POST(req: any, reply: any) {
-  req.session.userId = '123';      // write session state
-  return reply.json({ ok: true }); // Set-Cookie emitted automatically
-}
+import type { CelsianRequest, CelsianReply, SessionData } from '@celsian/vura-core';
 
-// src/api/me.ts
-export function GET(req: any) {
-  return { userId: req.session.userId ?? null };
+export function POST(req: CelsianRequest, reply: CelsianReply) {
+  (req.session as SessionData).userId = '123'; // write session state
+  return reply.json({ ok: true });             // Set-Cookie emitted automatically
 }
 ```
+
+```ts
+// src/api/me.ts
+import type { CelsianRequest, SessionData } from '@celsian/vura-core';
+
+export function GET(req: CelsianRequest) {
+  return { userId: (req.session as SessionData).userId ?? null };
+}
+```
+
+Hooks in `src/api/_hooks.ts` run for API routes only. Pages and middleware read the session with [`readSession`](#protected-pages).
 
 `Set-Cookie` is emitted only when the session **changed** — an unchanged session adds no header. To log out, clear the fields you set (e.g. `req.session = {}` via reassigning keys) so the session differs from what came in.
 
@@ -66,8 +74,126 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 - Keep sessions small — **under 4 KB total**. A larger serialized cookie logs a warning.
 - No expiry by default: a session is valid until you rotate `secret`. Pass `cookie.maxAge` (seconds) for a fixed lifetime.
 - Prototype-poisoning keys (`__proto__`, `constructor`, `prototype`) are stripped on both read and write.
+- An incoming cookie value over 4096 bytes is not verified and yields a fresh session. No browser sends one.
 
 > **Pitfall — raw `Response` returns.** The cookie is committed on plain-object returns, string returns, and `reply.json` / `reply.html` / `reply.send`. A handler that returns a raw `new Response(...)` bypasses the commit path, so **no `Set-Cookie` is emitted** in that case. Use `reply.json()` (or return a plain object) from any route that changes the session.
+
+---
+
+## Protected pages
+
+`readSession(request, options)` reads the session `cookieSession` wrote, from anywhere that has the request: `src/middleware.ts`, a page or layout loader, an action. It verifies the signature with the same secret and returns the session data, or `null` when there is no session cookie or it does not verify. A forged, tampered, unsigned or oversized cookie, or one signed with another secret, reads as `null`.
+
+Checking only that a `vura_session` cookie is present protects nothing: `curl -H 'cookie: vura_session=forged'` passes that check. Always read the session through `readSession`.
+
+It uses the same portable HMAC as `cookieSession`, so it works on the Node server, in `vura dev`, in the generated function entry, on Lambda and on Cloudflare Workers.
+
+A complete protected page takes five files.
+
+**1. One options object.** `cookieSession` and `readSession` must agree on the secret and the cookie name, so give both the same object:
+
+```ts
+// src/session.ts
+export const session = {
+  secret: process.env.SESSION_SECRET!,
+  cookie: { secure: process.env.NODE_ENV === 'production' },
+};
+```
+
+```ts
+// src/api/_hooks.ts
+import { cookieSession } from '@celsian/vura-core';
+import { session } from '../session.js';
+
+export const onRequest = [cookieSession(session)];
+```
+
+**2. Log in.** Check the credentials however your app does, then write the user id into the session:
+
+```ts
+// src/api/login.ts
+import type { CelsianRequest, CelsianReply, SessionData } from '@celsian/vura-core';
+import { verifyPassword } from '../users.js'; // your own lookup
+
+export async function POST(req: CelsianRequest, reply: CelsianReply) {
+  const { email, password } = req.parsedBody as { email?: string; password?: string };
+  const user = await verifyPassword(email ?? '', password ?? '');
+  if (!user) return reply.status(401).json({ error: 'Invalid email or password' });
+  (req.session as SessionData).userId = user.id;
+  return reply.json({ ok: true });
+}
+```
+
+**3. Guard the routes.** Middleware runs before the page renders, so a visitor without a verified session never reaches it:
+
+```ts
+// src/middleware.ts
+import { readSession, type MiddlewareContext } from '@celsian/vura-core';
+import { session } from './session.js';
+
+export const config = { matcher: ['/account', '/account/:path*'] };
+
+export default function middleware(ctx: MiddlewareContext) {
+  if (typeof readSession(ctx.request, session)?.userId !== 'string') {
+    return ctx.redirect(`/login?next=${encodeURIComponent(ctx.pathname)}`);
+  }
+}
+```
+
+**4. Read the user in the page loader.** The loader checks again, so the page stays safe if the matcher is ever narrowed:
+
+```tsx
+// src/pages/account/index.tsx
+import { readSession, useLoaderData, type LoaderContext } from '@celsian/vura-core';
+import { session } from '../../session.js';
+import { findUser } from '../../users.js';
+
+export const page = { mode: 'server', title: 'Account' };
+
+export async function loader(ctx: LoaderContext) {
+  const userId = readSession(ctx.request, session)?.userId;
+  const user = typeof userId === 'string' ? await findUser(userId) : null;
+  if (!user) throw ctx.redirect('/login');
+  return { name: user.name };
+}
+
+export default function Account() {
+  const { name } = useLoaderData<typeof loader>();
+  return <h1>Signed in as {name}</h1>;
+}
+```
+
+A loader that calls `readSession` reads `ctx.request`, and reading the request makes the render private: the page is sent with `Cache-Control: private, no-store` and is never stored in the ISR cache, even on a page with `revalidate`. One visitor's session-derived HTML is never served to another. A `static` page's loader runs at build time with no request, so `readSession` returns `null` there.
+
+**5. Log out.** Remove the user id. The session cookie is rewritten without it, so the guard above sends the visitor to `/login` again:
+
+```ts
+// src/api/logout.ts
+import type { CelsianRequest, CelsianReply, SessionData } from '@celsian/vura-core';
+
+export function POST(req: CelsianRequest, reply: CelsianReply) {
+  delete (req.session as SessionData).userId;
+  return reply.json({ ok: true });
+}
+```
+
+A signed-out visitor still carries a valid, empty session, so check for the field you wrote (`userId`), not only for a non-null result.
+
+### `readSession` reference
+
+```ts
+readSession(
+  request: { headers: Headers | Record<string, string | string[] | undefined> } | null | undefined,
+  opts: { secret: string; cookieName?: string },
+): SessionData | null
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `secret` | (required) | The `cookieSession` secret. Fewer than 32 characters throws, as it does for `cookieSession`. |
+| `cookieName` | `'vura_session'` | The `cookieSession` cookie name. |
+
+`SessionData` is `Record<string, unknown>` with a null prototype; `__proto__`, `constructor` and `prototype` keys are dropped. Cookie values over 4096 bytes are rejected without being verified, since no browser sends one.
 
 ---
 

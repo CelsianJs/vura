@@ -17,7 +17,7 @@
  * work through `renderToString`, not assumed.
  */
 
-import { createContext, useContext } from 'what-framework';
+import { createContext, useContext, type Component, type VNodeChild } from 'what-framework';
 
 // ─── Control flow ───
 
@@ -147,10 +147,7 @@ const LoaderDataContext: ReturnType<typeof createContext<unknown>> =
   (globalStore[LOADER_CONTEXT_KEY] = createContext<unknown>(LOADER_DATA_MISSING));
 
 /** @internal The provider component the page runtime wraps each segment in. */
-export const LoaderDataProvider = LoaderDataContext.Provider as (props: {
-  value: unknown;
-  children: unknown;
-}) => unknown;
+export const LoaderDataProvider: Component<{ value: unknown; children?: VNodeChild }> = LoaderDataContext.Provider;
 
 /**
  * Read the nearest segment's loader data.
