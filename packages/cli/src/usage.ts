@@ -154,3 +154,24 @@ export function unknownFlag(command: string, args: string[]): string | null {
   }
   return null;
 }
+
+/** The subcommands a command's usage lines name (`vura teams list` -> list), in order. */
+export function subcommands(command: string): string[] {
+  const words = USAGE[command]!.usage.map((line) => line.split(/\s+/)[2] ?? '');
+  return [...new Set(words.filter((word) => /^[a-z][a-z-]*$/.test(word)))];
+}
+
+/**
+ * For a command that takes subcommands, an error message when `args` names
+ * none or one it does not have, or null. Checked before the command loads, so
+ * `vura teams` says what it takes instead of asking for a login first.
+ */
+export function subcommandProblem(command: string, args: string[]): string | null {
+  const names = subcommands(command);
+  if (names.length === 0) return null;
+  const given = args[0];
+  const choices = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
+  if (given === undefined || given.startsWith('-')) return `vura ${command} needs a subcommand: ${choices}`;
+  if (!names.includes(given)) return `Unknown subcommand for vura ${command}: ${given}. It takes ${choices}.`;
+  return null;
+}
