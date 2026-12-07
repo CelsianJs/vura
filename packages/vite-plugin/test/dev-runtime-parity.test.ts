@@ -329,9 +329,13 @@ it('watches configured routes and keeps custom API sources private', async () =>
   try {
     await mkdir(join(project, 'site/pages'), { recursive: true });
     await mkdir(join(project, 'services'));
-    const page = join(project, 'site/pages/home.ts');
+    await writeFile(join(project, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: { jsx: 'react-jsx', jsxImportSource: 'what-framework' },
+      include: ['site', 'services'],
+    }));
+    const page = join(project, 'site/pages/home.tsx');
     const route = join(project, 'services/count.ts');
-    await writeFile(page, "import { h } from 'what-framework'; export default () => h('p', null, 'configured page');");
+    await writeFile(page, 'export default () => <p>configured page</p>;');
     await writeFile(route, 'export function GET() { return { first: true }; }');
     await writeFile(join(project, 'services/_private.ts'), 'export const internal = 42;');
     customServer = await createServer({

@@ -53,7 +53,8 @@ This applies when Vura selects `vura.config.ts`. Node 20.6 and later can initial
 ## Routing
 
 Set `pages.dir` and `api.dir` to directories inside the project root. Relative
-paths resolve from `root`. Lifecycle hooks keep their conventional locations,
+paths resolve from `root`. Include the new folders in your `tsconfig.json`
+when it limits which files TypeScript processes. Lifecycle hooks keep their conventional locations,
 `src/api/_hooks.*` or `src/hooks.*`. Middleware and actions continue to use
 `src/middleware.*` and `src/actions/`.
 
