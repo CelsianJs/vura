@@ -441,7 +441,9 @@ async function handle(request) {
       } else {
         await runHooks(lifecycleHooks.onRequest, req, reply);
       }
-      if (routeSchema) {
+      // A hook that answered ends the request, as on the Node server: a denied
+      // caller gets the hook's 401, never a 400 that describes the schema.
+      if (routeSchema && responseBody === null) {
         const validationError = validateRequest(req, routeSchema);
         if (validationError) {
           statusCode = validationError.statusCode;
