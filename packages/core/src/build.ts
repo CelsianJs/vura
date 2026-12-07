@@ -23,6 +23,7 @@
  * serverless/adapter invocation paths.
  */
 
+import type { PluginBuild } from 'esbuild';
 import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, dirname, extname, relative, sep } from 'node:path';
@@ -33,6 +34,7 @@ import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
 import { ON_RESPONSE_RUNNER_SOURCE } from './hooks.js';
+import { VALIDATE_REQUEST_SOURCE } from './validation.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 
 
@@ -47,8 +49,8 @@ function coreModuleFile(moduleName: string): string {
 function vuraCoreSelfResolvePlugin() {
   return {
     name: 'vura-core-self-resolve',
-    setup(build: any) {
-      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, (args: any) => ({
+    setup(build: PluginBuild) {
+      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
         path: coreModuleFile('jsx-runtime'),
       }));
       // The browser-safe subpath resolves to the real module: it has no Node
@@ -399,50 +401,7 @@ function mergeHooks(globalHooks, routeHooks) {
   return { onRequest: merged('onRequest'), onError: merged('onError'), onResponse: merged('onResponse') };
 }
 
-function validationIssues(target, error) {
-  const issues = error && Array.isArray(error.issues)
-    ? error.issues
-    : [{ path: [], message: error?.message || 'Invalid value' }];
-  return { target, issues: issues.map((issue) => ({
-      path: Array.isArray(issue.path) ? issue.path.join('.') : String(issue.path || ''),
-      message: issue.message || 'Invalid value',
-      ...(issue.code ? { code: issue.code } : {}),
-  })) };
-}
-
-function validateRequest(req, schema) {
-  const errors = [];
-  if (schema.body) {
-    const result = schema.body.safeParse(req.parsedBody);
-    if (!result.success) errors.push(validationIssues('body', result.error));
-    else { req.parsedBody = result.data; req.body = result.data; }
-  }
-  if (schema.query) {
-    const result = schema.query.safeParse(req.query);
-    if (!result.success) errors.push(validationIssues('query', result.error));
-    // Match the celsian runtime: the validated+coerced output replaces
-    // req.query, so reading it never hands back input that skipped the schema.
-    // req.parsedQuery is the explicitly-typed alias.
-    else { req.parsedQuery = result.data; req.query = result.data; }
-  }
-  if (schema.params) {
-    const result = schema.params.safeParse(req.params);
-    if (!result.success) errors.push(validationIssues('params', result.error));
-    else req.params = result.data;
-  }
-  if (errors.length) {
-    const issueCount = errors.reduce((count, error) => count + error.issues.length, 0);
-    const message = 'Validation failed: ' + issueCount + ' issue' + (issueCount > 1 ? 's' : '')
-      + ' in ' + errors.map((error) => error.target).join(', ');
-    return { statusCode: 400, body: { error: message, code: 'VALIDATION_ERROR', details: errors } };
-  }
-  req.validated = {
-    body: req.parsedBody,
-    query: schema.query ? req.parsedQuery : req.query,
-    params: req.params,
-  };
-  return null;
-}
+${VALIDATE_REQUEST_SOURCE}
 
 async function runHooks(hooks, ...args) {
   for (const hook of hooks || []) await hook(...args);

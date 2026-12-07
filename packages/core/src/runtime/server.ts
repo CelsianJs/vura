@@ -36,7 +36,8 @@ import { createApiApp, type RuntimeApiRoute, type GlobalHooks } from './api-app.
 import { registerActionModules } from './actions.js';
 import { buildWhatRoutes, createPagesHandler, type RuntimePage } from './pages.js';
 import { createVuraCache, type VuraCacheConfig } from './cache.js';
-import { createWsUpgradeHandler, createNoServerWebSocketServer } from './ws-upgrade.js';
+import { createWsUpgradeHandler, createNoServerWebSocketServer, type WsRegistryLike } from './ws-upgrade.js';
+import type { RawWsSocket } from './hot.js';
 import { compileRoutes, type CompiledRoute } from '../match.js';
 import {
   runTaskOnce,
@@ -45,6 +46,7 @@ import {
   isTaskAdminAuthorized,
   registerTaskCrons,
   readOptionalJsonBody,
+  taskHandlerOf,
   type TaskRunDefinition,
   type TaskAdminJob,
 } from './tasks.js';
@@ -60,40 +62,7 @@ import {
   setSecurityHeaders,
   type SecurityConfig,
 } from '../security-headers.js';
-
-const MIME_TYPES: Record<string, string> = {
-  '.html': 'text/html',
-  '.css': 'text/css',
-  '.js': 'application/javascript',
-  '.mjs': 'application/javascript',
-  '.json': 'application/json',
-  '.txt': 'text/plain',
-  '.xml': 'application/xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.avif': 'image/avif',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mp3': 'audio/mpeg',
-  '.ogg': 'audio/ogg',
-  '.wav': 'audio/wav',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.otf': 'font/otf',
-  '.pdf': 'application/pdf',
-  '.zip': 'application/zip',
-  '.wasm': 'application/wasm',
-};
-
-function getMimeType(filePath: string): string {
-  return MIME_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream';
-}
+import { getMimeType } from '../streaming-headers.js';
 
 export function shouldStartInProcessTaskCron(registeredTasks: Array<{ schedule?: string }>, env: { VURA_DISABLE_IN_PROCESS_CRON?: string } = process.env): boolean {
   return !/^(1|true|yes)$/i.test((env.VURA_DISABLE_IN_PROCESS_CRON ?? '').trim()) && registeredTasks.some((task) => task.schedule);
@@ -554,9 +523,9 @@ export interface VuraServer {
   closeWebSockets(code?: number, reason?: string): Promise<void>;
   /**
    * Internal: the WSRegistry instance, exposed for testing eviction behaviour.
-   * Typed as `any` to avoid coupling the public interface to celsian internals.
+   * `null` when no WebSocket routes are configured.
    */
-  _wsRegistry: any;
+  _wsRegistry: WsRegistryLike | null;
 }
 
 /**
@@ -736,7 +705,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
             return;
           }
 
-          const handler = (taskRoute.module as any).POST as ((ctx: { attempt: number; input: unknown }) => Promise<unknown>) | undefined;
+          const handler = taskHandlerOf(taskRoute.module);
           if (typeof handler !== 'function') {
             nodeRes.writeHead(400, { 'content-type': 'application/json' });
             nodeRes.end(JSON.stringify({ error: 'Task must export POST handler' }));
@@ -943,13 +912,13 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
   // 'upgrade' event BEFORE listen (Phase 0 lesson: upgrade fires synchronously
   // with the first request on some runtimes, must be registered pre-listen).
   const wsRoutes = opts.apiRoutes.filter(
-    (r) => r.kind === 'hot' && r.hasWebsocket && typeof (r.module as any).websocket === 'function',
+    (r) => r.kind === 'hot' && r.hasWebsocket && typeof r.module.websocket === 'function',
   );
 
   // Warn if a route exports websocket() but is not kind:'hot' — those
   // handlers will never fire because upgrade wiring only runs for hot routes.
   for (const r of opts.apiRoutes) {
-    if (typeof (r.module as any).websocket === 'function' && r.kind !== 'hot') {
+    if (typeof r.module.websocket === 'function' && r.kind !== 'hot') {
       console.warn(
         `[vura] Route ${r.urlPattern} exports websocket() but kind is "${r.kind}". ` +
         'WebSocket handlers require kind: \'hot\' — the handler will never fire.',
@@ -958,23 +927,21 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
   }
 
   // Pre-compile ws route patterns so param routes (/api/rooms/:id) match correctly.
-  // Compile against ApiRoute shape: RuntimeApiRoute satisfies ApiRoute so the cast is safe.
-  const compiledWsRoutes: CompiledRoute[] = compileRoutes(wsRoutes as any);
+  const compiledWsRoutes: CompiledRoute[] = compileRoutes(wsRoutes);
 
   // Track all raw ws sockets so closeWebSockets() can drain them.
   // Stored as { rawWs, terminate } so drain can call terminate() on grace timeout.
-  type RawWsHandle = { close(code: number, data: string): void; terminate(): void };
-  const openRawSockets = new Set<RawWsHandle>();
+  const openRawSockets = new Set<RawWsSocket>();
 
   // Hoisted so _wsRegistry can be included in the returned VuraServer object
   // regardless of whether ws routes exist (null when no ws routes configured).
-  let wsRegistry: any = null;
+  let wsRegistry: WsRegistryLike | null = null;
 
   if (wsRoutes.length > 0) {
     // Import 'ws' in its own try/catch so only ERR_MODULE_NOT_FOUND triggers the
     // "not installed" warning.  Errors from WSS construction or app.ws() are
     // genuine bugs and must surface, not be swallowed silently.
-    let wsMod: any;
+    let wsMod: unknown;
     let wsImportError: unknown;
     try {
       wsMod = await import('ws');
@@ -984,7 +951,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
 
     if (wsImportError !== undefined) {
       // Only emit the user-actionable hint when the module is absent.
-      const code = (wsImportError as any)?.code ?? '';
+      const code = wsImportError instanceof Error && 'code' in wsImportError ? wsImportError.code : '';
       if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') {
         console.warn(
           '[vura] WebSocket routes are registered but the "ws" package is not installed. ' +
@@ -997,7 +964,8 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       }
     } else {
       // 'ws' is available — set up WSS and upgrade handler.
-      wsRegistry = app.wsRegistry;
+      const registry: WsRegistryLike = app.wsRegistry;
+      wsRegistry = registry;
       const wss = createNoServerWebSocketServer(wsMod);
 
       // Register each hot ws route via app.ws() so celsian-level connection
@@ -1016,12 +984,12 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
         getWsRoutes: () => compiledWsRoutes,
         // Prod modules are bundled into the route table — identity load.
         loadModule: async (route) => (route as RuntimeApiRoute).module,
-        getWsRegistry: () => wsRegistry,
+        getWsRegistry: () => registry,
         isShuttingDown: () => shuttingDown,
         onUnmatched: 'reject',
         // Drain-set tracking so closeWebSockets() can drain open sockets.
-        onOpen: (ws) => { openRawSockets.add(ws as RawWsHandle); },
-        onClose: (ws) => { openRawSockets.delete(ws as RawWsHandle); },
+        onOpen: (ws) => { openRawSockets.add(ws); },
+        onClose: (ws) => { openRawSockets.delete(ws); },
       }));
     }
   }
@@ -1064,13 +1032,13 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
         new Promise<void>((resolve) => {
           // Per-socket grace timer — terminate if the peer doesn't respond.
           const timer = setTimeout(() => {
-            try { (ws as any).terminate(); } catch { /* already gone */ }
+            try { ws.terminate(); } catch { /* already gone */ }
             resolve();
           }, wsGraceMs);
 
           // Resolve immediately when the 'close' event fires.
           try {
-            (ws as any).once('close', () => {
+            ws.once('close', () => {
               clearTimeout(timer);
               resolve();
             });

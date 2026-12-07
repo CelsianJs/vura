@@ -36,13 +36,14 @@
 //   so the Proxy commits its session cookie there. Adapter reply shims are a
 //   separate contract: use the tested reply helpers for portable cookie writes.
 
+import { parseCookieHeader, readCookieFromHeaders, type HeadersLike } from './cookie-header.js';
 import {
-  decodePayload,
+  copySessionData,
   encodePayload,
-  parseCookieHeader,
   serializeSessionCookie,
   signPayload,
-  verifyPayload,
+  verifySessionCookie,
+  type SessionData,
 } from './signed-cookie.js';
 // Type-only, so esbuild erases it before it can be resolved. The runtime shape
 // is identical to SessionCookieOptions in ./signed-cookie.ts; the alias is kept
@@ -67,13 +68,87 @@ export interface CookieSessionOpts {
   cookie?: CookieOptions;
 }
 
+/**
+ * What the hook reads from a request, and the `session` it adds. A
+ * `CelsianRequest` is one, and so are the Lambda and Cloudflare request shims.
+ */
+export interface SessionRequest {
+  headers: HeadersLike;
+  session?: unknown;
+}
+
+/**
+ * The reply surface the hook commits the cookie through. A `CelsianReply` is
+ * one. `headers` and the three senders are optional because an adapter's reply
+ * shim may lack them; see the seams below.
+ */
+export interface SessionReply {
+  headers?: Record<string, string>;
+  header(name: string, value: string): unknown;
+  json?(body: unknown): unknown;
+  html?(content: string): unknown;
+  send?(body: unknown): unknown;
+}
+
 // ─── Constants ──────────────────────────────────────────────────────────────
 
 const DEFAULT_COOKIE_NAME = 'vura_session';
 const MIN_SECRET_LEN = 32;
 const MAX_COOKIE_BYTES = 4096;
-/** Keys stripped on both read (incoming cookie) and write (outgoing session data). */
-const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function assertSecret(fn: string, secret: string): void {
+  if (secret.length < MIN_SECRET_LEN) {
+    throw new Error(
+      `[vura ${fn}] secret must be at least ${MIN_SECRET_LEN} characters ` +
+      `(got ${secret.length}). Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`,
+    );
+  }
+}
+
+// ─── readSession ───────────────────────────────────────────────────────────
+
+/** What `readSession` needs: the same secret and cookie name `cookieSession` was given. */
+export interface ReadSessionOpts {
+  secret: string;
+  cookieName?: string;
+}
+
+/**
+ * Read the verified session `cookieSession` wrote, from anywhere that has the
+ * request: `src/middleware.ts`, a page or layout loader, an action, an API
+ * route. Returns the session data, or `null` when there is no session cookie
+ * or it does not verify (forged, tampered with, unsigned, signed under another
+ * secret, oversized).
+ *
+ * Pass the same options object you give `cookieSession`, so the secret and the
+ * cookie name cannot drift apart. `request` may be absent so a `static` page's
+ * loader, which runs at build time with no request, reads as signed out.
+ *
+ * A loader that calls this reads `ctx.request`, which makes that render
+ * private: it is sent with `Cache-Control: private, no-store` and never stored
+ * in the ISR cache, so one visitor's session cannot be served to another.
+ *
+ * @example
+ * ```ts
+ * // src/middleware.ts
+ * import { readSession, type MiddlewareContext } from '@celsian/vura-core';
+ * import { session } from './session.js';
+ *
+ * export const config = { matcher: ['/account/:path*'] };
+ * export default function middleware(ctx: MiddlewareContext) {
+ *   if (!readSession(ctx.request, session)) return ctx.redirect('/login');
+ * }
+ * ```
+ */
+export function readSession(
+  request: { headers: HeadersLike } | null | undefined,
+  opts: ReadSessionOpts,
+): SessionData | null {
+  assertSecret('readSession', opts.secret);
+  if (!request) return null;
+  const cookies = parseCookieHeader(readCookieFromHeaders(request.headers));
+  return verifySessionCookie(opts.secret, cookies[opts.cookieName ?? DEFAULT_COOKIE_NAME]);
+}
 
 // ─── cookieSession ─────────────────────────────────────────────────────────
 
@@ -85,14 +160,14 @@ const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
  * ```ts
  * app.addHook('onRequest', cookieSession({ secret: process.env.SESSION_SECRET! }));
  *
- * app.post('/login', (req: any, reply) => {
- *   req.session.user = 'kirby';
+ * app.post('/login', (req, reply) => {
+ *   (req.session as SessionData).user = 'kirby';
  *   return reply.json({ ok: true });  // Set-Cookie emitted automatically
  * });
  *
  * // Plain-object return also works:
- * app.get('/status', (req: any) => {
- *   req.session.visited = true;
+ * app.get('/status', (req) => {
+ *   (req.session as SessionData).visited = true;
  *   return { ok: true };  // Set-Cookie emitted automatically
  * });
  * ```
@@ -107,67 +182,27 @@ const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
  * No expiry by default — valid until secret rotation. Pass `cookie.maxAge` for expiry.
  * Keep session data small (< 4 KB total).
  */
-export function cookieSession(opts: CookieSessionOpts): (req: any, reply: any) => void {
+export function cookieSession(opts: CookieSessionOpts): (req: SessionRequest, reply: SessionReply) => void {
   const { secret, cookieName = DEFAULT_COOKIE_NAME } = opts;
-
-  if (secret.length < MIN_SECRET_LEN) {
-    throw new Error(
-      `[vura cookieSession] secret must be at least ${MIN_SECRET_LEN} characters ` +
-      `(got ${secret.length}). Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`,
-    );
-  }
+  assertSecret('cookieSession', secret);
 
   const cookieOpts: CookieOptions = { httpOnly: true, sameSite: 'lax', path: '/', ...opts.cookie };
 
-  return function cookieSessionHook(req: any, reply: any): void {
+  return function cookieSessionHook(req: SessionRequest, reply: SessionReply): void {
     // ── Parse incoming session cookie ─────────────────────────────────────
-    const cookieHeader: string =
-      typeof req.headers?.get === 'function'
-        ? (req.headers.get('cookie') ?? '')
-        : (req.headers?.cookie ?? '');
+    // A missing, forged or tampered cookie is a fresh session, never an error.
+    const cookies = parseCookieHeader(readCookieFromHeaders(req.headers));
+    const verified = verifySessionCookie(secret, cookies[cookieName]);
+    const data: SessionData = verified ?? Object.create(null);
+    const originalJson = verified ? JSON.stringify(verified) : '{}';
 
-    const cookies = parseCookieHeader(cookieHeader);
-    const raw: string | undefined = cookies[cookieName];
-
-    let data: Record<string, unknown> = Object.create(null);
-    let originalJson = '{}';
-
-    if (raw) {
-      const dotIdx = raw.lastIndexOf('.');
-      if (dotIdx !== -1) {
-        const payload = raw.slice(0, dotIdx);
-        const sig = raw.slice(dotIdx + 1);
-        const valid = verifyPayload(secret, payload, sig);
-        if (valid) {
-          try {
-            const parsed = JSON.parse(decodePayload(payload));
-            // Prototype safety: null-prototype copy, strip poisoning keys on read
-            data = Object.create(null);
-            for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-              if (!PROTO_KEYS.has(k)) data[k] = v;
-            }
-            originalJson = JSON.stringify(data);
-          } catch {
-            // A signed cookie whose body is not JSON is an empty session.
-            data = Object.create(null);
-          }
-        }
-        // Invalid sig → fresh session (tamper/splice resistance)
-      }
-      // No dot → malformed → fresh session
-    }
-
-    (req as any).session = data;
+    req.session = data;
 
     // ── Synchronous commit helper ─────────────────────────────────────────
     // Computes the serialized Set-Cookie value iff session changed vs snapshot.
     // Strips prototype-poisoning keys before signing (write-side safety).
     function computeSetCookie(): string | undefined {
-      const safe: Record<string, unknown> = Object.create(null);
-      for (const [k, v] of Object.entries(data)) {
-        if (!PROTO_KEYS.has(k)) safe[k] = v;
-      }
-      const current = JSON.stringify(safe);
+      const current = JSON.stringify(copySessionData(data));
       if (current === originalJson) return undefined; // unchanged — no Set-Cookie
 
       const encodedPayload = encodePayload(current);
@@ -202,8 +237,7 @@ export function cookieSession(opts: CookieSessionOpts): (req: any, reply: any) =
     // hand-rolled reply from outside Vura: losing the plain-object commit path
     // is bad, and taking down every request in the app's authorization hook is
     // worse.
-    const innerHeaders: Record<string, string> | undefined =
-      reply.headers && typeof reply.headers === 'object' ? reply.headers : undefined;
+    const innerHeaders = reply.headers && typeof reply.headers === 'object' ? reply.headers : undefined;
 
     if (innerHeaders) installHeaderProxy(innerHeaders);
 

@@ -25,6 +25,7 @@
  * quietly acquire a Node dependency the other cannot run.
  */
 
+import type { PluginBuild } from 'esbuild';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
@@ -206,7 +207,7 @@ export async function bundlePagesModule(options: {
     // exports createRequestHandler and createCloudflareHandler.
     plugins: [{
       name: 'vura-core-pages-shim',
-      setup(build: any) {
+      setup(build: PluginBuild) {
         build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
           path: join(corePackageDir, `jsx-runtime.${ext('jsx-runtime')}`),
         }));

@@ -306,7 +306,17 @@ describe('A1.4 success metric', () => {
     //   VURA_ACCESS_LOG once at start and writes one getLogger() line per
     //   request on the response's close, without the query string, keeping a
     //   plain client x-request-id. Measured: actual 11955, ceiling 12010.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12010);
+    // Verified sessions for pages (2026-12-06): +88. auth.ts adds
+    //   readSession; signed-cookie.ts holds the one session verify path
+    //   (verifySessionCookie, copySessionData) and the header reader both
+    //   cookieSession and readSession use. Measured: actual 12001, ceiling
+    //   12050.
+    //   The same branch moves the generated entries' validateRequest into
+    //   core as VALIDATE_REQUEST_SOURCE (+47 here, the same lines leave
+    //   build.ts and both adapters).
+    // candidate/vura-round3 (2026-12-06): the access log and verified sessions
+    //   together. Measured: actual 12090, ceiling 12150.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12150);
 
   });
 });
