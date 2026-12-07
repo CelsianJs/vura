@@ -103,7 +103,7 @@ That is the default scaffold plus a task route and a `server` page. Function rou
 List all task routes in the project.
 
 ```sh
-vura tasks list
+vura tasks list [--json]
 ```
 
 **Expected output:**
@@ -113,6 +113,17 @@ vura tasks list
 
     cleanup  (cron: 0 3 * * *)
     notify
+```
+
+`--json` prints only JSON, so it can be piped:
+
+```json
+{
+  "tasks": [
+    { "name": "cleanup", "urlPattern": "/api/cleanup", "filePath": "src/api/cleanup.ts", "schedule": "0 3 * * *" },
+    { "name": "notify", "urlPattern": "/api/notify", "filePath": "src/api/notify.ts", "schedule": null }
+  ]
+}
 ```
 
 Runs against the source files; does not require a running server.
@@ -300,6 +311,7 @@ That is the `.mcp.json` format Claude Code and Cursor read. With the Claude Code
 | `vura_manifest` | `vura manifest --json` | Pages with their modes, API routes with methods and compute class, layouts, middleware, tasks |
 | `vura_routes_inspect` | `vura routes inspect --json` | Where each route runs and why |
 | `vura_runtime_advise` | `vura runtime advise --json` | Placement recommendations |
+| `vura_tasks_list` | `vura tasks list --json` | Task routes with their files and cron schedules |
 | `vura_build` | `vura build` | The build output, marked as an error when the build fails |
 | `vura_help` | `vura <command> --help` | Usage and flags for one command (`command` argument), or all commands |
 
@@ -330,10 +342,10 @@ With no flags, `vura login` prompts interactively for an email and password (mas
 Thin wrappers over the Vura Platform's team and project APIs. Every subcommand resolves the auth token the same way `vura deploy` does (`--token` > `VURA_TOKEN` > `~/.vura/credentials`), says on stderr which of those it used and which API it calls (`Using the token from VURA_TOKEN with https://api.vura.io`), and prints `run vura login` on a `401`.
 
 ```sh
-vura teams list
+vura teams list [--json]
 vura teams create <name> [--slug <slug>]
 
-vura projects list [--team <id-or-slug>]
+vura projects list [--team <id-or-slug>] [--json]
 vura projects create <name> [--team <id-or-slug>]
 ```
 
@@ -341,6 +353,7 @@ vura projects create <name> [--team <id-or-slug>]
 |---|---|
 | `--slug <slug>` | `teams create` only: URL slug for the new team. |
 | `--team <id-or-slug>` | `projects` only: the team to work in. |
+| `--json` | `list` only: print only JSON on stdout, `{ "teams": [...] }` or `{ "team": {...}, "projects": [...] }`. The token line stays on stderr. |
 | `--token <token>` | API token (else `VURA_TOKEN`, else the one `vura login` saved). |
 | `--api-url <url>` | API base URL (else `VURA_API_URL`, else `https://api.vura.io`). |
 

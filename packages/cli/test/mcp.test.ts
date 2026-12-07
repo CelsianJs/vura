@@ -25,6 +25,7 @@ const files: Record<string, string> = {
   'src/pages/index.tsx': "export const page = { mode: 'static' };\nexport default function Home() { return null; }\n",
   'src/pages/blog/[slug].tsx': "export const page = { mode: 'server' };\nexport default function Post() { return null; }\n",
   'src/api/hello.ts': "export const route = { compute: { class: 'function' } };\nexport function GET() { return { ok: true }; }\n",
+  'src/api/digest.ts': "export const route = { kind: 'task' };\nexport const schedule = '0 * * * *';\nexport async function POST() { return { sent: 0 }; }\n",
 };
 for (const [file, content] of Object.entries(files)) {
   mkdirSync(join(root, file, '..'), { recursive: true });
@@ -57,6 +58,7 @@ const requests: unknown[] = [
   { jsonrpc: '2.0', id: 11, method: 'resources/list' },
   { jsonrpc: '2.0', id: 12, method: 'ping' },
   { id: 13, method: 'ping' },
+  { jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'vura_tasks_list', arguments: {} } },
 ];
 
 beforeAll(async () => {
@@ -87,7 +89,7 @@ describe('vura mcp', () => {
     expect(exitCode).toBe(0);
     for (const line of stdoutLines) expect(JSON.parse(line).jsonrpc).toBe('2.0');
     // One answer per request with an id, none for the notification, one parse error.
-    expect(responses.map((r) => r.id).sort((a, b) => Number(a) - Number(b))).toEqual([null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(responses.map((r) => r.id).sort((a, b) => Number(a) - Number(b))).toEqual([null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     expect(responses.find((r) => r.id === null)!.error!.code).toBe(-32700);
   });
 
@@ -115,6 +117,7 @@ describe('vura mcp', () => {
       [3, ['manifest', '--json']],
       [4, ['routes', 'inspect', '--json']],
       [5, ['runtime', 'advise', '--json']],
+      [14, ['tasks', 'list', '--json']],
     ];
     for (const [id, args] of cases) {
       const { result } = byId(id);

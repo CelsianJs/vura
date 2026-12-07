@@ -113,6 +113,22 @@ describe('CLI teams command', () => {
     expect(logs.join('\n')).toMatch(/Acme/);
   });
 
+  it('prints only JSON on stdout with list --json', async () => {
+    const teams = [{ id: 't1', name: 'Acme', slug: 'acme', role: 'owner', plan: 'free' }];
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, { data: teams })));
+    const logs: string[] = [];
+    const restore = withSilencedConsole();
+    const logSpy = vi.spyOn(console, 'log').mockImplementation((...args) => { logs.push(args.join(' ')); });
+    try {
+      await teamsCommand(['list', '--json']);
+    } finally {
+      restore();
+      logSpy.mockRestore();
+    }
+    expect(process.exitCode).toBeFalsy();
+    expect(JSON.parse(logs.join('\n'))).toEqual({ teams });
+  });
+
   it('creates a team, deriving the slug from the name', async () => {
     const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
       expect(String(url)).toBe('https://api.test/v1/teams');

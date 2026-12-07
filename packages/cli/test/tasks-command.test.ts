@@ -131,6 +131,17 @@ describe('vura tasks list', () => {
     expect(reportLine).toBeDefined();
     expect(reportLine).not.toContain('cron:');
   }, 15000);
+
+  it('prints only JSON with --json: name, URL pattern, file and schedule', async () => {
+    const out = await captureStdout(() => tasksCommand(['list', '--json'], fixtureRoot));
+    const { tasks } = JSON.parse(out) as { tasks: Array<Record<string, unknown>> };
+    const byName = Object.fromEntries(tasks.map((task) => [task.name, task]));
+    expect(Object.keys(byName).sort()).toEqual(['digest', 'report']);
+    expect(byName.digest).toMatchObject({ urlPattern: '/api/digest', schedule: '0 * * * *' });
+    expect(byName.digest!.filePath).toMatch(/src[\\/]api[\\/]digest\.ts$/);
+    expect(byName.report).toMatchObject({ urlPattern: '/api/report', schedule: null });
+    expect(process.exitCode).toBeUndefined();
+  }, 15000);
 });
 
 // ─── vura tasks run ──────────────────────────────────────────────────────────
