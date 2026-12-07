@@ -12,11 +12,11 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkBodyLimit, checkPublicCacheControl, checkSecurityConfig, type ThenConfig } from '@celsian/vura-core/build';
+import { checkBodyLimit, checkPublicCacheControl, checkSecurityConfig, type VuraConfig } from '@celsian/vura-core/build';
 
 const CONFIG_FILES = ['vura.config.js', 'vura.config.mjs', 'vura.config.ts'];
 
-export async function loadConfig(projectRoot: string): Promise<ThenConfig> {
+export async function loadConfig(projectRoot: string): Promise<VuraConfig> {
   const root = resolve(projectRoot);
 
   for (const filename of CONFIG_FILES) {
@@ -52,9 +52,9 @@ export async function loadConfig(projectRoot: string): Promise<ThenConfig> {
   return { root };
 }
 
-function normalizeConfig(raw: unknown): Partial<ThenConfig> {
+function normalizeConfig(raw: unknown): Partial<VuraConfig> {
   if (!raw || typeof raw !== 'object') return {};
-  const config = raw as Partial<ThenConfig>;
+  const config = raw as Partial<VuraConfig>;
   checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit');
   checkSecurityConfig(config.security, 'vura.config security');
   checkPublicCacheControl(config.static?.publicCacheControl, 'vura.config static.publicCacheControl');

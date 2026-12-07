@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { build } from '../src/build.js';
 import type { RouteManifest } from '../src/manifest.js';
-import type { ThenConfig } from '../src/config.js';
+import type { VuraConfig } from '../src/config.js';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -94,7 +94,7 @@ export async function POST(job: any) {
     timestamp: new Date().toISOString(),
   };
 
-  await build(manifest, {} as ThenConfig, projectRoot);
+  await build(manifest, {} as VuraConfig, projectRoot);
 
   const entryPath = join(projectRoot, 'dist', 'functions', 'task_api_tasks_flow', 'index.js');
   expect(existsSync(entryPath)).toBe(true);

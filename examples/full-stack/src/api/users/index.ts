@@ -1,7 +1,7 @@
 /**
  * /api/users — Serverless CRUD
  */
-import type { ThenRequest, ThenReply } from '@celsian/vura-core';
+import type { VuraRequest, VuraReply } from '@celsian/vura-core';
 
 export const route = { kind: 'serverless' as const };
 
@@ -11,11 +11,11 @@ const users = [
   { id: 3, name: 'Charlie', role: 'user' },
 ];
 
-export function GET(_req: ThenRequest, reply: ThenReply) {
+export function GET(_req: VuraRequest, reply: VuraReply) {
   return reply.json({ users });
 }
 
-export function POST(req: ThenRequest, reply: ThenReply) {
+export function POST(req: VuraRequest, reply: VuraReply) {
   const body = req.parsedBody as { name: string; role?: string };
   if (!body?.name) {
     return reply.status(400).json({ error: 'Name is required' });

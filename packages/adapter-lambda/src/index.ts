@@ -30,7 +30,7 @@ import {
   VALIDATE_REQUEST_SOURCE,
   HASHED_CLIENT_BUNDLE,
 } from '@celsian/vura-core';
-import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
+import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { ApiRoute, HttpMethod, PageRoute } from '@celsian/vura-core';
 
 
@@ -959,7 +959,7 @@ async function handleEvent(event) {
  * });
  * ```
  */
-export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
+export function lambdaAdapter(options: LambdaAdapterOptions = {}): VuraAdapter {
   const region = options.region ?? 'us-east-1';
   const memory = options.memory ?? 256;
   const timeout = options.timeout ?? 30;

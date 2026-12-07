@@ -18,7 +18,7 @@
  *   // In handler: req.parsedBody is the validated+typed body ({ name: string; email: string })
  */
 
-import type { ThenRequest, ThenReply } from './handler.js';
+import type { VuraRequest, VuraReply } from './handler.js';
 
 // ─── Types ───
 
@@ -137,7 +137,7 @@ export function defineSchema<
 
 /**
  * The request fields validation reads, and replaces with the schema's output
- * on success. A `CelsianRequest` (or `ThenRequest`) is one; so is the plain
+ * on success. A `CelsianRequest` (or `VuraRequest`) is one; so is the plain
  * object a task payload is validated through.
  */
 export interface ValidatableRequest {
@@ -221,18 +221,18 @@ export function withValidation<
 >(
   schema: RouteSchema<TBody, TQuery, TParams>,
   handler: (
-    req: ThenRequest & { validated: ValidatedData<TBody, TQuery, TParams> },
-    reply: ThenReply,
+    req: VuraRequest & { validated: ValidatedData<TBody, TQuery, TParams> },
+    reply: VuraReply,
   ) => unknown | Promise<unknown>,
-): (req: ThenRequest, reply: ThenReply) => unknown | Promise<unknown> {
-  return (req: ThenRequest, reply: ThenReply) => {
+): (req: VuraRequest, reply: VuraReply) => unknown | Promise<unknown> {
+  return (req: VuraRequest, reply: VuraReply) => {
     const result = validate(req, schema);
     if (!result.success) {
       return reply.status(400).json(formatValidationResponse(result.errors!));
     }
 
     // Attach validated data to request
-    const validatedReq = req as ThenRequest & {
+    const validatedReq = req as VuraRequest & {
       validated: ValidatedData<TBody, TQuery, TParams>;
     };
     validatedReq.validated = result.data!;

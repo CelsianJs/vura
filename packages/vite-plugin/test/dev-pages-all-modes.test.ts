@@ -7,7 +7,7 @@
  * only runnable from the built output. See the fixture `pages-app/` which
  * mirrors the real shape: static + client pages, serverless + hot API routes.
  *
- * Boots a REAL Vite dev server with thenPlugin on an ephemeral port against
+ * Boots a REAL Vite dev server with vuraPlugin on an ephemeral port against
  * the in-repo fixture (in-repo so `what-framework` resolves via node_modules
  * hoisting — a tmpdir root could not resolve it), then asserts each surface.
  *
@@ -19,7 +19,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createServer as createViteServer, type ViteDevServer } from 'vite';
-import { thenPlugin } from '../src/index.js';
+import { vuraPlugin } from '../src/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, 'fixtures', 'pages-app');
@@ -33,7 +33,7 @@ beforeAll(async () => {
     configFile: false,
     logLevel: 'silent',
     server: { port: 0, host: '127.0.0.1' },
-    plugins: [thenPlugin({ root })],
+    plugins: [vuraPlugin({ root })],
   });
   await server.listen();
   const addr = server.httpServer!.address() as { port: number };

@@ -37,7 +37,7 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep 
 import { exec, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { homedir, tmpdir } from 'node:os';
-import type { ThenAdapter, AdapterBuildContext } from '@celsian/vura-core';
+import type { VuraAdapter, AdapterBuildContext } from '@celsian/vura-core';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -114,7 +114,7 @@ export interface DeployToVuraResult {
 /**
  * Create a Vura adapter for Vura.io deployment.
  */
-export function vuraAdapter(options: VuraAdapterOptions = {}): ThenAdapter {
+export function vuraAdapter(options: VuraAdapterOptions = {}): VuraAdapter {
   return {
     name: 'vura',
 

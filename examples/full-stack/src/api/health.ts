@@ -2,14 +2,14 @@
  * GET /api/health — Hot route (persistent server)
  * Tracks uptime — impossible with serverless.
  */
-import type { ThenRequest, ThenReply } from '@celsian/vura-core';
+import type { VuraRequest, VuraReply } from '@celsian/vura-core';
 
 export const route = { kind: 'hot' as const };
 
 const startedAt = Date.now();
 let requestCount = 0;
 
-export function GET(_req: ThenRequest, reply: ThenReply) {
+export function GET(_req: VuraRequest, reply: VuraReply) {
   requestCount++;
   return reply.json({
     status: 'ok',

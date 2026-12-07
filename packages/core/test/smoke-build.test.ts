@@ -11,7 +11,7 @@ import { build } from '../src/build.js';
 import { listeningPort } from './listening-port.js';
 import { buildManifest } from '../src/manifest.js';
 import type { RouteManifest, PageRoute } from '../src/manifest.js';
-import type { ThenConfig } from '../src/config.js';
+import type { VuraConfig } from '../src/config.js';
 import {
   mkdtempSync,
   mkdirSync,
@@ -206,7 +206,7 @@ describe('smoke-build: end-to-end build pipeline', () => {
       timestamp: new Date().toISOString(),
     };
 
-    const config: ThenConfig = {};
+    const config: VuraConfig = {};
 
     buildResult = await build(manifest, config, projectRoot);
     serverCode = readFileSync(buildResult.serverEntry, 'utf-8');

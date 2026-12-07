@@ -7,7 +7,7 @@
  * ones (VALIDATION_ERROR, NOT_FOUND, INTERNAL_ERROR, ...); any string works.
  */
 
-import type { ThenReply } from './handler.js';
+import type { VuraReply } from './handler.js';
 import type { Logger } from './logger.js';
 import { escapeHtml } from './document.js';
 
@@ -228,10 +228,10 @@ export function formatErrorResponse(
 }
 
 /**
- * Send an error response through ThenReply.
+ * Send an error response through VuraReply.
  */
 export function sendErrorResponse(
-  reply: ThenReply,
+  reply: VuraReply,
   error: Error,
   mode?: ErrorMode,
 ): unknown {

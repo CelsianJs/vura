@@ -36,7 +36,7 @@ import {
   HOOK_HELPERS_SOURCE,
   VALIDATE_REQUEST_SOURCE,
 } from '@celsian/vura-core';
-import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
+import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { RouteManifest, ApiRoute, PageRoute } from '@celsian/vura-core';
 
 
@@ -598,7 +598,7 @@ export function createWorkerHandler(app: CelsianApp, options: { security?: Secur
  * });
  * ```
  */
-export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapter {
+export function cloudflareAdapter(options: CloudflareAdapterOptions): VuraAdapter {
   return {
     name: 'cloudflare',
 

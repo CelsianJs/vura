@@ -1,40 +1,39 @@
 /**
- * Vura compat — ThenRequest/ThenReply aliases for CelsianRequest/CelsianReply.
- *
- * The compat shim bridges the old Vura handler contract (ThenRequest) to the
- * Celsian request object. The three deltas:
- *   1. req.body  → always aliases parsedBody (undefined when no parsed body,
- *      e.g. GET requests). The raw stream remains available via req.bodyUsed /
- *      req.clone() — handlers needing the raw stream should use celsian's native
- *      API directly.
- *   2. req.headers → CelsianRequest extends Web Request so headers is a Headers
- *      object; index access (req.headers['content-type']) still works via .get()
- *      but plain object access is not needed since Headers supports forEach/get.
- *   3. req.url   → full URL string (unchanged: CelsianRequest extends Request,
- *      req.url is already the full URL).
- *
- * @deprecated ThenRequest/ThenReply — use CelsianRequest/CelsianReply from
- * @celsian/core. Will be removed in vura v0.6.
+ * The request and reply types an API route handler receives. `ThenRequest`,
+ * `ThenReply` and `ThenHandler` are the pre-rename names, kept as deprecated
+ * aliases of the same types.
  */
 
 import type { CelsianRequest, CelsianReply } from '@celsian/core';
 
-/** @deprecated Use CelsianRequest from @celsian/core. Removed in vura v0.6. */
-export type ThenRequest = CelsianRequest & {
+/**
+ * The request an API route handler receives: a `CelsianRequest` whose `body`
+ * is the parsed body (see `applyThenCompat`).
+ */
+export type VuraRequest = CelsianRequest & {
   body?: unknown;
   /** Validated + coerced query (set by celsian when a `schema.query` is declared). */
   parsedQuery?: unknown;
   validated?: { body: unknown; query: unknown; params: unknown };
 };
 
-/** @deprecated Use CelsianReply from @celsian/core. */
-export type ThenReply = CelsianReply;
+/** The reply an API route handler receives. */
+export type VuraReply = CelsianReply;
 
-/** @deprecated */
-export type ThenHandler = (req: ThenRequest, reply: ThenReply) => unknown | Promise<unknown>;
+/** An API route method handler, such as a route module's `GET` export. */
+export type VuraHandler = (req: VuraRequest, reply: VuraReply) => unknown | Promise<unknown>;
+
+/** @deprecated Use `VuraRequest`, the same type. */
+export type ThenRequest = VuraRequest;
+
+/** @deprecated Use `VuraReply`, the same type. */
+export type ThenReply = VuraReply;
+
+/** @deprecated Use `VuraHandler`, the same type. */
+export type ThenHandler = VuraHandler;
 
 /**
- * Patch the ThenRequest body delta onto a CelsianRequest (in place, per request).
+ * Patch the VuraRequest body delta onto a CelsianRequest (in place, per request).
  *
  * CelsianRequest extends Web Request, so `body` is a getter on the Request
  * prototype returning the raw ReadableStream (or null on GET). We shadow it
@@ -42,12 +41,10 @@ export type ThenHandler = (req: ThenRequest, reply: ThenReply) => unknown | Prom
  * defineProperty on the instance always wins over prototype getters in JS
  * property lookup.
  *
- * req.body always aliases parsedBody (undefined when no parsed body, e.g. GET);
- * the raw stream remains available via req.bodyUsed/req.clone() — handlers
- * needing the raw stream should use celsian's native API.
+ * req.body always aliases parsedBody (undefined when no parsed body, e.g. GET).
  */
-export function applyThenCompat(req: CelsianRequest): ThenRequest {
-  const r = req as ThenRequest;
+export function applyThenCompat(req: CelsianRequest): VuraRequest {
+  const r = req as VuraRequest;
   // Unconditional install — covers GET (body=null), POST with body, and any
   // re-patched request. configurable:true keeps the shim idempotent on retries.
   Object.defineProperty(r, 'body', {

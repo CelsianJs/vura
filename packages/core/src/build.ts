@@ -29,7 +29,7 @@ import { existsSync } from 'node:fs';
 import { join, dirname, extname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RouteManifest, ApiRoute, PageRoute } from './manifest.js';
-import { checkBodyLimit, checkPublicCacheControl, type ThenConfig, type AdapterBuildContext } from './config.js';
+import { checkBodyLimit, checkPublicCacheControl, type VuraConfig, type AdapterBuildContext } from './config.js';
 import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
@@ -663,7 +663,7 @@ export interface BuildResult {
  */
 export async function build(
   manifest: RouteManifest,
-  config: ThenConfig,
+  config: VuraConfig,
   projectRoot: string,
 ): Promise<BuildResult> {
   // Refuse invalid/unsupported artifacts before mkdir, writes, source bundling,
@@ -720,7 +720,7 @@ export async function build(
   // 1. Generate server entry (with global hooks detection)
   const globalHooksFile = findGlobalHooksFile(projectRoot);
   if (globalHooksFile) {
-    console.log(`  [then] Global hooks file found: ${globalHooksFile}`);
+    console.log(`  [vura] Global hooks file found: ${globalHooksFile}`);
   }
   const serverEntryCode = generateServerEntry(manifest, projectRoot, globalHooksFile, config.cache, config.api?.bodyLimit, config.security, config.static?.publicCacheControl);
   // Write thin source for inspection, then esbuild-bundle it into entry.js

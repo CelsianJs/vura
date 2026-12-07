@@ -16,4 +16,4 @@ export { vuraBrowserResolvePlugin } from './runtime-shim.js';
 export { renderStaticPages, layoutExportsLoader, generateClientPageEntry } from './static-render.js';
 export { vuraActionsStubPlugin } from './actions-build.js';
 
-export type { ThenConfig } from './config.js';
+export type { VuraConfig, ThenConfig } from './config.js';
