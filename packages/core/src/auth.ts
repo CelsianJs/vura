@@ -1,4 +1,4 @@
-// @celsian/vura-core — Auth helpers: onRequest hook factory for signed cookie sessions (A2.7)
+// @celsian/vura-core — Auth helpers: onRequest hook factory for signed cookie sessions
 //
 // This module has no Node built-ins, and neither has anything it pulls in;
 // that is a requirement rather than an accident. `cookieSession` is on the
@@ -18,18 +18,17 @@
 // Persistence mechanism — dual seam (synchronous HMAC, see ./signed-cookie.ts):
 //
 //   SEAM 1 — Proxy on reply.headers (covers celsian's auto-serialize plain-object/string paths):
-//     app.ts:856-868 builds the response by spreading reply.headers:
+//     Celsian's app builds the response for a returned value by spreading reply.headers:
 //       { "content-type": ..., ...reply.headers }
 //     We override reply.headers to return a Proxy of the underlying headers dict.
 //     The Proxy's ownKeys/getOwnPropertyDescriptor/get traps inject 'set-cookie' iff
 //     session changed vs the onRequest snapshot — computed synchronously via signPayload.
-//     Refs: app.ts:856-868 (auto-serialize spread), reply.ts:48-50 (reply.headers getter)
 //
 //   SEAM 2 — Synchronous method wrapping (covers reply.json / reply.html / reply.send):
-//     reply.ts:70-116 spreads the closure-private `headers` variable directly (not reply.headers),
-//     so the Proxy above is bypassed. We wrap the three methods to call reply.header('set-cookie')
-//     before delegating, writing the cookie into the inner headers dict so it lands in the spread.
-//     Refs: reply.ts:70-116 (send/html/json), reply.ts:64-67 (reply.header writes inner dict)
+//     Celsian's reply.send/html/json spread the reply's closure-private headers object
+//     directly (not reply.headers), so the Proxy above is bypassed. We wrap the three
+//     methods to call reply.header('set-cookie') before delegating; reply.header writes
+//     that inner dict, so the cookie lands in the spread.
 //
 //   Covered paths: plain-object return, string return, reply.json, reply.html, reply.send.
 //   Node's Celsian >=0.6.6 also merges reply headers into a raw Response return,
@@ -221,13 +220,13 @@ export function cookieSession(opts: CookieSessionOpts): (req: SessionRequest, re
     }
 
     // ── SEAM 1: Proxy on reply.headers ────────────────────────────────────
-    // Covers the auto-serialize plain-object/string return path (app.ts:856-868)
+    // Covers Celsian's auto-serialize plain-object/string return path,
     // which spreads reply.headers to build the Response. The Proxy injects
     // 'set-cookie' into ownKeys/get only when the session has changed, so
     // unchanged sessions emit no header.
     //
     // Override the reply.headers instance property so it returns the Proxy
-    // instead of the inner closure dict (reply.ts:48-50).
+    // instead of the inner closure dict Celsian's reply.headers getter returns.
     //
     // A reply without a `headers` record gets seam 2 only. Vura's own three
     // generated entries (Cloudflare, Lambda, core's dist/functions/) all expose
@@ -288,8 +287,8 @@ export function cookieSession(opts: CookieSessionOpts): (req: SessionRequest, re
     }
 
     // ── SEAM 2: Synchronous method wrapping ───────────────────────────────
-    // reply.json/html/send spread the closure-private `headers` variable directly
-    // (reply.ts:70-116), bypassing reply.headers and the Proxy above. We wrap each
+    // reply.json/html/send spread the closure-private `headers` variable
+    // directly, bypassing reply.headers and the Proxy above. We wrap each
     // method to call reply.header('set-cookie', ...) before delegating, so the
     // cookie value lands in the inner headers dict before the spread fires.
     // Signing is synchronous on every runtime (see ./signed-cookie.ts), so the

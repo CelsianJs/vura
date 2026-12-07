@@ -653,17 +653,24 @@ export function readPageConfig(source: string): StaticConfigObject {
   return parsed.value;
 }
 
+export type RouteMethod = (typeof HTTP_METHODS)[number];
+
+/** The HTTP method and `websocket` handlers a route exports; `code` is `source` through maskNonCode. */
+export function readRouteExports(
+  source: string,
+  code = maskNonCode(source),
+): { methods: RouteMethod[]; hasWebsocket: boolean } {
+  const methods = HTTP_METHODS.filter((method) => new RegExp(
+    `export\\s+(?:async\\s+)?(?:function\\s+${method}|const\\s+${method}\\s*=)`,
+  ).test(code));
+  // `\b`: a `websocketHelper` export is not a handler.
+  const hasWebsocket = /export\s+(?:async\s+)?(?:function\s+websocket\b|const\s+websocket\s*=)/.test(code);
+  return { methods, hasWebsocket };
+}
+
 export function scanRoute(source: string, _fileType: string): ScanResult {
   const code = maskNonCode(source);
-  const methods: string[] = [];
-  for (const method of HTTP_METHODS) {
-    const pattern = new RegExp(
-      `export\\s+(?:async\\s+)?(?:function\\s+${method}|const\\s+${method}\\s*=)`,
-    );
-    if (pattern.test(code)) methods.push(method);
-  }
-
-  const hasWebsocket = /export\s+(?:async\s+)?(?:function\s+websocket\b|const\s+websocket\s*=)/.test(code);
+  const { methods, hasWebsocket } = readRouteExports(source, code);
   const hasRouteConfig = exportAssignmentIndex(source, 'route') !== null || exportAssignmentIndex(source, 'kind') !== null;
   const route = methods.length > 0 || hasWebsocket || hasRouteConfig
     ? readRouteConfig(source)

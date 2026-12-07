@@ -1,12 +1,11 @@
 /**
- * Route Matching — shared pattern matching for dev server and vite plugin.
+ * Route matching for API and page routes, shared by the production server,
+ * `vura dev`, the Vite plugin and the adapters' page lookup, so all of them
+ * pick the same route.
  *
  * Compiles URL patterns (e.g. /api/users/:id) into regexes and matches
  * incoming requests against them. Handles :params, * wildcards, and
  * proper escaping of regex-special characters.
- *
- * Supports both API routes and page routes to avoid duplication
- * across dev.ts, vite-plugin, and build.ts.
  */
 
 import type { ApiRoute, PageRoute } from './manifest.js';

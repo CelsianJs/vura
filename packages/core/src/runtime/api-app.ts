@@ -1,5 +1,5 @@
 /**
- * Vura runtime — CelsianApp-backed API application factory (A1.3).
+ * Vura runtime — CelsianApp-backed API application factory.
  *
  * Creates a CelsianApp from a Vura route manifest, wiring up:
  *   - Per-method handlers with the ThenRequest compat shim
@@ -114,9 +114,8 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
 
 
   // ─── Global hooks ───
-  // addHook lifecycle names verified against celsian/packages/core/src/types.ts
-  // lines 26-34: onRequest, preParsing, preValidation, preHandler,
-  // preSerialization, onSend, onResponse, onError — all valid.
+  // Celsian's addHook lifecycle names: onRequest, preParsing, preValidation,
+  // preHandler, preSerialization, onSend, onResponse, onError.
 
   const onResponseHooks = (opts.globalHooks?.onResponse ?? []) as Array<
     (
@@ -227,8 +226,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
   // The success path. Celsian's own onResponse stage supplies the completed
   // lifecycle; the third argument is synthesized because Celsian's hooks take
   // only (req, reply). reply.statusCode is the value set by the last
-  // reply.status() call before the response was built (verified in
-  // celsian/packages/core/src/reply.ts lines 41-46).
+  // reply.status() call before the response was built.
   if (onResponseHooks.length > 0) {
     app.addHook('onResponse', (req: CelsianRequest, reply: CelsianReply) =>
       runResponseHooks(req, reply, reply.statusCode ?? 0, false));
@@ -236,7 +234,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
 
   // ─── Route registration ───
   for (const route of opts.routes) {
-    // 'task' routes are not HTTP routes — handled by the task worker (Task 11)
+    // 'task' routes are not HTTP routes — handled by the task worker
     if (route.kind === 'task') continue;
 
     // Optional schema export: `export const schema = { body: ..., querystring: ... }`
@@ -267,8 +265,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
     const webhook = opts.revalidateWebhook;
     app.post('/__vura/revalidate', async (req: CelsianRequest, reply: CelsianReply) => {
       // Guard: require a parsed JSON body — reject plain or missing bodies early.
-      // reply.status(n).json(obj) is the correct celsian chaining API
-      // (verified at celsian/packages/core/src/reply.ts lines 59-61 + json method).
+      // reply.status(n).json(obj) is Celsian's chaining API.
       if (req.parsedBody === undefined) {
         return reply.status(400).json({ error: 'JSON body required' });
       }

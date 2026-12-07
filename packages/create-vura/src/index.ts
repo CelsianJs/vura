@@ -35,8 +35,14 @@ function findPackageJson(startDir: string): string | null {
   }
 }
 
-function findWorkspacePackageVersion(packageName: string, createThenPackageJsonPath: string): string | null {
-  const packagesDir = path.dirname(path.dirname(createThenPackageJsonPath));
+/** create-vura's own package.json path and contents. */
+function ownPackageMetadata(): { packageJsonPath: string | null; packageJson: CreateVuraPackageMetadata | null } {
+  const packageJsonPath = findPackageJson(path.dirname(fileURLToPath(import.meta.url)));
+  return { packageJsonPath, packageJson: packageJsonPath ? readJsonFile<CreateVuraPackageMetadata>(packageJsonPath) : null };
+}
+
+function findWorkspacePackageVersion(packageName: string, ownPackageJsonPath: string): string | null {
+  const packagesDir = path.dirname(path.dirname(ownPackageJsonPath));
   if (path.basename(packagesDir) !== 'packages') return null;
 
   for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
@@ -49,13 +55,11 @@ function findWorkspacePackageVersion(packageName: string, createThenPackageJsonP
 }
 
 function getScaffoldDependencyVersions(): Record<string, string> {
-  const entryDir = path.dirname(fileURLToPath(import.meta.url));
-  const packageJsonPath = findPackageJson(entryDir);
+  const { packageJsonPath, packageJson } = ownPackageMetadata();
   if (!packageJsonPath) {
     throw new Error('Unable to locate create-vura package metadata for scaffold dependency versions');
   }
 
-  const packageJson = readJsonFile<CreateVuraPackageMetadata>(packageJsonPath);
   const ownVersion = packageJson?.version;
   if (!packageJson || !ownVersion) {
     throw new Error(`${packageJsonPath} must define a version for scaffold dependency versions`);
@@ -81,10 +85,8 @@ function getScaffoldDependencyVersions(): Record<string, string> {
  * sample that reads `process.env` compiles in a new app.
  */
 function getScaffoldDevDependencies(): Record<string, string> {
-  const packageJsonPath = findPackageJson(path.dirname(fileURLToPath(import.meta.url)));
-  const devDependencies = packageJsonPath
-    ? readJsonFile<CreateVuraPackageMetadata>(packageJsonPath)?.vuraScaffold?.devDependencies
-    : undefined;
+  const { packageJsonPath, packageJson } = ownPackageMetadata();
+  const devDependencies = packageJson?.vuraScaffold?.devDependencies;
   if (!devDependencies?.typescript || !devDependencies['@types/node']) {
     throw new Error(`${packageJsonPath ?? 'create-vura package.json'} must define vuraScaffold.devDependencies for typescript and @types/node`);
   }

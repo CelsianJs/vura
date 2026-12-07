@@ -116,6 +116,9 @@ export interface VuraCacheConfig {
 // Factory
 // ---------------------------------------------------------------------------
 
+/** The Redis key namespace and the folder under `dir`; one value, so both stores move together. */
+const CACHE_NAMESPACE = 'vura-isr-v2';
+
 /**
  * Build a what-isr cache engine configured for vura.
  *
@@ -136,10 +139,10 @@ export interface VuraCacheConfig {
 export function createVuraCache(config: VuraCacheConfig) {
   // --- store ---
   // what-isr 0.15 calls this option namespace at runtime (its declaration says prefix).
-  const redisOptions = { client: config.redisClient, namespace: 'vura-isr-v2' };
+  const redisOptions = { client: config.redisClient, namespace: CACHE_NAMESPACE };
   const store =
     config.store === 'filesystem'
-      ? createFilesystemStore({ dir: join(config.dir ?? '.vura/cache', 'vura-isr-v2') })
+      ? createFilesystemStore({ dir: join(config.dir ?? '.vura/cache', CACHE_NAMESPACE) })
       : config.store === 'redis'
         ? createRedisStore(redisOptions)
         : createMemoryStore({ max: config.maxEntries ?? 1000 });

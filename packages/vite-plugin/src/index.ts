@@ -2,7 +2,7 @@
  * @celsian/vura-vite-plugin
  *
  * Vite plugin for Vura that:
- * 1. Adds dev middleware for API routes via CelsianApp.handle (A1.3)
+ * 1. Adds dev middleware for API routes via CelsianApp.handle
  * 2. Adds dev middleware for ALL four page modes (static, server, hybrid, client),
  *    matching the production build and the standalone dev server:
  *      - static — SSR'd fresh per request (live reload; zero client JS)
@@ -23,6 +23,8 @@ import {
   matchApiPath,
   compileRoutes,
   wrapDocument,
+  DEFAULT_PAGE_TITLE,
+  CLIENT_PAGE_SHELL,
   clientLayoutPayload,
   layoutExportsLoader,
   escapeHtml,
@@ -705,8 +707,8 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
                 layoutExportsLoader(projectRoot, layoutPath) ? server.ssrLoadModule(`/${layoutPath}`) : undefined,
               ),
             );
-            const html = wrapDocument('<div id="loading">Loading...</div>', {
-              title: pageConfig.title ?? 'Vura App',
+            const html = wrapDocument(CLIENT_PAGE_SHELL, {
+              title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
               meta: pageConfig.meta ?? [],
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(matched.page)],
@@ -781,11 +783,5 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
     },
   };
 }
-
-// All rendering, matching, parsing, and escaping utilities are now imported
-// from @celsian/vura-core — no local copies needed. See:
-//   wrapDocument, escapeHtml — from static-render.ts; render callbacks — from runtime/pages.ts
-//   coreMatchPageRoute (matchPageRoute) — from match.ts
-//   createApiApp, nodeToWebRequest, writeWebResponse — A1.3 celsian API path
 
 export default thenPlugin;

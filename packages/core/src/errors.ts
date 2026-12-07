@@ -1,15 +1,10 @@
 /**
- * Vura Error Handling — Structured error system with dev/prod modes.
+ * Vura error handling: `HttpError` and its factories, development and
+ * production response bodies and error pages, and the process-wide error
+ * reporter (`setGlobalErrorHandler`, `reportError`).
  *
- * Features:
- *   - Structured error codes (like CelsianJS)
- *   - Dev vs production error responses
- *   - Error boundary for page rendering
- *   - Global error handler registration
- *   - Integration with Logger and Hook system
- *
- * Error codes follow the pattern: CATEGORY_SPECIFIC
- *   VALIDATION_ERROR, AUTH_UNAUTHORIZED, ROUTE_NOT_FOUND, etc.
+ * Error codes are upper snake case strings. `ErrorCode` lists the built-in
+ * ones (VALIDATION_ERROR, NOT_FOUND, INTERNAL_ERROR, ...); any string works.
  */
 
 import type { ThenReply } from './handler.js';

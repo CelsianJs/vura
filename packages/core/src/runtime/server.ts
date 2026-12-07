@@ -9,8 +9,8 @@
  *   SIGTERM/SIGINT handlers call process.exit() — in vitest all tests share
  *   one process, so accumulating signal handlers across multiple
  *   startVuraServer() calls would corrupt the process.  Guard: handlers are
- *   only installed when `installSignalHandlers` is true (default: true in
- *   production, false when NODE_ENV === 'test').  Tests that need graceful-
+ *   only installed when `installSignalHandlers` is true (default: true unless
+ *   NODE_ENV === 'test').  Tests that need graceful-
  *   shutdown validation should fork a child process (as server-entry-runtime
  *   tests do) rather than relying on in-process signal delivery.
  */
@@ -64,13 +64,18 @@ import {
 } from '../security-headers.js';
 import { getMimeType } from '../streaming-headers.js';
 
-export function shouldStartInProcessTaskCron(registeredTasks: Array<{ schedule?: string }>, env: { VURA_DISABLE_IN_PROCESS_CRON?: string } = process.env): boolean {
-  return !/^(1|true|yes)$/i.test((env.VURA_DISABLE_IN_PROCESS_CRON ?? '').trim()) && registeredTasks.some((task) => task.schedule);
+/** Whether an on/off env var is on: `1`, `true` or `yes`, in any case. */
+function envFlag(value: string | undefined): boolean {
+  return /^(1|true|yes)$/i.test((value ?? '').trim());
 }
 
-/** Whether `VURA_ACCESS_LOG` asks for the access log (`1`, `true` or `yes`). */
+export function shouldStartInProcessTaskCron(registeredTasks: Array<{ schedule?: string }>, env: { VURA_DISABLE_IN_PROCESS_CRON?: string } = process.env): boolean {
+  return !envFlag(env.VURA_DISABLE_IN_PROCESS_CRON) && registeredTasks.some((task) => task.schedule);
+}
+
+/** Whether `VURA_ACCESS_LOG` asks for the access log. */
 export function accessLogFromEnv(env: { VURA_ACCESS_LOG?: string } = process.env): boolean {
-  return /^(1|true|yes)$/i.test((env.VURA_ACCESS_LOG ?? '').trim());
+  return envFlag(env.VURA_ACCESS_LOG);
 }
 
 /** A client-sent `x-request-id` worth keeping in a log line: short and plain. */
@@ -122,7 +127,7 @@ function resolveStaticRoots(staticDirs: readonly string[], indexOffset = 0): Sta
 
 /**
  * Resolve a static file within `baseDir`, guarded against symlink path
- * traversal (same algorithm as STATIC_FILE_CODE in build.ts).
+ * traversal.
  *
  * Returns the real resolved path and its stats when a file exists and is
  * within bounds, or null otherwise.

@@ -1,9 +1,9 @@
 /**
- * Vura Input Validation — Optional Zod Integration
+ * Vura Input Validation
  *
- * Provides schema-based request validation for route handlers.
- * Uses Zod as a peer dependency — validation works with any Zod-compatible
- * schema, but doesn't require Zod at runtime if no schemas are declared.
+ * Provides schema-based request validation for route handlers. A schema is
+ * any Zod-compatible object (one with `parse` and `safeParse`); Vura does not
+ * depend on Zod, so the app brings its own.
  *
  * Usage:
  *   import { z } from 'zod';

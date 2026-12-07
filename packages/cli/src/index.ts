@@ -1,8 +1,6 @@
 /**
- * Vura CLI
- *
- * Minimal CLI that wires together @celsian/vura-core's build pipeline
- * with project configuration and deployment providers.
+ * The `vura` command: checks the command name and its flags, then loads and
+ * runs that command's module.
  */
 
 import { commandHelp, globalHelp, subcommandProblem, unknownFlag } from './usage.js';

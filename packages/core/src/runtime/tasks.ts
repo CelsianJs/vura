@@ -2,7 +2,7 @@
  * Vura task runner — runTaskOnce, result store, auth helper, cron wiring,
  * and admin route registration.
  *
- * Extracted from server.ts (Task 12) to keep server.ts focused on HTTP/WS
+ * Extracted from server.ts to keep server.ts focused on HTTP/WS
  * plumbing. Zero behaviour change beyond the fixes listed below.
  *
  * Fixes applied here:

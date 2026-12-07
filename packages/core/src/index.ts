@@ -88,6 +88,8 @@ export {
   layoutExportsLoader,
   wrapDocument,
   escapeHtml,
+  DEFAULT_PAGE_TITLE,
+  CLIENT_PAGE_SHELL,
   generateClientPageEntry,
 } from './static-render.js';
 
