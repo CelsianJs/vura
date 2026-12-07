@@ -13,9 +13,10 @@ describe('scanRoute', () => {
     const source = `
       export function GET(req, reply) { return reply.json({}); }
       export async function POST(req, reply) { return reply.json({}); }
+      export function OPTIONS(req, reply) { return reply.status(204).send(); }
     `;
     const result = scanRoute(source, 'ts');
-    expect(result.methods).toEqual(['GET', 'POST']);
+    expect(result.methods).toEqual(['GET', 'POST', 'OPTIONS']);
     expect(result.kind).toBe('serverless');
   });
 

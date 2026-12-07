@@ -187,3 +187,24 @@ A fifth site (params checked before query) was not run: its search string occurs
 Run `pnpm build` first. For the rebuild variants above, give a site
 `"build": true` and a `"tests"` list; the runner then rebuilds before the tests and
 again after restoring the file.
+
+## Independent round 3 review follow-up
+
+The four matched substitutions below now fail in the grader's original
+targeted suites. Each unmodified suite passed on Node 22.23.5. Each source
+file was restored byte for byte after its mutation.
+
+| Substitution | Test that fails |
+|---|---|
+| Remove `OPTIONS` from the API scanner | `compiler/test/scanner.test.ts`, detects HTTP method exports |
+| Let inference overwrite explicit static mode | `core/test/manifest.test.ts`, keeps an explicitly static page with a loader static |
+| Log 400 through 403 at info level | `core/test/logger.test.ts`, logs a warning for HTTP 400, 401, 402 and 403 |
+| Require streaming only when the API config explicitly says false | `contract/test/manifest.test.ts`, derives API streaming for streaming=true and streaming=false |
+
+The fifth substitution changed the default memory capacity from 1,000 to 1
+on the `max` key. What ISR 0.15 declares that key but reads `maxEntries` at
+runtime, so changing `max` alone cannot change eviction. The new configured
+capacity test failed on the reviewed source with three entries retained at
+a capacity of two. After correcting the option, the default capacity test
+failed when the effective default was changed to one and passed when it
+was restored to 1,000. The same test covers disabling storage with zero.

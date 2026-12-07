@@ -124,15 +124,15 @@ describe('Logger', () => {
     expect(end.level).toBe('error');
   });
 
-  it('logs warnings for 4xx responses', () => {
+  it.each([400, 401, 402, 403, 404])('logs a warning for HTTP %i', (status) => {
     const output: string[] = [];
     const logger = createLogger({
       format: 'json',
       write: (s) => output.push(s),
     });
 
-    const ctx = logger.requestStart('GET', '/not-found');
-    logger.requestEnd(ctx, 404);
+    const ctx = logger.requestStart('GET', '/api/items');
+    logger.requestEnd(ctx, status);
 
     const end = JSON.parse(output[1]);
     expect(end.level).toBe('warn');

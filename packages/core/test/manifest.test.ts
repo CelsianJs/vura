@@ -247,6 +247,19 @@ describe('buildManifest', () => {
     expect(manifest.api.map((route) => route.urlPattern)).toEqual(['/api/health']);
   });
 
+  it('keeps an explicitly static page with a loader static', async () => {
+    const root = createManifestFixture();
+    writeFixtureFile(root, 'src/pages/about.tsx', `
+      export const page = { mode: 'static' };
+      export async function loader() { return { title: 'About' }; }
+      export default function About() {}
+    `);
+
+    const { pages } = await buildManifest(root);
+
+    expect(pages).toMatchObject([{ urlPattern: '/about', mode: 'static', hasLoader: true }]);
+  });
+
   it('preserves array tags in page config', async () => {
     const root = createManifestFixture();
     writeFixtureFile(root, 'src/pages/posts.tsx', `
