@@ -36,6 +36,7 @@ process in production. Reference: https://vura.io/reference/page-modes/.
 |---------|--------------|
 | \`npm run dev\` | \`vura dev\` on http://127.0.0.1:3000 (\`npx vura dev --port 4000\` for another port) |
 | \`npm run build\` | \`vura build\`: writes \`dist/\` (server, static pages, browser bundles, \`manifest.json\`) |
+| \`npm run typecheck\` | \`tsc --noEmit\`: type errors, without building. Run it before \`npm run build\`. |
 | \`node dist/server/entry.js\` | Serve the build. Listens on \`PORT\` (default 3000). |
 | \`npx vura routes inspect --json\` | Every route's kind, compute class and memory, read from source without building |
 | \`npx vura manifest\` | The API routes and pages a build would find, with their kinds and modes |

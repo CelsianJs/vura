@@ -51,16 +51,19 @@ pnpm build
 npx create-vura my-app --no-install
 ```
 
-Example scripts:
+The generated scripts:
 
 ```json
 {
   "scripts": {
     "dev": "vura dev",
-    "build": "vura build"
+    "build": "vura build",
+    "typecheck": "tsc --noEmit"
   }
 }
 ```
+
+The scaffold installs `typescript` and `@types/node` as dev dependencies, and its `tsconfig.json` lists `node` in `types`, so code that reads `process.env` type-checks.
 
 The generated project includes managed deployment support. After linking a
 project and building it, `vura deploy` uploads a preview and `vura deploy
