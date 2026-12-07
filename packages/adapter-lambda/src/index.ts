@@ -5,15 +5,11 @@
  * Produces a SAM template, per-function handler files, and samconfig.toml.
  */
 
-import type { PluginBuild } from 'esbuild';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  vuraCoreRuntimeShimContents,
-  serverlessRevalidateStubs,
   pruneStaleOutputs,
   findGlobalHooksFile,
   serverPagesOf,
@@ -27,6 +23,11 @@ import {
   withSecurityHeaders,
   securityHeadersSource,
   HOOK_HELPERS_SOURCE,
+  HEADER_ACCESSORS_SOURCE,
+  adapterCorePackageDir,
+  serverlessRuntimeShimPlugin,
+  NOT_FOUND_HTML,
+  RUN_API_REQUEST_SOURCE,
   QUERY_FROM_URL_SOURCE,
   VALIDATE_REQUEST_SOURCE,
   PARSE_BODY_SOURCE,
@@ -38,47 +39,7 @@ import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/
 import type { ApiRoute, HttpMethod, PageRoute } from '@celsian/vura-core';
 
 
-const require = createRequire(import.meta.url);
-
-function resolveCorePackageDir(): string {
-  try {
-    return dirname(require.resolve('@celsian/vura-core'));
-  } catch {
-    const localCore = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', '@celsian', 'vura-core');
-    return join(localCore, existsSync(join(localCore, 'src')) ? 'src' : 'dist');
-  }
-}
-
-const CORE_PACKAGE_DIR = resolveCorePackageDir();
-
-function coreModuleExt(moduleName: string): string {
-  return existsSync(join(CORE_PACKAGE_DIR, `${moduleName}.ts`)) ? 'ts' : 'js';
-}
-
-function vuraCoreRuntimeShimPlugin() {
-  return {
-    name: 'vura-core-runtime-shim',
-    setup(build: PluginBuild) {
-      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
-        path: join(CORE_PACKAGE_DIR, `jsx-runtime.${coreModuleExt('jsx-runtime')}`),
-      }));
-      build.onResolve({ filter: /^@celsian\/vura-core$/ }, () => ({
-        path: '@celsian/vura-core',
-        namespace: 'vura-core-runtime-shim',
-      }));
-      build.onLoad({ filter: /.*/, namespace: 'vura-core-runtime-shim' }, () => ({
-        loader: 'js',
-        resolveDir: CORE_PACKAGE_DIR,
-        contents: vuraCoreRuntimeShimContents({
-          packageDir: CORE_PACKAGE_DIR,
-          // No Node server inside a Lambda function bundle.
-          includeServerRuntime: false,
-          extra: serverlessRevalidateStubs('Lambda functions'),
-        }),
-      }));
-    },
-  };
-}
+const CORE_PACKAGE_DIR = adapterCorePackageDir(import.meta.url);
 
 // ─── Public Types ───
 
@@ -634,28 +595,15 @@ ${EVENT_CONVERSION_SOURCE}
 
 ${PARSE_BODY_SOURCE}
 
-// req.headers is a plain lowercased object here, while the hot server and
-// core's dist/functions/ entry hand hooks a Headers. Adding non-enumerable
-// .get/.has lets one hooks file (req.headers.get('authorization')) run on every
-// target, and leaves Object.keys, spread, JSON.stringify and
-// req.headers['x-thing'] reads unchanged.
-function withHeaderAccessors(headers) {
-  const read = (name) => {
-    const value = headers[String(name).toLowerCase()];
-    return value === undefined ? null : value;
-  };
-  Object.defineProperties(headers, {
-    get: { value: read, writable: true, configurable: true, enumerable: false },
-    has: { value: (name) => read(name) !== null, writable: true, configurable: true, enumerable: false },
-  });
-  return headers;
-}
+${HEADER_ACCESSORS_SOURCE}
 
 ${VALIDATE_REQUEST_SOURCE}
 
 ${QUERY_FROM_URL_SOURCE}
 
 ${HOOK_HELPERS_SOURCE}
+
+${RUN_API_REQUEST_SOURCE}
 
 const handlers = routeMod;
 const routeHooks = normalizeHooks(routeMod.hooks || routeMod);
@@ -703,64 +651,10 @@ async function handleEvent(event, context) {
     __lambda_context: context,
   };
 
-  let statusCode = 200;
-  const responseHeaders = { 'content-type': 'application/json' };
-  let responseBody = null;
-  // reply.headers is the header record itself, and the response below is
-  // built from reply.headers rather than from this variable, so a hook that
-  // replaces the property is read rather than ignored. cookieSession is why:
-  // it commits a session by putting a Proxy here whose ownKeys/get traps add
-  // set-cookie only when the session changed, which is the one seam that
-  // covers a handler returning a plain object — that path never calls
-  // reply.json. Without the property the hook crashed on a Proxy over undefined
-  // before any handler ran; with it but reading the local, every plain-object
-  // response silently lost its Set-Cookie. Measured in workerd: the Headers
-  // constructor drives ownKeys, getOwnPropertyDescriptor and get on the
-  // Proxy, so the injected header reaches the wire.
-  const reply = {
-    headers: responseHeaders,
-    status(code) { statusCode = code; return reply; },
-    header(name, value) { responseHeaders[name] = value; return reply; },
-    json(data) { responseBody = JSON.stringify(data); return null; },
-    send(data) { responseBody = data; return null; },
-    redirect(url, status) { statusCode = status || 302; responseHeaders.location = url; responseBody = 'Redirecting to ' + url; return null; },
-  };
-
-  const startedAt = performance.now();
-  let result;
-  let hadError = false;
-  try {
-    await runHooks(lifecycleHooks.onRequest, req, reply);
-    // Validation runs after the onRequest hooks and inside the try: a hook's
-    // 401 wins over the route's 400, and onResponse sees a rejected request.
-    if (routeSchema && responseBody === null) {
-      const validationError = validateRequest(req, routeSchema);
-      if (validationError) {
-        statusCode = validationError.statusCode;
-        responseBody = JSON.stringify(validationError.body);
-      }
-    }
-    // A hook that answered (reply.json/send/redirect) short-circuits the
-    // handler, so a denied request never reaches it.
-    if (responseBody === null) result = await handlerFn(req, reply);
-  } catch (err) {
-    hadError = true;
-    // Only an error Vura constructed may choose its own status — see the note
-    // in core's generateFunctionEntry. Brand-keyed rather than an instanceof
-    // check because each bundle inlines its own copy of core.
-    statusCode = err && err[Symbol.for('vura.http-error')] === true && err.statusCode ? err.statusCode : 500;
-    const errorResult = await runOnError(err, req, reply, lifecycleHooks.onError);
-    if (!errorResult.handled && responseBody === null) {
-      responseBody = JSON.stringify({ error: statusCode === 500 ? 'Internal Server Error' : (errorResult.error?.message || 'Request failed') });
-    }
-  } finally {
-    const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-    await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
-  }
-
-  if (result instanceof Response) return responseToResult(result);
-  if (responseBody !== null) return { statusCode, headers: { ...reply.headers }, body: responseBody };
-  if (result && typeof result === 'object') return { statusCode, headers: { ...reply.headers }, body: JSON.stringify(result) };
+  const outcome = await runApiRequest(req, handlerFn, lifecycleHooks, routeSchema, null);
+  if (outcome.result instanceof Response) return responseToResult(outcome.result);
+  if (outcome.body !== null) return { statusCode: outcome.statusCode, headers: { ...outcome.headers }, body: outcome.body };
+  if (outcome.result && typeof outcome.result === 'object') return { statusCode: outcome.statusCode, headers: { ...outcome.headers }, body: JSON.stringify(outcome.result) };
   return { statusCode: 204 };
 }
 `;
@@ -810,7 +704,7 @@ const ASSET_ROOT = join(dirname(fileURLToPath(import.meta.url)), 'assets');
 // their name; every other file, public/ included, revalidates.
 const HASHED_CLIENT_BUNDLE = ${HASHED_CLIENT_BUNDLE};
 
-const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>';
+const NOT_FOUND_HTML = ${JSON.stringify(NOT_FOUND_HTML)};
 
 // Not core's getMimeType table: that one is public and is what the Node server
 // sends, and it answers .js as application/javascript with no charset and has
@@ -1277,7 +1171,7 @@ async function bundleRouteModule(route: Pick<ApiRoute, 'filePath'>, projectRoot:
       join(process.cwd(), 'node_modules'),
       join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules'),
     ],
-    plugins: [vuraCoreRuntimeShimPlugin()],
+    plugins: [serverlessRuntimeShimPlugin(CORE_PACKAGE_DIR, 'Lambda functions')],
     external: ['what-framework', 'what-framework/*'],
   });
 }

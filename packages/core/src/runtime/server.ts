@@ -42,6 +42,7 @@ import { compileRoutes, type CompiledRoute } from '../match.js';
 import {
   runTaskOnce,
   buildTaskEnvelope,
+  createLocalChildDispatch,
   createTaskResultStore,
   isTaskAdminAuthorized,
   registerTaskCrons,
@@ -51,7 +52,6 @@ import {
   type TaskAdminJob,
 } from './tasks.js';
 import { readTaskDispatch, taskNameFromPattern, taskRunConfig } from '../task-route.js';
-import type { LocalChildDispatch } from './steps.js';
 import { validateTaskInput } from '../validation.js';
 import { COMPRESSIBLE_EXTENSIONS, PRECOMPRESSED_ENCODINGS } from '../precompress.js';
 import { checkPublicCacheControl, DEFAULT_PUBLIC_CACHE_CONTROL } from '../config.js';
@@ -585,27 +585,8 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
   const taskRoutes = opts.apiRoutes.filter((r) => r.kind === 'task');
   const taskStore = createTaskResultStore();
 
-  // Off-platform child dispatcher for `step.waitForTask`. Runs the
-  // named child task in-process and returns its terminal result. Only consulted
-  // when no durable platform is present (local `node dist/server`); on a real
-  // deployment the platform enqueues+links children and the run suspends.
-  const localChildDispatch: LocalChildDispatch = async (childName, payload) => {
-    const childRoute = taskRoutes.find((r) => taskNameFromPattern(r.urlPattern) === childName);
-    if (!childRoute) return { ok: false, error: `Task not found: ${childName}` };
-    const childHandler = (childRoute.module as { POST?: TaskRunDefinition['handler'] }).POST;
-    if (typeof childHandler !== 'function') return { ok: false, error: 'Task must export POST handler' };
-    const childRes = await runTaskOnce(
-      {
-        name: childName,
-        config: taskRunConfig(childRoute.config),
-        handler: childHandler,
-      },
-      { input: payload, hasPlatform: false, localChildDispatch },
-    );
-    return childRes.status === 'completed'
-      ? { ok: true, result: childRes.result }
-      : { ok: false, error: childRes.error };
-  };
+  const localChildDispatch = createLocalChildDispatch(async (name) =>
+    taskRoutes.find((r) => taskNameFromPattern(r.urlPattern) === name));
 
   // Register cron jobs and collect registered task defs for admin list
   const registeredTasks = taskRoutes.length > 0

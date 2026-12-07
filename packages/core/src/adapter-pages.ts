@@ -30,7 +30,53 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import type { PageRoute, RouteManifest } from './manifest.js';
-import { vuraCoreRuntimeShimContents, coreModuleExt } from './runtime-shim.js';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { vuraCoreRuntimeShimContents, coreModuleExt, serverlessRevalidateStubs } from './runtime-shim.js';
+
+/**
+ * The copy of core an adapter bundles against: the one `adapterModuleUrl`
+ * resolves, or, in this monorepo, its own node_modules link (src when present).
+ */
+export function adapterCorePackageDir(adapterModuleUrl: string): string {
+  try {
+    return dirname(createRequire(adapterModuleUrl).resolve('@celsian/vura-core'));
+  } catch {
+    const localCore = join(dirname(fileURLToPath(adapterModuleUrl)), '..', 'node_modules', '@celsian', 'vura-core');
+    return join(localCore, existsSync(join(localCore, 'src')) ? 'src' : 'dist');
+  }
+}
+
+/**
+ * The esbuild plugin the Lambda and Cloudflare adapters bundle route modules
+ * with: a bare `@celsian/vura-core` import loads the runtime shim from
+ * `packageDir`, without the Node server runtime (a function bundle has no
+ * Node server), and the JSX runtime resolves to the same copy. `runtimeLabel`
+ * names the platform in the revalidate stubs' error.
+ */
+export function serverlessRuntimeShimPlugin(packageDir: string, runtimeLabel: string) {
+  return {
+    name: 'vura-core-runtime-shim',
+    setup(build: PluginBuild) {
+      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
+        path: join(packageDir, `jsx-runtime.${coreModuleExt('jsx-runtime', packageDir)}`),
+      }));
+      build.onResolve({ filter: /^@celsian\/vura-core$/ }, () => ({
+        path: '@celsian/vura-core',
+        namespace: 'vura-core-runtime-shim',
+      }));
+      build.onLoad({ filter: /.*/, namespace: 'vura-core-runtime-shim' }, () => ({
+        loader: 'js',
+        resolveDir: packageDir,
+        contents: vuraCoreRuntimeShimContents({
+          packageDir,
+          includeServerRuntime: false,
+          extra: serverlessRevalidateStubs(runtimeLabel),
+        }),
+      }));
+    },
+  };
+}
 
 /** Pages rendered per request, in the order the manifest lists them. */
 export function serverPagesOf(manifest: RouteManifest): PageRoute[] {

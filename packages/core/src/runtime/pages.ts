@@ -49,6 +49,9 @@ import {
 } from './loader.js';
 import type { PageRoute } from '../manifest.js';
 
+// what-fw's own unmatched-route 404, byte for byte: the page 404 on every target.
+export const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>';
+
 // ─── Runtime Types ───
 
 /** A page or layout module's default export. */
@@ -304,7 +307,7 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
     } catch (err) {
       // Still before the first byte: a real status is still possible.
       if (isLoaderNotFound(err)) {
-        return new Response(request.method === 'HEAD' ? null : '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>', {
+        return new Response(request.method === 'HEAD' ? null : NOT_FOUND_HTML, {
           status: 404,
           headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' },
         });
@@ -456,7 +459,7 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
       // the wrong thing to page someone about.
       if (isLoaderNotFound(err)) {
         return {
-          html: '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>',
+          html: NOT_FOUND_HTML,
           status: 404,
           tags: [],
           path,

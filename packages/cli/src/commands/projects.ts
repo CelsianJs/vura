@@ -26,8 +26,7 @@ import { join } from 'node:path';
 import { announceAuth, formatApiError, readProjectLink, resolveApiUrl, resolveToken, vuraApiRequest, writeProjectLink } from '../vura-client.js';
 import { resolveTeam, TeamResolutionError } from './team-resolution.js';
 import { commandError } from '../command-error.js';
-
-const CONFIG_FILES = ['vura.config.ts', 'vura.config.js', 'vura.config.mjs'];
+import { CONFIG_FILES } from '../config-files.js';
 
 interface ProjectsFlags {
   token?: string;

@@ -13,8 +13,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkBodyLimit, checkPublicCacheControl, checkSecurityConfig, type VuraConfig } from '@celsian/vura-core/build';
-
-const CONFIG_FILES = ['vura.config.js', 'vura.config.mjs', 'vura.config.ts'];
+import { CONFIG_FILES } from './config-files.js';
 
 export async function loadConfig(projectRoot: string): Promise<VuraConfig> {
   const root = resolve(projectRoot);
