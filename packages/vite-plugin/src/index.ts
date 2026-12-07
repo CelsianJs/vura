@@ -55,6 +55,7 @@ import {
   isSecurityHeader,
   taskNameFromPattern,
   taskRunConfig,
+  readTaskDispatch,
 } from '@celsian/vura-core';
 import type {
   RouteManifest,
@@ -526,23 +527,14 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
               return;
             }
 
-            const body = await parseNodeBody(req);
-            // Accept both `{ input: ... }` (legacy admin convention + the
-            // platform's `{ taskId, input, attempt }` wrapper) and a raw payload
-            // posted directly as the body (enqueue()'s local fallback).
-            const input = body && typeof body === 'object' && 'input' in body
-              ? (body as { input?: unknown }).input
-              : body;
-            // Platform cron/synthetic dispatches (X-Vura-Cron: true) skip input
-            // validation, mirroring the standalone server + in-process cron.
-            const isCronDispatch = String(req.headers['x-vura-cron'] ?? '').toLowerCase() === 'true';
+            const dispatch = readTaskDispatch(await parseNodeBody(req), req.headers);
 
             const runResult = await runTaskOnce({
               name: taskName,
               config: taskRunConfig(taskRoute.config),
               handler: handlerFn as (ctx: { attempt: number; input: unknown }) => unknown,
-              inputSchema: isCronDispatch ? undefined : mod.input,
-            }, { input });
+              inputSchema: dispatch.cron ? undefined : mod.input,
+            }, { input: dispatch.input });
 
             if (runResult.validationError) {
               res.statusCode = runResult.validationError.statusCode;

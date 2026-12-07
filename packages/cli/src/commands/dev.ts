@@ -45,6 +45,7 @@ import {
   isTaskAdminRequestAuthorized,
   taskNameFromPattern,
   taskRunConfig,
+  readTaskDispatch,
   nodeToWebRequest,
   writeWebResponse,
   registerActionModules,
@@ -64,7 +65,6 @@ import type {
   GlobalHooks,
   RouteManifest,
   LocalChildDispatch,
-  StepRecord,
   MiddlewareModule,
   RuntimePage,
   SecurityConfig,
@@ -503,24 +503,7 @@ export async function startStandaloneServer(
           res.end(JSON.stringify({ error: 'Task must export POST handler' }));
           return true;
         }
-        const body = await parseNodeBody(req);
-        // Accept both `{ input: ... }` (legacy admin convention + the platform's
-        // `{ taskId, input, attempt, runId?, steps? }` wrapper) and a raw payload
-        // posted directly as the body (enqueue()'s local fallback).
-        const isWrapper = body && typeof body === 'object' && 'input' in body;
-        const input = isWrapper ? (body as { input?: unknown }).input : body;
-        // Platform cron/synthetic dispatches (X-Vura-Cron: true) skip input
-        // validation, mirroring the standalone server + in-process cron.
-        const isCronDispatch = String(req.headers['x-vura-cron'] ?? '').toLowerCase() === 'true';
-        const isPlatformDispatch = String(req.headers['x-vura-task-id'] ?? '') !== '';
-        // The platform wrapper may carry `runId` and `steps` for durable replay; either may be absent.
-        const runId = isWrapper && typeof (body as { runId?: unknown }).runId === 'string'
-          ? (body as { runId?: string }).runId
-          : undefined;
-        const dispatchSteps: Record<string, StepRecord> =
-          isWrapper && (body as { steps?: unknown }).steps && typeof (body as { steps?: unknown }).steps === 'object'
-            ? ((body as { steps?: Record<string, StepRecord> }).steps as Record<string, StepRecord>)
-            : {};
+        const dispatch = readTaskDispatch(await parseNodeBody(req), req.headers);
 
         // Off-platform child dispatcher so `step.waitForTask` resolves the child
         // in-process during `vura dev` (no durable platform → waits run locally).
@@ -546,12 +529,12 @@ export async function startStandaloneServer(
           name: taskName,
           config: taskRunConfig(taskRoute.config),
           handler: mod.POST as (ctx: { attempt: number; input: unknown }) => unknown,
-          inputSchema: isCronDispatch ? undefined : mod.input,
+          inputSchema: dispatch.cron ? undefined : mod.input,
         }, {
-          input,
-          runId,
-          steps: dispatchSteps,
-          hasPlatform: isPlatformDispatch ? true : undefined,
+          input: dispatch.input,
+          runId: dispatch.runId,
+          steps: dispatch.steps,
+          hasPlatform: dispatch.platform ? true : undefined,
           localChildDispatch,
         });
 

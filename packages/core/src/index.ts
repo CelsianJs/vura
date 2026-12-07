@@ -332,7 +332,8 @@ export {
   buildTaskEnvelope,
 } from './runtime/tasks.js';
 
-export { taskNameFromPattern, taskRunConfig } from './task-route.js';
+export { taskNameFromPattern, taskRunConfig, readTaskDispatch } from './task-route.js';
+export type { TaskDispatch } from './task-route.js';
 
 export type {
   TaskRunResult,
