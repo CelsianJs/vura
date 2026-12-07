@@ -315,7 +315,8 @@ describe('A1.4 success metric', () => {
     //   core as VALIDATE_REQUEST_SOURCE (+47 here, the same lines leave
     //   build.ts and both adapters).
     // candidate/vura-round3 (2026-12-06): the access log and verified sessions
-    //   together. Measured: actual 12090, ceiling 12150.
+    //   together, and one validation body (+11). Measured: actual 12101,
+    //   ceiling 12150.
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12150);
 
   });
