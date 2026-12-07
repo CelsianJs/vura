@@ -3,7 +3,7 @@ import * as nodeModule from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, checkSecurityConfig, type VuraConfig } from '@celsian/vura-core/build';
-import { CONFIG_FILES, CONFIG_STARTUP_LOADER_FLAG } from './config-files.js';
+import { CONFIG_FILES, startupLoaderReady } from './config-files.js';
 
 let configHooksReady: Promise<void> | undefined;
 
@@ -21,9 +21,9 @@ async function importTypeScriptConfig(url: string): Promise<Record<string, unkno
   try {
     return await import(url);
   } catch (error) {
-    if (!configHooksReady && !process.execArgv.includes(CONFIG_STARTUP_LOADER_FLAG) &&
+    if (!configHooksReady && !startupLoaderReady() &&
         error instanceof Error && 'code' in error && error.code === 'ERR_UNKNOWN_FILE_EXTENSION') {
-      throw new Error(`${error.message}. Run the vura CLI to initialize its TypeScript loader at startup on this Node version.`, { cause: error });
+      throw new Error(`${error.message}. Initialize the Vura loader at startup. See the vura.config reference.`, { cause: error });
     }
     throw error;
   }

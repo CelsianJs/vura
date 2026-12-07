@@ -6,4 +6,6 @@
  */
 export const CONFIG_FILES: readonly string[] = ['vura.config.js', 'vura.config.mjs', 'vura.config.ts'];
 
-export const CONFIG_STARTUP_LOADER_FLAG = `--experimental-loader=${new URL('./config-hooks.js', import.meta.url).href}`;
+export function startupLoaderReady(): boolean {
+  return Symbol.for('vura.config-loader') in globalThis;
+}

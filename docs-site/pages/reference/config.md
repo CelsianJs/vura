@@ -17,6 +17,20 @@ export default defineConfig({
 
 `@celsian/vura-core/config` exports `defineConfig` and the config types alone. Importing `defineConfig` from `@celsian/vura-core` works too, but the package root also loads the server runtime, which makes every `vura build` load about 140 more modules. `vura build` reads the config before it does anything else, so that cost lands on every build.
 
+## Node 20.0 through 20.5 startup hooks
+
+On these versions, Node installs ESM loaders at startup. Vura can restart automatically to load a TypeScript config when there are no user preloads or loaders. With startup hooks, Vura exits before running the command so the hooks run in a single Node invocation.
+
+Pass the Vura loader on the initial Node command line alongside any custom loaders. Move hook flags from `NODE_OPTIONS` onto that command line and keep other Node options as usual. Node runs `--require` preloads in the loader worker too. For one-time app setup, use `--import` with the existing preload module, including CommonJS modules. Node runs these imports after loader initialization.
+
+```sh
+cli="$PWD/node_modules/@celsian/vura-cli"
+node --experimental-loader ./node_modules/@celsian/vura-cli/dist/config-hooks.js \
+  --import ./setup.cjs "$cli/bin.cjs" build
+```
+
+This applies when Vura selects `vura.config.ts`. Node 20.6 and later can initialize the loader in the running CLI.
+
 ## Top-level keys
 
 | Key | Type | Default | Effect |

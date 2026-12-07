@@ -19,7 +19,7 @@ import { USAGE, commandHelp, globalHelp } from '../usage.js';
 /** Protocol revisions this server speaks, newest first. */
 export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
-const CLI_ENTRY = fileURLToPath(new URL('../bin.js', import.meta.url));
+const CLI_ENTRY = fileURLToPath(new URL('../../bin.cjs', import.meta.url));
 
 interface Tool {
   name: string;

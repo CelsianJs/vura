@@ -4,12 +4,13 @@
   "description": "Vura CLI \u2014 build and deploy full-stack apps",
   "type": "module",
   "bin": {
-    "vura": "bin.js"
+    "vura": "bin.cjs"
   },
   "exports": {
     ".": "./dist/index.js"
   },
   "files": [
+    "bin.cjs",
     "bin.js",
     "dist",
     "!dist/**/*.map"

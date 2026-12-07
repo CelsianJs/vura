@@ -1,6 +1,6 @@
 /**
  * `vura mcp` speaks MCP over stdio: one real session against the built CLI
- * (`bin.js` -> `dist/`), the way a coding agent starts it. Every line on
+ * (`bin.cjs` -> `dist/`), the way a coding agent starts it. Every line on
  * stdout must be a JSON-RPC message, every tool must answer, and the JSON
  * tools must return what the matching `vura <command> --json` prints.
  *
@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PROTOCOL_VERSIONS, TOOLS } from '../src/commands/mcp.js';
 import { USAGE } from '../src/usage.js';
 
-const BIN = fileURLToPath(new URL('../bin.js', import.meta.url));
+const BIN = fileURLToPath(new URL('../bin.cjs', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'vura-mcp-'));
 
 const files: Record<string, string> = {

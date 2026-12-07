@@ -1,25 +1,13 @@
-#!/usr/bin/env node
-
-/**
- * Vura CLI Entry Point
- *
- * Usage:
- *   vura build     — Scan routes, generate manifests, bundle for deployment
- *   vura deploy    — Explain managed deployment availability (not in OSS CLI yet)
- *   vura dev       — Start local dev server with HMR
- *   vura manifest  — Print the route manifest (debug)
- */
-
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { lstatSync } from 'node:fs';
 import * as nodeModule from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { printJsonError } from './command-error.js';
-import { CONFIG_FILES, CONFIG_STARTUP_LOADER_FLAG } from './config-files.js';
+import { CONFIG_FILES, startupLoaderReady } from './config-files.js';
 
 function needsStartupLoader(args: string[]): boolean {
-  if (typeof nodeModule.register === 'function' || process.features.typescript || process.execArgv.includes(CONFIG_STARTUP_LOADER_FLAG)) return false;
+  if (typeof nodeModule.register === 'function' || process.features.typescript || startupLoaderReady()) return false;
   if (!['build', 'manifest', 'dev', 'admin'].includes(args[0] ?? '')) return false;
   if (args.includes('--help') || args.includes('-h')) return false;
   try {
@@ -30,24 +18,21 @@ function needsStartupLoader(args: string[]): boolean {
   }
 }
 
-async function runCli(args: string[]): Promise<void> {
-  if (process.execArgv.includes(CONFIG_STARTUP_LOADER_FLAG) && args[0] === '--vura-loader-cwd') {
-    // Node ran user preloads again during restart. Restore the project they
-    // selected on the first launch before importing the command modules.
-    process.chdir(args[1]!);
-    args.splice(0, 2);
-    process.argv.splice(2, 2);
-  }
+async function dispatch(args: string[], hasStartupHooks: boolean): Promise<void> {
   if (!needsStartupLoader(args)) {
     const { run } = await import('./index.js');
     return run(args);
+  }
+  if (hasStartupHooks) {
+    throw new Error('Node startup hooks prevent a safe restart. Start Node with --experimental-loader pointing to @celsian/vura-cli/dist/config-hooks.js. See the vura.config reference.');
   }
 
   // Node 20.0–20.5 only install ESM loaders at startup. Run the whole command
   // with the loader so adapter callbacks share the same module graph.
   const warningFilter = fileURLToPath(new URL('./config-loader-warning.cjs', import.meta.url));
+  const loader = new URL('./config-hooks.js', import.meta.url);
   const child = spawn(process.execPath, [
-    ...process.execArgv, '--require', warningFilter, CONFIG_STARTUP_LOADER_FLAG, process.argv[1]!, '--vura-loader-cwd', process.cwd(), ...args,
+    ...process.execArgv, '--require', warningFilter, `--experimental-loader=${loader.href}`, process.argv[1]!, ...args,
   ], { stdio: 'inherit' });
   const forwardInterrupt = () => child.kill('SIGINT');
   const forwardTermination = () => child.kill('SIGTERM');
@@ -61,9 +46,14 @@ async function runCli(args: string[]): Promise<void> {
   if (signal) process.kill(process.pid, signal);
 }
 
-const args = process.argv.slice(2);
-runCli(args).catch((err: Error) => {
-  console.error(`\n  ✘ ${err.message}\n`);
-  if (args.includes('--json')) printJsonError(err.message, () => process.exit(1));
-  else process.exit(1);
-});
+export async function runCli(hasStartupHooks: boolean): Promise<void> {
+  const args = process.argv.slice(2);
+  try {
+    await dispatch(args, hasStartupHooks);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`\n  ✘ ${message}\n`);
+    if (args.includes('--json')) printJsonError(message, () => process.exit(1));
+    else process.exit(1);
+  }
+}

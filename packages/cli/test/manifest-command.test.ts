@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-const BIN = fileURLToPath(new URL('../bin.js', import.meta.url));
+const BIN = fileURLToPath(new URL('../bin.cjs', import.meta.url));
 
 describe('vura manifest in a folder with no src/', () => {
   it('warns on stderr and keeps --json output parseable', () => {

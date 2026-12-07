@@ -9,8 +9,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
-const BIN = process.env.VURA_TEST_CLI_BIN ?? fileURLToPath(new URL('../bin.js', import.meta.url));
+const BIN = process.env.VURA_TEST_CLI_BIN ?? fileURLToPath(new URL('../bin.cjs', import.meta.url));
 const NODE = process.env.VURA_TEST_NODE ?? process.execPath;
+const nodeFeatures = spawnSync(NODE, ['-p', 'JSON.stringify([typeof require("node:module").register, Boolean(process.features.typescript)])'], { encoding: 'utf8' });
+const [register, nativeTypeScript] = JSON.parse(nodeFeatures.stdout) as [string, boolean];
+const needsStartupLoader = register !== 'function';
+const startupLoader = pathToFileURL(join(dirname(BIN), 'dist/config-hooks.js')).href;
 const roots: string[] = [];
 
 function project(files: Record<string, string> = {}): string {
@@ -24,8 +28,10 @@ function project(files: Record<string, string> = {}): string {
   return root;
 }
 
-function cli(root: string, args: string[], nodeFlags: string[] = []) {
-  return spawnSync(NODE, [...nodeFlags, BIN, ...args], { cwd: root, encoding: 'utf8', timeout: 10_000 });
+function cli(root: string, args: string[], nodeFlags: string[] = [], nodeOptions = process.env.NODE_OPTIONS) {
+  return spawnSync(NODE, [...nodeFlags, BIN, ...args], {
+    cwd: root, env: { ...process.env, NODE_OPTIONS: nodeOptions }, encoding: 'utf8', timeout: 10_000,
+  });
 }
 
 function expectConfiguredBuild(cwd: string, root: string, nodeFlags: string[]) {
@@ -63,22 +69,84 @@ describe('vura.config.ts', () => {
     expect(readdirSync(root).sort()).toEqual(['alternate', 'package.json', 'settings.ts', 'vura.config.ts']);
   });
 
-  it('keeps the workspace selected by a Node preload across loader startup', () => {
+  it.each([
+    ['short require in argv', (file: string) => ['-r', file], undefined],
+    ['long require in argv', (file: string) => [`--require=${file}`], undefined],
+    ['import in argv', (file: string) => ['--import', pathToFileURL(file).href], undefined],
+    ['short require in NODE_OPTIONS', undefined, (file: string) => `-r "${file}"`],
+    ['quoted require in NODE_OPTIONS', undefined, (file: string) => `"--require=${file}"`],
+    ['import in NODE_OPTIONS', undefined, (file: string) => `--import="${file}"`],
+    ['startup loader and import in argv', (file: string) => ['--experimental-loader', startupLoader, '--import', file], undefined],
+    ['import in NODE_OPTIONS changed by the preload', undefined, (file: string) => `--import="${file}"`],
+  ] as const)('handles %s without starting Node again with the preload', (form, flags, options) => {
+    const explicitLoader = form.startsWith('startup loader');
     const root = project({
-      'workspace.cjs': "if (require('node:worker_threads').isMainThread) process.chdir('app');",
-      'app/vura.config.ts': 'const cfg: object = {}; export default cfg;',
+      'workspace setup.cjs': `
+        const { appendFileSync } = require('node:fs');
+        const { join } = require('node:path');
+        // Node can also run its preloads on the async loader's worker.
+        if (${!explicitLoader} && !require('node:worker_threads').isMainThread) return;
+        appendFileSync(join(__dirname, 'preload.log'), 'ran\\n');
+        process.chdir('app');
+        process.env.PROJECT_ROOT = process.cwd();
+        ${form.endsWith('changed by the preload') ? 'delete process.env.NODE_OPTIONS;' : ''}
+      `,
+      'app/vura.config.ts': 'const root: string = process.env.PROJECT_ROOT; export default { root };',
       'app/src/pages/configured.tsx': "export default function Page() { return 'configured page'; }",
-      'app/app/vura.config.ts': 'const cfg: object = {}; export default cfg;',
+      'app/app/vura.config.ts': 'const root: string = process.env.PROJECT_ROOT; export default { root };',
       'app/app/src/pages/wrong.tsx': 'export default function Page() { return null; }',
     });
-    const flags = ['--require', join(root, 'workspace.cjs')];
-    const manifest = cli(root, ['manifest', '--json'], flags);
-    expect(manifest.status, manifest.stderr).toBe(0);
-    expect(JSON.parse(manifest.stdout).pages.map((page: { urlPattern: string }) => page.urlPattern)).toEqual(['/configured']);
-    const build = cli(root, ['build'], flags);
-    expect(build.status, build.stderr).toBe(0);
-    expect(existsSync(join(root, 'app/dist/static/configured/index.html'))).toBe(true);
+    const preload = join(root, 'workspace setup.cjs');
+    const marker = join(root, 'preload.log');
+    const manifest = cli(root, ['manifest', '--json'], flags?.(preload), options?.(preload));
+    expect(existsSync(marker), manifest.stderr).toBe(true);
+    expect(readFileSync(marker, 'utf8')).toBe('ran\n');
+    rmSync(marker);
+    const build = cli(root, ['build'], flags?.(preload), options?.(preload));
+    expect(readFileSync(marker, 'utf8')).toBe('ran\n');
     expect(existsSync(join(root, 'app/app/dist'))).toBe(false);
+
+    if (needsStartupLoader && !explicitLoader) {
+      expect(manifest.status).toBe(1);
+      expect(build.status).toBe(1);
+      expect(build.stderr).toMatch(/startup hooks.*--experimental-loader/);
+      expect(JSON.parse(manifest.stdout).error.message).toContain('--experimental-loader');
+      expect(build.stdout).toBe('');
+      expect(existsSync(join(root, 'app/dist'))).toBe(false);
+    } else {
+      expect(manifest.status, manifest.stderr).toBe(0);
+      expect(build.status, build.stderr).toBe(0);
+      const routes = JSON.parse(manifest.stdout).pages;
+      expect(routes.map((page: { urlPattern: string }) => page.urlPattern)).toEqual(['/configured']);
+      expect(JSON.parse(readFileSync(join(root, 'app/dist/manifest.json'), 'utf8')).pages).toEqual(routes);
+      expect(readFileSync(join(root, 'app/dist/static/configured/index.html'), 'utf8')).toContain('configured page');
+    }
+  });
+
+  it.each([
+    ['--loader', (file: string) => [`--loader=${file}`], undefined],
+    ['--experimental-loader', undefined, (file: string) => `"--experimental-loader" "${file}"`],
+  ] as const)('handles a custom %s without replaying it', (_flag, flags, options) => {
+    const root = project({
+      'custom loader.mjs': `
+        import { appendFileSync } from 'node:fs';
+        appendFileSync(new URL('./loader.log', import.meta.url), process.pid + '\\n');
+      `,
+      'vura.config.ts': 'const config: object = {}; export default config;',
+    });
+    const loader = pathToFileURL(join(root, 'custom loader.mjs')).href;
+    const run = cli(root, ['manifest', '--json'], flags?.(loader), options?.(loader));
+    expect(run.status, run.stderr).toBe(needsStartupLoader ? 1 : 0);
+    const invocations = readFileSync(join(root, 'loader.log'), 'utf8').trim().split('\n');
+    expect(new Set(invocations).size).toBe(1);
+    if (needsStartupLoader) expect(invocations).toHaveLength(1);
+    if (needsStartupLoader) expect(run.stderr).toMatch(/startup hooks.*--experimental-loader/);
+  });
+
+  it('allows quoted NODE_OPTIONS values that contain hook flag text', () => {
+    const root = project({ 'vura.config.ts': 'const config: object = {}; export default config;' });
+    const run = cli(root, ['manifest', '--json'], [], '--title=" harmless --require " --no-warnings');
+    expect(run.status, run.stderr).toBe(0);
   });
 
   it('stops on a config that throws and returns a JSON diagnostic for scripts', () => {
@@ -122,7 +190,7 @@ describe('vura.config.ts', () => {
   });
 });
 
-const configImportModes = spawnSync(NODE, ['-p', 'Boolean(process.features.typescript)'], { encoding: 'utf8' }).stdout.trim() === 'true'
+const configImportModes = nativeTypeScript
   ? [
     { mode: 'native', nodeFlags: [] },
     { mode: 'fallback', nodeFlags: ['--no-experimental-strip-types'] },
@@ -220,7 +288,8 @@ describe.each(configImportModes)('TypeScript config imports ($mode)', ({ nodeFla
       'src/pages/configured.tsx': configuredPage,
     });
 
-    expectConfiguredBuild(root, root, [...nodeFlags, '--import', pathToFileURL(join(root, 'preload.mjs')).href]);
+    const loaderFlags = needsStartupLoader ? ['--experimental-loader', startupLoader, '--no-warnings'] : [];
+    expectConfiguredBuild(root, root, [...nodeFlags, ...loaderFlags, '--import', pathToFileURL(join(root, 'preload.mjs')).href]);
     expect(readFileSync(join(root, 'dist/adapter.txt'), 'utf8')).toBe('/configured');
   });
 });

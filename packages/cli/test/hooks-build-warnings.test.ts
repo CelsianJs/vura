@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI_BIN = fileURLToPath(new URL('../bin.js', import.meta.url));
+const CLI_BIN = fileURLToPath(new URL('../bin.cjs', import.meta.url));
 
 const FILES: Record<string, string> = {
   'package.json': JSON.stringify({ type: 'module' }) + '\n',

@@ -85,7 +85,7 @@ export async function runVuraBuild({
   timeoutMs = DEFAULT_BUILD_TIMEOUT_MS,
 }) {
   if (!skipBootstrap) await ensureCliBuilt(repoRoot);
-  const cliBin = join(repoRoot, 'packages', 'cli', 'dist', 'bin.js');
+  const cliBin = join(repoRoot, 'packages', 'cli', 'bin.cjs');
   return runProcess(process.execPath, [cliBin, 'build'], fixtureRoot, {
     timeoutMs,
     env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },

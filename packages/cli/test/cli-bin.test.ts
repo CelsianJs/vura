@@ -1,5 +1,5 @@
 /**
- * The built CLI (`bin.js` -> `dist/`), run as a user runs it: help, errors and
+ * The built CLI (`bin.cjs` -> `dist/`), run as a user runs it: help, errors and
  * exit codes, and which modules each command loads. `vura --help` must load no
  * command module, and `vura build` must not load the dev server, deploy, admin
  * or the server runtime behind `@celsian/vura-core`'s package root.
@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 
-const BIN = fileURLToPath(new URL('../bin.js', import.meta.url));
+const BIN = fileURLToPath(new URL('../bin.cjs', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'vura-cli-bin-'));
 
 // A loader hook that appends the URL of every module Node loads to a file.

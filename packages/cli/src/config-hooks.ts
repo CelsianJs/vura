@@ -70,6 +70,11 @@ export function registerConfigHooks(): void {
   });
 }
 
+// The legacy startup loader signals readiness on the main thread.
+export const globalPreload = typeof nodeModule.register === 'function'
+  ? undefined
+  : () => "globalThis[Symbol.for('vura.config-loader')] = true";
+
 // Node calls these exports on its async loader thread.
 export const resolve: ResolveHook = async (specifier, context, nextResolve) => {
   const parent = context.parentURL;

@@ -1,7 +1,7 @@
 /**
  * Every command whose help lists `--json` prints JSON and nothing else on
  * stdout, so `vura <command> --json | jq` and agents can parse it. Run through
- * the built CLI (`bin.js` -> `dist/`), so a stray log line anywhere on the way
+ * the built CLI (`bin.cjs` -> `dist/`), so a stray log line anywhere on the way
  * fails it. The commands come from the usage table: a new `--json` flag is
  * covered without editing this file.
  *
@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { USAGE } from '../src/usage.js';
 
-const BIN = fileURLToPath(new URL('../bin.js', import.meta.url));
+const BIN = fileURLToPath(new URL('../bin.cjs', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'vura-json-output-'));
 const home = mkdtempSync(join(tmpdir(), 'vura-json-output-home-'));
 

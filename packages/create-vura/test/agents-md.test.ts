@@ -21,7 +21,7 @@ import { listeningPort } from '../../core/test/listening-port.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const TSC = join(REPO_ROOT, 'node_modules/.bin/tsc');
-const CLI_BIN = join(REPO_ROOT, 'packages/cli/bin.js');
+const CLI_BIN = join(REPO_ROOT, 'packages/cli/bin.cjs');
 
 const TEMPLATES: Array<[string, ScaffoldOptions]> = [
   ['default', {}],

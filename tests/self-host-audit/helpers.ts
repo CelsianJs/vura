@@ -953,7 +953,7 @@ async function _scaffoldAndBuild(): Promise<{
   }
 
   // 7. vura build
-  const cliBin = join(dir, 'node_modules', '@celsian', 'vura-cli', 'bin.js');
+  const cliBin = join(dir, 'node_modules', '.bin', 'vura');
   if (!existsSync(cliBin)) {
     throw new Error(`CLI bin not found after install: ${cliBin}`);
   }
