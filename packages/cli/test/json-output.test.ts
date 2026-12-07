@@ -156,7 +156,7 @@ describe('--json failures', () => {
     try {
       writeFileSync(join(broken, 'package.json'), JSON.stringify({ type: 'module' }));
       writeFileSync(join(broken, 'vura.config.js'), 'export default {\n');
-      expectJsonError(await run(['manifest', '--json'], { cwd: broken }), 'Unexpected end of input');
+      expectJsonError(await run(['manifest', '--json'], { cwd: broken }), '[vura] Could not load vura.config.js: Unexpected end of input');
     } finally {
       rmSync(broken, { recursive: true, force: true });
     }

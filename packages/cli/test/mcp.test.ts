@@ -189,7 +189,7 @@ describe('a failing --json tool over MCP', () => {
       await new Promise((resolve) => child.on('close', resolve));
       const result = (JSON.parse(stdout.trim()) as Response).result;
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toBe('✘ Unexpected end of input');
+      expect(result.content[0].text).toBe('✘ [vura] Could not load vura.config.js: Unexpected end of input');
       expect(result.content[0].text).not.toContain('"error"');
     } finally {
       rmSync(broken, { recursive: true, force: true });
