@@ -326,6 +326,7 @@ export type {
 
 export {
   runTaskOnce,
+  createLocalChildDispatch,
   createTaskResultStore,
   isTaskAdminAuthorized,
   isTaskAdminRequestAuthorized,

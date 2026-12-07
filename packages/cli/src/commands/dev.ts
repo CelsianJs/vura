@@ -36,6 +36,7 @@ import {
   reportError,
   serveStaticIfFound,
   runTaskOnce,
+  createLocalChildDispatch,
   buildTaskEnvelope,
   createApiApp,
   createWsUpgradeHandler,
@@ -64,7 +65,6 @@ import type {
   RuntimeApiRoute,
   GlobalHooks,
   RouteManifest,
-  LocalChildDispatch,
   MiddlewareModule,
   RuntimePage,
   SecurityConfig,
@@ -507,23 +507,10 @@ export async function startStandaloneServer(
 
         // Off-platform child dispatcher so `step.waitForTask` resolves the child
         // in-process during `vura dev` (no durable platform → waits run locally).
-        const localChildDispatch: LocalChildDispatch = async (childName, childPayload) => {
-          const childRoute = scope.manifest.api.find(
-            (r) => r.kind === 'task' &&
-              taskNameFromPattern(r.urlPattern) === childName,
-          );
-          if (!childRoute) return { ok: false, error: `Task not found: ${childName}` };
-          const childMod = await loadHandlerCached(childRoute.filePath, scope.modules);
-          if (typeof childMod.POST !== 'function') return { ok: false, error: 'Task must export POST handler' };
-          const childRes = await runTaskOnce({
-            name: childName,
-            config: taskRunConfig(childRoute.config),
-            handler: childMod.POST as (ctx: { attempt: number; input: unknown }) => unknown,
-          }, { input: childPayload, hasPlatform: false, localChildDispatch });
-          return childRes.status === 'completed'
-            ? { ok: true, result: childRes.result }
-            : { ok: false, error: childRes.error };
-        };
+        const localChildDispatch = createLocalChildDispatch(async (childName) => {
+          const childRoute = taskRoutes.find(r => taskNameFromPattern(r.urlPattern) === childName);
+          return childRoute && { config: childRoute.config, module: await loadHandlerCached(childRoute.filePath, scope.modules) };
+        });
 
         const runResult = await runTaskOnce({
           name: taskName,

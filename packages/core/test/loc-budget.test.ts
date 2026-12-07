@@ -331,8 +331,12 @@ describe('A1.4 success metric', () => {
     //   Lambda -65, outside this count), which each held a copy, and the
     //   header accessors leave both adapters. runtime/pages.ts holds
     //   NOT_FOUND_HTML (+3), which replaces its own two copies and one in each
-    //   adapter. Measured: actual 12181, ceiling 12182.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12182);
+    //   adapter. Measured: actual 12181.
+    //   runtime/tasks.ts holds createLocalChildDispatch (+25, index.ts +1),
+    //   the step.waitForTask child dispatcher the Node server (-19 here) and
+    //   `vura dev` each wrote out, and the Vite plugin lacked. Measured: actual
+    //   12188, ceiling 12189.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12189);
 
   });
 });
