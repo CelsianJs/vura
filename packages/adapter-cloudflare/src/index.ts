@@ -36,8 +36,10 @@ import {
   HOOK_HELPERS_SOURCE,
   QUERY_FROM_URL_SOURCE,
   VALIDATE_REQUEST_SOURCE,
+  PARSE_BODY_SOURCE,
+  taskNameFromPattern,
 } from '@celsian/vura-core';
-import type { ThenAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
+import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { RouteManifest, ApiRoute, PageRoute } from '@celsian/vura-core';
 
 
@@ -300,7 +302,7 @@ export function generateWorkerEntry(
     const varName = `${routeToVarName(route)}_task_${index}`;
     const importPath = `./routes/${moduleNames.get(route)}`;
     taskImports.push(`import * as ${varName} from '${importPath}';`);
-    const taskName = route.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.');
+    const taskName = taskNameFromPattern(route.urlPattern);
     const schedule = route.config.schedule ? `'${route.config.schedule}'` : 'null';
     taskTable.push(`  { name: '${taskName}', handler: ${varName}.POST, schedule: ${schedule} },`);
   }
@@ -370,22 +372,13 @@ function matchRoute(pathname, method) {
 // server returns for a path that is not an API route and not a page.
 const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 \u2014 Not Found</h1></body></html>';
 
-function parseBody(request) {
-  const ct = request.headers.get('content-type') || '';
-  if (!request.body) return Promise.resolve(null);
-  if (ct.includes('application/json')) return request.json().catch(() => null);
-  if (ct.includes('application/x-www-form-urlencoded')) return request.text().then(t => Object.fromEntries(new URLSearchParams(t)));
-  return request.text();
-}
+${PARSE_BODY_SOURCE}
 
-// The hot server and core's dist/functions/ entry both hand a hook a request
-// whose headers answer .get(); these two adapters hand it a plain lowercased
-// object, so the auth snippet the hooks reference prints —
-// req.headers.get('authorization') — threw here. A hooks file is written once
-// and deployed to every target, so the accessor is added rather than the object
-// replaced: .get/.has are non-enumerable, so Object.keys, spread and
-// JSON.stringify over req.headers are unchanged and existing
-// req.headers['x-thing'] reads keep working.
+// req.headers is a plain lowercased object here, while the hot server and
+// core's dist/functions/ entry hand hooks a Headers. Adding non-enumerable
+// .get/.has lets one hooks file (req.headers.get('authorization')) run on every
+// target, and leaves Object.keys, spread, JSON.stringify and
+// req.headers['x-thing'] reads unchanged.
 function withHeaderAccessors(headers) {
   const read = (name) => {
     const value = headers[String(name).toLowerCase()];
@@ -474,12 +467,8 @@ async function handleFetch(request, env, ctx) {
     let hadError = false;
     try {
       await runHooks(lifecycleHooks.onRequest, req, reply);
-      // Validation moved behind the onRequest hooks and inside the try, which
-      // is where the generated dist/functions/ entry has always had it. It was
-      // in front, and returning early: an unauthenticated caller got the
-      // route's 400 schema report instead of the hooks file's 401, and
-      // onResponse — documented as running once per request whatever the
-      // outcome — never saw a rejected request at all.
+      // Validation runs after the onRequest hooks and inside the try: a hook's
+      // 401 wins over the route's 400, and onResponse sees a rejected request.
       if (routeSchema && responseBody === null) {
         const validationError = validateRequest(req, routeSchema);
         if (validationError) {
@@ -488,9 +477,7 @@ async function handleFetch(request, env, ctx) {
         }
       }
       // A hook that answered (reply.json/send/redirect) short-circuits the
-      // handler. Without this the handler still ran behind a hook's 401: the
-      // caller saw the 401, and the handler had already charged the API call,
-      // written the row, or read the record it was being denied.
+      // handler, so a denied request never reaches it.
       if (responseBody === null) result = await handlerFn(req, reply);
     } catch (err) {
       hadError = true;
@@ -601,7 +588,7 @@ export function createWorkerHandler(app: CelsianApp, options: { security?: Secur
  * });
  * ```
  */
-export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapter {
+export function cloudflareAdapter(options: CloudflareAdapterOptions): VuraAdapter {
   return {
     name: 'cloudflare',
 
@@ -628,8 +615,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapte
 
       // Pages. Static, client and hybrid pages are already rendered into
       // dist/static by `vura build`; server-mode pages need a renderer inside
-      // the Worker. Both were dropped entirely until now — the build printed
-      // the page table and shipped an API-only Worker.
+      // the Worker.
       const serverPages = serverPagesOf(manifest);
       for (const warning of pageDegradations(manifest, 'Cloudflare Workers')) {
         console.warn(warning);
@@ -638,9 +624,8 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapte
       // Group routes by workerGroup config key (if specified in route config)
       const workerGroups = groupRoutesByWorker(serverlessRoutes, options.workerGroup);
       // Pages belong to the site, so they go to the default worker. A grouped
-      // build whose routes all carry a group has no default worker at all, and
-      // without this the pages would have nowhere to land and would be dropped
-      // in silence a second time.
+      // build whose routes all carry a group has no default worker otherwise,
+      // and its pages would be dropped.
       if (manifest.pages.length > 0 && !workerGroups.__default__) {
         workerGroups.__default__ = [];
       }
@@ -903,11 +888,9 @@ async function bundleGlobalHooksModule(
 /**
  * Bundle the generated pages module for the Worker.
  *
- * A page that cannot be bundled fails the build, by name, with the pages
- * listed. It is not skipped and not warned over, for the same reason the hooks
- * file is not: the whole defect being fixed here is a build that reported
- * success and served no pages. Degrading to "API-only Worker, quietly" would be
- * that defect with a new cause.
+ * A page that cannot be bundled fails the build, with the pages listed. It is
+ * not skipped, for the same reason the hooks file is not: a build that reports
+ * success and ships an API-only Worker serves 404 for every page.
  */
 async function bundleServerPagesModule(
   sourcePath: string,

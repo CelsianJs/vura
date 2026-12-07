@@ -2,10 +2,6 @@ import { buildManifest } from '@celsian/vura-core';
 import { inspectRuntime } from './runtime-profile.js';
 import { plural } from '../plural.js';
 
-function hasJsonFlag(args: string[]): boolean {
-  return args.includes('--json');
-}
-
 export async function routesCommand(args: string[], projectRoot?: string): Promise<void> {
   const subcommand = args[0];
   const root = projectRoot ?? process.cwd();
@@ -20,7 +16,7 @@ export async function routesCommand(args: string[], projectRoot?: string): Promi
   const manifest = await buildManifest(root);
   const inspection = inspectRuntime(manifest);
 
-  if (hasJsonFlag(args)) {
+  if (args.includes('--json')) {
     console.log(JSON.stringify(inspection, null, 2));
     return;
   }

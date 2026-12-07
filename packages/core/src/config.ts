@@ -6,7 +6,7 @@
 
 import type { RouteKind, PageMode } from './manifest.js';
 
-export interface ThenAdapter {
+export interface VuraAdapter {
   name: string;
   /** Generate deployment artifacts from the build output */
   buildEnd(ctx: AdapterBuildContext): Promise<void>;
@@ -27,7 +27,10 @@ export interface AdapterBuildContext {
   security?: import('./security-headers.js').SecurityConfig;
 }
 
-export interface ThenConfig {
+/** @deprecated Use `VuraAdapter`, the same type. */
+export type ThenAdapter = VuraAdapter;
+
+export interface VuraConfig {
   /** Project root directory (auto-detected) */
   root?: string;
 
@@ -76,7 +79,7 @@ export interface ThenConfig {
   };
 
   /** Deployment adapter */
-  adapter?: ThenAdapter;
+  adapter?: VuraAdapter;
 
   /** Vite config overrides */
   vite?: Record<string, unknown>;
@@ -103,6 +106,9 @@ export interface ThenConfig {
     precompress?: boolean;
   };
 }
+
+/** @deprecated Use `VuraConfig`, the same type. */
+export type ThenConfig = VuraConfig;
 
 /**
  * Check a request body limit: a whole number of bytes, 0 or more. Returns it
@@ -150,6 +156,6 @@ export function checkPublicCacheControl(value: unknown, name: string): string | 
  * });
  * ```
  */
-export function defineConfig(config: ThenConfig): ThenConfig {
+export function defineConfig(config: VuraConfig): VuraConfig {
   return config;
 }

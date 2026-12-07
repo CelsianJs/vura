@@ -14,11 +14,11 @@ import type {
 } from '../src/hooks.js';
 import { createLogger } from '../src/logger.js';
 import { HttpError } from '../src/errors.js';
-import type { ThenRequest, ThenReply } from '../src/handler.js';
+import type { VuraRequest, VuraReply } from '../src/handler.js';
 
 // ─── Test Helpers ───
 
-function createRequest(overrides: Partial<ThenRequest> = {}): ThenRequest {
+function createRequest(overrides: Partial<VuraRequest> = {}): VuraRequest {
   return {
     method: 'GET',
     url: '/api/test',
@@ -30,9 +30,9 @@ function createRequest(overrides: Partial<ThenRequest> = {}): ThenRequest {
   };
 }
 
-function createReply(): ThenReply & { _status: number; _data: unknown } {
+function createReply(): VuraReply & { _status: number; _data: unknown } {
   const state = { _status: 200, _data: null as unknown };
-  const reply: ThenReply & typeof state = {
+  const reply: VuraReply & typeof state = {
     ...state,
     status(code: number) { state._status = code; reply._status = code; return reply; },
     header(_name: string, _value: string) { return reply; },

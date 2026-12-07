@@ -30,6 +30,8 @@ export {
 } from './config.js';
 
 export type {
+  VuraConfig,
+  VuraAdapter,
   ThenConfig,
   ThenAdapter,
   AdapterBuildContext,
@@ -101,6 +103,7 @@ export type {
 
 export {
   parseNodeBody,
+  PARSE_BODY_SOURCE,
 } from './body-parser.js';
 
 export type {
@@ -142,6 +145,9 @@ export {
 } from './handler.js';
 
 export type {
+  VuraRequest,
+  VuraReply,
+  VuraHandler,
   ThenRequest,
   ThenReply,
   ThenHandler,
@@ -297,13 +303,13 @@ export type {
 export {
   applyThenCompat,
 } from './compat.js';
-// Note: ThenRequest/ThenReply/ThenHandler are exported via handler.js above
-// (handler.js re-exports them from compat.js — no duplication needed here).
 
 export {
   startVuraServer,
   serveStaticIfFound,
   HASHED_CLIENT_BUNDLE,
+  IMMUTABLE_CACHE_CONTROL,
+  REVALIDATE_CACHE_CONTROL,
 } from './runtime/server.js';
 
 export {
@@ -335,6 +341,8 @@ export {
   readOptionalJsonBody,
   buildTaskEnvelope,
 } from './runtime/tasks.js';
+
+export { taskNameFromPattern, taskRunConfig } from './task-route.js';
 
 export type {
   TaskRunResult,
@@ -388,8 +396,8 @@ export type {
 // can import them without taking a direct @celsian/core dep.
 export { nodeToWebRequest, writeWebResponse } from '@celsian/core';
 
-// Canonical request/reply types for API route handlers (the non-deprecated
-// names behind the ThenRequest/ThenReply compat aliases).
+// Celsian's request/reply types. VuraRequest adds the parsed `body` alias the
+// API app installs; VuraReply is CelsianReply.
 export type { CelsianRequest, CelsianReply } from '@celsian/core';
 
 export {

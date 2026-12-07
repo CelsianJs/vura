@@ -1,14 +1,9 @@
 /**
- * Handler Types — deprecated aliases for CelsianRequest/CelsianReply.
- *
- * @deprecated Import from @celsian/core or @vura/core directly.
- * ThenRequest/ThenReply/ThenHandler will be removed in vura v0.6.
- * The runtime functions (finalizeNodeHandlerResult) remain here until
- * the Node dev/hot-server paths are migrated in Tasks 5-7.
+ * API handler types and the Node-side handler result normalization.
  */
 
-// Re-export deprecated type aliases from compat, their canonical home.
-export type { ThenRequest, ThenReply, ThenHandler } from './compat.js';
+// Re-export the handler types from compat, their canonical home.
+export type { VuraRequest, VuraReply, VuraHandler, ThenRequest, ThenReply, ThenHandler } from './compat.js';
 
 import type { ServerResponse } from 'node:http';
 

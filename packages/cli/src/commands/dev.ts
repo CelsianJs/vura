@@ -145,9 +145,9 @@ export async function devCommand(args: string[]): Promise<void> {
     const vite = await import('vite');
     // An optional peer the CLI does not depend on, so the specifier is a
     // variable and the module's shape is stated here.
-    const pluginMod = (await import(VITE_PLUGIN_PACKAGE)) as { thenPlugin?: VitePluginFactory; default?: VitePluginFactory };
-    const thenPlugin = pluginMod.thenPlugin ?? pluginMod.default;
-    if (!thenPlugin) throw new Error(`${VITE_PLUGIN_PACKAGE} has no thenPlugin export`);
+    const pluginMod = (await import(VITE_PLUGIN_PACKAGE)) as { vuraPlugin?: VitePluginFactory; default?: VitePluginFactory };
+    const vuraPlugin = pluginMod.vuraPlugin ?? pluginMod.default;
+    if (!vuraPlugin) throw new Error(`${VITE_PLUGIN_PACKAGE} has no vuraPlugin export`);
 
     const server = await vite.createServer({
       root: opts.projectRoot,
@@ -156,7 +156,7 @@ export async function devCommand(args: string[]): Promise<void> {
         host: opts.host,
       },
       plugins: [
-        thenPlugin({ root: opts.projectRoot, bodyLimit: opts.bodyLimit, security: opts.security }),
+        vuraPlugin({ root: opts.projectRoot, bodyLimit: opts.bodyLimit, security: opts.security }),
       ],
     });
 

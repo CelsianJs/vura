@@ -386,7 +386,7 @@ describe('cloudflareAdapter', () => {
     vi.clearAllMocks();
   });
 
-  it('returns a ThenAdapter with name "cloudflare"', () => {
+  it('returns a VuraAdapter with name "cloudflare"', () => {
     const adapter = cloudflareAdapter({ name: 'my-api' });
     expect(adapter.name).toBe('cloudflare');
     expect(typeof adapter.buildEnd).toBe('function');

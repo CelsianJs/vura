@@ -52,6 +52,8 @@ import {
   resolveSecurityHeaders,
   setSecurityHeaders,
   isSecurityHeader,
+  taskNameFromPattern,
+  taskRunConfig,
 } from '@celsian/vura-core';
 import type {
   RouteManifest,
@@ -67,9 +69,9 @@ import type {
 type CelsianApp = ReturnType<typeof createApiApp>;
 import type { Plugin, ViteDevServer } from 'vite';
 import { existsSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-export interface ThenPluginOptions {
+export interface VuraPluginOptions {
   /** Project root (default: process.cwd()) */
   root?: string;
   /** Largest API request body in bytes (vura.config `api.bodyLimit`). */
@@ -77,6 +79,9 @@ export interface ThenPluginOptions {
   /** Default response security headers (vura.config `security`). */
   security?: SecurityConfig;
 }
+
+/** @deprecated Use `VuraPluginOptions`, the same type. */
+export type ThenPluginOptions = VuraPluginOptions;
 
 type TaskAdminHeaders = {
   authorization?: string | string[];
@@ -155,7 +160,7 @@ async function buildApiApp(
     const message = err instanceof Error ? err.message : String(err);
     // Use Vite's logger so the output matches other Vite plugin messages.
     // server is captured by closure; logger is available after configureServer.
-    server.config.logger.error(`  [then] Handler error on ${path}: ${message}`, {
+    server.config.logger.error(`  [vura] Handler error on ${path}: ${message}`, {
       error: err instanceof Error ? err : new Error(message),
     });
   };
@@ -199,7 +204,7 @@ function isInside(directory: string, path: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
+export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
   let manifest: RouteManifest;
   let projectRoot: string;
   // The CelsianApp instance — rebuilt whenever the manifest is rescanned.
@@ -227,7 +232,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
 
       // Scan routes on startup
       manifest = await buildManifest(projectRoot);
-      console.log(`  [then] Scanned ${manifest.api.length} API routes, ${manifest.pages.length} pages`);
+      console.log(`  [vura] Scanned ${manifest.api.length} API routes, ${manifest.pages.length} pages`);
 
       const logger = getLogger();
       let closed = false;
@@ -270,7 +275,6 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
         const revision = sourceRevision;
 
         const { build: esbuild } = await import('esbuild');
-        const { dirname, basename, resolve } = await import('node:path');
         const absPath = resolve(projectRoot, page.filePath);
 
         let jsxImportSource = '@celsian/vura-core';
@@ -338,10 +342,10 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
             // The rebuilt app has a NEW wsRegistry; peers connected before this
             // rescan stay in the old one, so broadcasts split until reconnect.
             if (openWsConnections > 0) {
-              console.log('  [then] routes re-scanned — open WebSocket clients keep their old room registry; reconnect to rejoin');
+              console.log('  [vura] routes re-scanned — open WebSocket clients keep their old room registry; reconnect to rejoin');
             }
           } catch (err) {
-            console.error(`  [then] route re-scan failed: ${err instanceof Error ? err.message : String(err)}`);
+            console.error(`  [vura] route re-scan failed: ${err instanceof Error ? err.message : String(err)}`);
           }
         } while (revision !== sourceRevision);
       };
@@ -424,7 +428,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
         // has websocket hot routes that would silently not work.
         if (hasHotWsRoutes()) {
           console.warn(
-            '  [then] Hot routes export websocket() but the "ws" package is not installed. ' +
+            '  [vura] Hot routes export websocket() but the "ws" package is not installed. ' +
             'Install it with: pnpm add ws (or npm install ws). WebSocket upgrades are disabled in dev.',
           );
         }
@@ -532,9 +536,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
 
         if (url.pathname.startsWith('/__tasks/') && method === 'POST') {
           const taskName = url.pathname.slice('/__tasks/'.length);
-          const taskRoute = taskRoutes.find(r =>
-            r.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.') === taskName
-          );
+          const taskRoute = taskRoutes.find(r => taskNameFromPattern(r.urlPattern) === taskName);
           if (!taskRoute) {
             res.statusCode = 404;
             res.setHeader('Content-Type', 'application/json');
@@ -566,10 +568,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
 
             const runResult = await runTaskOnce({
               name: taskName,
-              config: {
-                retries: typeof taskRoute.config.retries === 'number' ? taskRoute.config.retries : 0,
-                timeout: typeof taskRoute.config.timeout === 'number' ? taskRoute.config.timeout : 30_000,
-              },
+              config: taskRunConfig(taskRoute.config),
               handler: handlerFn as (ctx: { attempt: number; input: unknown }) => unknown,
               inputSchema: isCronDispatch ? undefined : mod.input,
             }, { input });
@@ -780,4 +779,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
   };
 }
 
-export default thenPlugin;
+/** @deprecated Use `vuraPlugin`, the same function. */
+export const thenPlugin = vuraPlugin;
+
+export default vuraPlugin;

@@ -53,6 +53,15 @@ describe('vura adapter config files', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[vura\] ignoring \.vura\/project\.json: /));
   });
 
+  it('names the vura commands that fix a missing login or project link', async () => {
+    const error = vi.mocked(console.error);
+    await expect(buildEnd({})).rejects.toThrow('exit 1');
+    expect(error).toHaveBeenLastCalledWith(expect.stringContaining('Run `vura login` first.'));
+    await expect(buildEnd({ token: 't' })).rejects.toThrow('exit 1');
+    expect(error).toHaveBeenLastCalledWith(expect.stringContaining('run `vura projects create <name>` in this directory.'));
+    expect(error.mock.calls.flat().join('\n')).not.toMatch(/`then /);
+  });
+
   it('says nothing when the files are missing', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await expect(buildEnd({})).rejects.toThrow('exit 1');

@@ -6,7 +6,7 @@ import {
   validateRequest,
   VALIDATE_REQUEST_SOURCE,
 } from '../src/validation.js';
-import type { ThenRequest, ThenReply } from '../src/handler.js';
+import type { VuraRequest, VuraReply } from '../src/handler.js';
 import type { RouteSchema, ZodLikeSchema } from '../src/validation.js';
 
 // ─── Zod-like Mock Schema (mimics Zod's API without importing it) ───
@@ -96,7 +96,7 @@ function objectSchema<T extends Record<string, unknown>>(
 
 // ─── Test Helpers ───
 
-function createRequest(overrides: Partial<ThenRequest> = {}): ThenRequest {
+function createRequest(overrides: Partial<VuraRequest> = {}): VuraRequest {
   return {
     method: 'POST',
     url: '/api/test',
@@ -108,9 +108,9 @@ function createRequest(overrides: Partial<ThenRequest> = {}): ThenRequest {
   };
 }
 
-function createReply(): ThenReply & { _status: number; _data: unknown; _headers: Record<string, string> } {
+function createReply(): VuraReply & { _status: number; _data: unknown; _headers: Record<string, string> } {
   const state = { _status: 200, _data: null as unknown, _headers: {} as Record<string, string> };
-  const reply: ThenReply & typeof state = {
+  const reply: VuraReply & typeof state = {
     ...state,
     status(code: number) { state._status = code; reply._status = code; return reply; },
     header(name: string, value: string) { state._headers[name] = value; reply._headers = state._headers; return reply; },

@@ -12,20 +12,18 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkBodyLimit, checkPublicCacheControl, checkSecurityConfig, type ThenConfig } from '@celsian/vura-core/build';
+import { checkBodyLimit, checkPublicCacheControl, checkSecurityConfig, type VuraConfig } from '@celsian/vura-core/build';
 
 const CONFIG_FILES = ['vura.config.js', 'vura.config.mjs', 'vura.config.ts'];
 
-export async function loadConfig(projectRoot: string): Promise<ThenConfig> {
+export async function loadConfig(projectRoot: string): Promise<VuraConfig> {
   const root = resolve(projectRoot);
 
   for (const filename of CONFIG_FILES) {
     const configPath = join(root, filename);
     if (!existsSync(configPath)) continue;
 
-    // For .ts files, we need to use a loader or compile first.
-    // For now, support .js and .mjs directly. TypeScript support
-    // will come via the Vite plugin or tsx loader.
+    // Node 22.18 and later import a .ts config directly (type stripping).
     if (filename.endsWith('.ts')) {
       let mod: { default?: unknown };
       try {
@@ -52,9 +50,9 @@ export async function loadConfig(projectRoot: string): Promise<ThenConfig> {
   return { root };
 }
 
-function normalizeConfig(raw: unknown): Partial<ThenConfig> {
+function normalizeConfig(raw: unknown): Partial<VuraConfig> {
   if (!raw || typeof raw !== 'object') return {};
-  const config = raw as Partial<ThenConfig>;
+  const config = raw as Partial<VuraConfig>;
   checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit');
   checkSecurityConfig(config.security, 'vura.config security');
   checkPublicCacheControl(config.static?.publicCacheControl, 'vura.config static.publicCacheControl');

@@ -13,19 +13,8 @@
  */
 
 import { join } from 'node:path';
-import { buildManifest, runTaskOnce, buildTaskEnvelope } from '@celsian/vura-core';
+import { buildManifest, runTaskOnce, buildTaskEnvelope, taskNameFromPattern, taskRunConfig } from '@celsian/vura-core';
 import { importRouteModule } from './shared.js';
-
-// ─── Name helpers ────────────────────────────────────────────────────────────
-
-/**
- * Derive a human-readable task name from a manifest urlPattern.
- * "/api/report"      → "report"
- * "/api/jobs/notify" → "jobs.notify"
- */
-export function taskNameFromPattern(urlPattern: string): string {
-  return urlPattern.replace(/^\/api\//, '').replace(/\//g, '.');
-}
 
 // ─── Subcommands ─────────────────────────────────────────────────────────────
 
@@ -109,10 +98,7 @@ async function runTask(projectRoot: string, taskName: string, rawInput: string |
     if (typeof childMod.POST !== 'function') return { ok: false, error: 'Task must export POST handler' };
     const childRes = await runTaskOnce({
       name: childName,
-      config: {
-        retries: typeof childRoute.config.retries === 'number' ? childRoute.config.retries : 0,
-        timeout: typeof childRoute.config.timeout === 'number' ? childRoute.config.timeout : 30_000,
-      },
+      config: taskRunConfig(childRoute.config),
       handler: childMod.POST as (ctx: { attempt: number; input: unknown }) => unknown,
     }, { input: childPayload, hasPlatform: false, localChildDispatch });
     return childRes.status === 'completed'
@@ -123,12 +109,9 @@ async function runTask(projectRoot: string, taskName: string, rawInput: string |
   const result = await runTaskOnce(
     {
       name: taskName,
-      config: {
-        retries: typeof route.config.retries === 'number' ? route.config.retries : 0,
-        timeout: typeof route.config.timeout === 'number' ? route.config.timeout : 30_000,
-      },
+      config: taskRunConfig(route.config),
       handler: mod.POST as (ctx: { attempt: number; input: unknown }) => unknown,
-      // Phase 1: validate --input against the task's optional `input` schema.
+      // Validate --input against the task's optional `input` schema.
       inputSchema: mod.input,
     },
     { input, hasPlatform: false, localChildDispatch },
