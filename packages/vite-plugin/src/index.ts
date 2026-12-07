@@ -397,15 +397,17 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         const privateFiles = [manifest.middleware, findGlobalHooksFile(projectRoot), ...(manifest.actions ?? []).map(action => action.filePath), ...manifest.api.map(route => route.filePath)]
           .filter((file): file is string => typeof file === 'string')
           .map(file => realPath(resolve(projectRoot, file)));
-        if (candidates.some(candidate => privateDirectories.some(dir => isInside(dir, candidate)) || privateFiles.includes(candidate) ||
-          /^middleware\.(?:tsx?|jsx?|mts|mjs)$/.test(relative(realPath(srcDir), candidate))) ||
+        const privateCandidates = candidates.filter(candidate =>
+          privateDirectories.some(dir => isInside(dir, candidate)) || privateFiles.includes(candidate) ||
+          /^middleware\.(?:tsx?|jsx?|mts|mjs)$/.test(relative(realPath(srcDir), candidate)));
+        if (privateCandidates.length > 0 ||
           privateRoots.some(dir => isInside(dir, resolve(source)))) {
           const matched = apiForPath(requestPath);
           // A route in api.dir may share its URL with that directory. Only a
           // registered route without a source file or alias can dispatch here,
           // and its response never falls through to Vite's source server.
           if (matched && !pathname.startsWith('/@fs/') && isInside(apiRoot, source) &&
-              [source, ...candidates].every(path => !privateFiles.includes(path) && isDirectoryOrMissing(path))) {
+              [source, ...privateCandidates].every(path => !privateFiles.includes(path) && isDirectoryOrMissing(path))) {
             const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
             return runProjectMiddleware(req, res, () => serveApi(matched, req, res, url));
           }

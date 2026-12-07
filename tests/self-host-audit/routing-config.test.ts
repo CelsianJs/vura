@@ -181,6 +181,7 @@ it('dispatches packed Vite API routes under a colliding api directory and keeps 
     await production.kill();
   }
 
+  writeFileSync(join(root, 'public/api/status'), 'ordinary public asset');
   const vite = await bootDevServer({}, { dir: root, cliBin: viteApp.cliBin });
   try {
     expect(vite.stdout()).toContain('[vura] Scanned');
