@@ -12,6 +12,7 @@
  */
 
 import { renderToString as builtinRenderToString } from 'what-framework/server';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PluginOption } from 'vite';
 import { importBundle, loadEnvFiles } from './shared.js';
 import { loadConfig } from '../config-loader.js';
@@ -471,134 +472,62 @@ export async function startStandaloneServer(
     return cache.text.get(page.filePath)!;
   }
 
-  const securityHeaders = resolveSecurityHeaders(opts.security);
-  const server = createServer(async (req, res) => {
-    // The same defaults as the production server, so dev and prod agree.
-    setSecurityHeaders(res, securityHeaders);
-    const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
-    if (reload.handle(req, res, url)) return;
-    // A request stays on one committed generation, even across async renders.
-    const requestManifest = manifest;
-    const requestApiApp = apiApp;
-    const requestApiRoutes = compiledApiRoutes;
-    const requestPages = compiledPages;
-    const requestModules = moduleCache;
-    const requestBundles = browserBundleCache;
-    const requestInternalPaths = internalPaths;
-    const requestActionIds = actionIds;
-    const reloadScript = reload.scriptPath();
-    const method = (req.method ?? 'GET').toUpperCase();
-    const reqCtx = logger.requestStart(method, url.pathname);
-    const log = logger.child(reqCtx.requestId);
+  /** One request, pinned to the generation of routes and modules it arrived under. */
+  interface DevRequest {
+    req: IncomingMessage;
+    res: ServerResponse;
+    url: URL;
+    method: string;
+    requestId: string;
+    log: ReturnType<typeof logger.child>;
+    reloadScript: string;
+    manifest: RouteManifest;
+    modules: ModuleCache;
+    bundles: BrowserBundles;
+    apiApp: typeof apiApp;
+    apiRoutes: typeof compiledApiRoutes;
+    internalPaths: typeof internalPaths;
+    actionIds: typeof actionIds;
+    pages: CompiledPageRoute[];
+  }
 
-    // Track response to log at end
-    res.on("finish", () => {
-      logger.requestEnd(reqCtx, res.statusCode);
-    });
-
-    // CORS headers are opt-in for dev mode; no wildcard CORS by default. With
-    // them on, dev answers every preflight itself. Without them, OPTIONS takes
-    // the production server's path, so a route's own OPTIONS export runs.
-    const corsOrigin = process.env.THEN_CORS_ORIGIN;
-    if (corsOrigin) {
-      res.setHeader('Access-Control-Allow-Origin', corsOrigin);
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
-      res.setHeader('Access-Control-Max-Age', '86400');
-      if (method === 'OPTIONS') {
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-    }
-
-    // ── Middleware ──
-    // Before static serving, before routes: an auth guard has to be able to
-    // keep a visitor away from a page, and a page may be a prerendered file.
-    let middlewareHeaders: Headers | undefined;
-    {
-      try {
-        const runner = await currentMiddlewareRunner(requestManifest, requestModules);
-        if (runner.enabled) {
-          const webReq = new Request(url.toString(), {
-            method,
-            headers: req.headers as Record<string, string>,
-          });
-          const outcome = await runner.run(webReq, url);
-          if (outcome.response) {
-            const headers: Record<string, string> = {};
-            outcome.response.headers.forEach((v, k) => { headers[k] = v; });
-            res.writeHead(outcome.response.status, headers);
-            res.end(outcome.response.body ? await outcome.response.text() : '');
-            return;
-          }
-          middlewareHeaders = outcome.headers;
-        }
-        if (middlewareHeaders) {
-          for (const [k, v] of middlewareHeaders) {
-            if (!res.hasHeader(k) || isSecurityHeader(securityHeaders, k)) res.setHeader(k, v);
-          }
-        }
-      } catch (err) {
-        logger.error(`[vura] middleware request failed: ${err instanceof Error ? err.message : String(err)}`);
-        const html = req.headers.accept?.includes('text/html');
-        res.writeHead(500, { 'Content-Type': html ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' });
-        const message = 'Middleware failed. See the dev server log.';
-        res.end(html ? devErrorDocument(`<h1>500 — Server Error</h1><p>${message}</p>`, reloadScript) : message);
-        return;
-      }
-    }
-
-    // public/ files, served by the production server's code: the same
-    // symlink guard, Cache-Control (static.publicCacheControl), ETag,
-    // Last-Modified, 304 and precompressed copies.
-    if (await serveStaticIfFound([join(opts.projectRoot, 'public')], url.pathname, method, res, 0, false, undefined, {
-      requestHeaders: req.headers,
-      publicCacheControl: opts.publicCacheControl,
-    })) return;
-
-    // Health check
-    if (url.pathname === '/__health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, framework: 'Vura', mode: 'dev' }));
-      return;
-    }
-
-    // Task management endpoints
+  /** `GET /__tasks` lists the tasks; `POST /__tasks/<name>` runs one. Local requests only. */
+  async function serveTasks(scope: DevRequest): Promise<boolean> {
+    const { req, res, url, method } = scope;
     if (url.pathname.startsWith('/__tasks')) {
       if (!isTaskAdminRequestAuthorized(req.headers, req.socket?.remoteAddress)) {
         res.writeHead(403, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Forbidden' }));
-        return;
+        return true;
       }
     }
 
     if (url.pathname === '/__tasks' && method === 'GET') {
-      const taskRoutes = requestManifest.api.filter(r => r.kind === 'task');
+      const taskRoutes = scope.manifest.api.filter(r => r.kind === 'task');
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         tasks: taskRoutes.map(r => ({ name: r.urlPattern, config: r.config })),
       }));
-      return;
+      return true;
     }
 
     if (url.pathname.startsWith('/__tasks/') && method === 'POST') {
       const taskName = url.pathname.slice('/__tasks/'.length);
-      const taskRoutes = requestManifest.api.filter(r => r.kind === 'task');
+      const taskRoutes = scope.manifest.api.filter(r => r.kind === 'task');
       const taskRoute = taskRoutes.find(r =>
         r.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.') === taskName
       );
       if (!taskRoute) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Task not found: ' + taskName }));
-        return;
+        return true;
       }
       try {
-        const mod = await loadHandlerCached(taskRoute.filePath, requestModules);
+        const mod = await loadHandlerCached(taskRoute.filePath, scope.modules);
         if (typeof mod.POST !== 'function') {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'Task must export POST handler' }));
-          return;
+          return true;
         }
         const body = await parseNodeBody(req);
         // Accept both `{ input: ... }` (legacy admin convention + the platform's
@@ -622,12 +551,12 @@ export async function startStandaloneServer(
         // Off-platform child dispatcher so `step.waitForTask` resolves the child
         // in-process during `vura dev` (no durable platform → waits run locally).
         const localChildDispatch: LocalChildDispatch = async (childName, childPayload) => {
-          const childRoute = requestManifest.api.find(
+          const childRoute = scope.manifest.api.find(
             (r) => r.kind === 'task' &&
               r.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.') === childName,
           );
           if (!childRoute) return { ok: false, error: `Task not found: ${childName}` };
-          const childMod = await loadHandlerCached(childRoute.filePath, requestModules);
+          const childMod = await loadHandlerCached(childRoute.filePath, scope.modules);
           if (typeof childMod.POST !== 'function') return { ok: false, error: 'Task must export POST handler' };
           const childRes = await runTaskOnce({
             name: childName,
@@ -661,7 +590,7 @@ export async function startStandaloneServer(
         if (runResult.validationError) {
           res.writeHead(runResult.validationError.statusCode, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(runResult.validationError.body));
-          return;
+          return true;
         }
 
         // Additive envelope + legacy status/result for backward compatibility.
@@ -670,88 +599,88 @@ export async function startStandaloneServer(
         res.end(JSON.stringify({ ...envelope, status: runResult.status, ...(runResult.error !== undefined ? { error: runResult.error } : {}) }));
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
-        reportError(error, { method, path: url.pathname, requestId: reqCtx.requestId }, logger);
+        reportError(error, { method, path: url.pathname, requestId: scope.requestId }, logger);
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: error.message }));
       }
-      return;
+      return true;
     }
+    return false;
+  }
 
-    // Route info
-    if (url.pathname === '/' && requestManifest.pages.length === 0 && !req.headers.accept?.includes('text/html')) {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
-        framework: 'Vura',
-        mode: 'dev',
-        routes: requestManifest.api.map(r => r.methods.map(m => `${m} ${r.urlPattern}`)).flat(),
-      }));
-      return;
-    }
-
-    // Try API route matching via CelsianApp.handle, as in production
+  /** API routes and internal endpoints, through the same Celsian app as production. False when no route matches the path. */
+  async function serveApi(scope: DevRequest): Promise<boolean> {
+    const { req, res, url, method } = scope;
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__vura/')) {
       // Route-existence pre-check (method-agnostic): if no manifest API route
       // pattern matches this pathname, skip celsian entirely and fall through to
       // pages/404. This also correctly passes through intentional handler 404s —
       // if the route exists but returns 404, that response is delivered as-is.
-      if (matchApiPath(requestApiRoutes, url.pathname) || requestInternalPaths.includes(url.pathname)) {
+      if (matchApiPath(scope.apiRoutes, url.pathname) || scope.internalPaths.includes(url.pathname)) {
         try {
           if (url.pathname === ACTION_ENDPOINT && method === 'POST') {
             const id = req.headers['x-vura-action'];
-            if (typeof id === 'string' && !requestActionIds.has(id)) {
+            if (typeof id === 'string' && !scope.actionIds.has(id)) {
               res.writeHead(404, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ error: 'Action not found' }));
-              return;
+              return true;
             }
           }
           const webReq = nodeToWebRequest(req, url);
-          const webRes = await requestApiApp.handle(webReq);
+          const webRes = await scope.apiApp.handle(webReq);
           // A matched route's response is always delivered — including intentional
           // 404s from the handler. The pre-check above guarantees the route exists.
           await writeWebResponse(res, webRes);
-          return;
+          return true;
         } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
-          reportError(error, { method, path: url.pathname, requestId: reqCtx.requestId }, logger);
+          reportError(error, { method, path: url.pathname, requestId: scope.requestId }, logger);
           if (!res.writableEnded) {
             res.writeHead(500, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: error.message }));
           }
-          return;
+          return true;
         }
       }
       // No manifest route matched — fall through to pages/404.
     }
+    return false;
+  }
 
-    // Serve on-demand browser bundles for client/hybrid pages (mirrors the
-    // production /_then/pages/*.js layout emitted by `vura build`).
+  /** A client or hybrid page's browser bundle, built on request at the `/_then/pages/*.js` path `vura build` writes it to. */
+  async function serveBrowserBundle(scope: DevRequest): Promise<boolean> {
+    const { req, res, url, method } = scope;
     if (method === 'GET' && url.pathname.startsWith('/_then/pages/') && url.pathname.endsWith('.js')) {
-      const target = requestManifest.pages.find(
+      const target = scope.manifest.pages.find(
         p => (p.mode === 'client' || p.mode === 'hybrid') && browserScriptPath(p) === url.pathname,
       );
       if (target) {
         try {
-          const code = await bundleBrowserPage(target, requestBundles);
+          const code = await bundleBrowserPage(target, scope.bundles);
           res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
           res.end(code);
         } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
-          reportError(error, { method: 'GET', path: url.pathname, requestId: reqCtx.requestId }, logger);
+          reportError(error, { method: 'GET', path: url.pathname, requestId: scope.requestId }, logger);
           if (!res.writableEnded) {
             res.writeHead(500, { 'Content-Type': 'text/javascript' });
             res.end(`console.error(${JSON.stringify('[vura] client bundle failed: ' + error.message)});`);
           }
         }
-        return;
+        return true;
       }
     }
+    return false;
+  }
 
-    // Try server-mode page matching (uses shared compilePageRoutes/matchPageRoute)
+  /** A page render for GET and HEAD, through the production renderer. */
+  async function servePage(scope: DevRequest): Promise<boolean> {
+    const { req, res, url, method } = scope;
     if (method === 'GET' || method === 'HEAD') {
-      const pageMatch = matchPageRoute(requestPages, url.pathname);
+      const pageMatch = matchPageRoute(scope.pages, url.pathname);
       if (pageMatch) {
         try {
-          const mod = await loadHandlerCached(pageMatch.page.filePath, requestModules);
+          const mod = await loadHandlerCached(pageMatch.page.filePath, scope.modules);
           const Component = mod.default;
           const pageConfig = (mod.page ?? {}) as Partial<Parameters<typeof wrapDocument>[1]>;
 
@@ -763,20 +692,20 @@ export async function startStandaloneServer(
           if (pageMatch.page.mode === 'client') {
             const layoutModules = await Promise.all(
               (pageMatch.page.layouts ?? []).map((layoutPath) =>
-                layoutExportsLoader(opts.projectRoot, layoutPath) ? loadHandlerCached(layoutPath, requestModules) : undefined,
+                layoutExportsLoader(opts.projectRoot, layoutPath) ? loadHandlerCached(layoutPath, scope.modules) : undefined,
               ),
             );
             const html = wrapDocument(CLIENT_PAGE_SHELL, {
               title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
               meta: pageConfig.meta ?? [],
               styles: pageConfig.styles ?? [],
-              scripts: [...(pageConfig.scripts ?? []), browserScriptPath(pageMatch.page), reloadScript],
+              scripts: [...(pageConfig.scripts ?? []), browserScriptPath(pageMatch.page), scope.reloadScript],
               head: pageConfig.head ?? '',
               bodyEnd: await clientLayoutPayload(pageMatch.page, layoutModules),
             });
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
             res.end(method === 'HEAD' ? '' : html);
-            return;
+            return true;
           }
 
           if (typeof Component === 'function') {
@@ -785,7 +714,7 @@ export async function startStandaloneServer(
             // in `vura dev` as they do in a built app.
             const layoutModules: Record<string, unknown>[] = [];
             for (const layoutPath of pageMatch.page.layouts ?? []) {
-              layoutModules.push(await loadHandlerCached(layoutPath, requestModules));
+              layoutModules.push(await loadHandlerCached(layoutPath, scope.modules));
             }
 
             const runtimePage: RuntimePage = {
@@ -810,7 +739,7 @@ export async function startStandaloneServer(
             // server that renders a streamed page as a string would hide
             // exactly the bugs streaming introduces.
             if (isStreamingPage(runtimePage)) {
-              let streamed = await devStreamRouteFor(pageMatch.page, reloadScript)({
+              let streamed = await devStreamRouteFor(pageMatch.page, scope.reloadScript)({
                 path: url.pathname,
                 query: queryFromUrl(url),
                 route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage },
@@ -819,15 +748,15 @@ export async function startStandaloneServer(
               });
               streamed.headers.set('Cache-Control', 'private, no-store');
               if (method !== 'HEAD' && streamed.status >= 400 && streamed.body && streamed.headers.get('content-type')?.includes('text/html')) {
-                const html = withReloadClient(await streamed.text(), reloadScript);
+                const html = withReloadClient(await streamed.text(), scope.reloadScript);
                 streamed.headers.delete('content-length');
                 streamed = new Response(html, { status: streamed.status, statusText: streamed.statusText, headers: streamed.headers });
               }
               await writeWebResponse(res, streamed);
-              return;
+              return true;
             }
 
-            const result = await devRenderRouteFor(pageMatch.page, reloadScript)({
+            const result = await devRenderRouteFor(pageMatch.page, scope.reloadScript)({
               path: url.pathname,
               query: queryFromUrl(url),
               config: { mode: 'server' as const },
@@ -841,26 +770,142 @@ export async function startStandaloneServer(
               ...(result.headers ?? {}),
               'Cache-Control': 'private, no-store',
             });
-            res.end(method === 'HEAD' ? '' : result.status >= 400 ? withReloadClient(result.html, reloadScript) : result.html);
-            return;
+            res.end(method === 'HEAD' ? '' : result.status >= 400 ? withReloadClient(result.html, scope.reloadScript) : result.html);
+            return true;
           }
         } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
-          reportError(error, { method: 'GET', path: url.pathname, requestId: reqCtx.requestId }, logger);
-          log.error(`page render error ${url.pathname}`, { error: error.message });
+          reportError(error, { method: 'GET', path: url.pathname, requestId: scope.requestId }, logger);
+          scope.log.error(`page render error ${url.pathname}`, { error: error.message });
           if (!res.writableEnded) {
             res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
-            res.end(method === 'HEAD' ? '' : devErrorDocument(`<h1>500 — Server Error</h1><pre>${escapeHtml(error.message)}</pre>`, reloadScript));
+            res.end(method === 'HEAD' ? '' : devErrorDocument(`<h1>500 — Server Error</h1><pre>${escapeHtml(error.message)}</pre>`, scope.reloadScript));
           }
-          return;
+          return true;
         }
       }
     }
+    return false;
+  }
+
+  const securityHeaders = resolveSecurityHeaders(opts.security);
+  const server = createServer(async (req, res) => {
+    // The same defaults as the production server, so dev and prod agree.
+    setSecurityHeaders(res, securityHeaders);
+    const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+    if (reload.handle(req, res, url)) return;
+    const method = (req.method ?? 'GET').toUpperCase();
+    const reqCtx = logger.requestStart(method, url.pathname);
+    // A request stays on one committed generation, even across async renders.
+    const scope: DevRequest = {
+      req, res, url, method,
+      requestId: reqCtx.requestId,
+      log: logger.child(reqCtx.requestId),
+      reloadScript: reload.scriptPath(),
+      manifest,
+      modules: moduleCache,
+      bundles: browserBundleCache,
+      apiApp,
+      apiRoutes: compiledApiRoutes,
+      internalPaths,
+      actionIds,
+      pages: compiledPages,
+    };
+
+    // Track response to log at end
+    res.on("finish", () => {
+      logger.requestEnd(reqCtx, res.statusCode);
+    });
+
+    // CORS headers are opt-in for dev mode; no wildcard CORS by default. With
+    // them on, dev answers every preflight itself. Without them, OPTIONS takes
+    // the production server's path, so a route's own OPTIONS export runs.
+    const corsOrigin = process.env.THEN_CORS_ORIGIN;
+    if (corsOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', corsOrigin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      res.setHeader('Access-Control-Max-Age', '86400');
+      if (method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
+
+    // ── Middleware ──
+    // Before static serving, before routes: an auth guard has to be able to
+    // keep a visitor away from a page, and a page may be a prerendered file.
+    let middlewareHeaders: Headers | undefined;
+    {
+      try {
+        const runner = await currentMiddlewareRunner(scope.manifest, scope.modules);
+        if (runner.enabled) {
+          const webReq = new Request(url.toString(), {
+            method,
+            headers: req.headers as Record<string, string>,
+          });
+          const outcome = await runner.run(webReq, url);
+          if (outcome.response) {
+            const headers: Record<string, string> = {};
+            outcome.response.headers.forEach((v, k) => { headers[k] = v; });
+            res.writeHead(outcome.response.status, headers);
+            res.end(outcome.response.body ? await outcome.response.text() : '');
+            return;
+          }
+          middlewareHeaders = outcome.headers;
+        }
+        if (middlewareHeaders) {
+          for (const [k, v] of middlewareHeaders) {
+            if (!res.hasHeader(k) || isSecurityHeader(securityHeaders, k)) res.setHeader(k, v);
+          }
+        }
+      } catch (err) {
+        logger.error(`[vura] middleware request failed: ${err instanceof Error ? err.message : String(err)}`);
+        const html = req.headers.accept?.includes('text/html');
+        res.writeHead(500, { 'Content-Type': html ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' });
+        const message = 'Middleware failed. See the dev server log.';
+        res.end(html ? devErrorDocument(`<h1>500 — Server Error</h1><p>${message}</p>`, scope.reloadScript) : message);
+        return;
+      }
+    }
+
+    // public/ files, served by the production server's code: the same
+    // symlink guard, Cache-Control (static.publicCacheControl), ETag,
+    // Last-Modified, 304 and precompressed copies.
+    if (await serveStaticIfFound([join(opts.projectRoot, 'public')], url.pathname, method, res, 0, false, undefined, {
+      requestHeaders: req.headers,
+      publicCacheControl: opts.publicCacheControl,
+    })) return;
+
+    // Health check
+    if (url.pathname === '/__health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, framework: 'Vura', mode: 'dev' }));
+      return;
+    }
+
+    if (await serveTasks(scope)) return;
+
+    // Route info
+    if (url.pathname === '/' && scope.manifest.pages.length === 0 && !req.headers.accept?.includes('text/html')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        framework: 'Vura',
+        mode: 'dev',
+        routes: scope.manifest.api.map(r => r.methods.map(m => `${m} ${r.urlPattern}`)).flat(),
+      }));
+      return;
+    }
+
+    if (await serveApi(scope)) return;
+    if (await serveBrowserBundle(scope)) return;
+    if (await servePage(scope)) return;
 
     // 404
     if ((method === 'GET' || method === 'HEAD') && req.headers.accept?.includes('text/html')) {
       res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
-      res.end(method === 'HEAD' ? '' : devErrorDocument('<h1>404 — Not Found</h1>', reloadScript));
+      res.end(method === 'HEAD' ? '' : devErrorDocument('<h1>404 — Not Found</h1>', scope.reloadScript));
       return;
     }
     res.writeHead(404, { 'Content-Type': 'application/json' });
