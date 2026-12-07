@@ -14,7 +14,7 @@ import { generateClientPageEntry, vuraActionsStubPlugin, vuraBrowserResolvePlugi
 import type { PageRoute } from '@celsian/vura-core';
 import type { BuildContext, BuildResult } from 'esbuild';
 import { clientEntriesPlugin, clientEntryPoint, clientEntryText, layoutSpecifiers } from './client-entries.js';
-import { SERVER_EXTERNALS, devJsxImportSource } from './shared.js';
+import { DEV_CACHE_SUBPATH, SERVER_EXTERNALS, devJsxImportSource } from './shared.js';
 
 export interface DevBundle {
   text: string;
@@ -38,7 +38,7 @@ export interface DevBuildOptions {
 }
 
 export function createDevBundler(projectRoot: string) {
-  const outdir = join(projectRoot, 'node_modules', '.then-dev-cache', 'out');
+  const outdir = join(projectRoot, DEV_CACHE_SUBPATH, 'out');
   const metaKey = (file: string) => relative(projectRoot, file).split(sep).join('/');
   // A plugin namespace prefixes the path: the actions stub plugin loads
   // `src/actions/*` as `vura-action-stub:/abs/path`. Strip it so an edit to

@@ -1,12 +1,10 @@
 /**
- * `vura dev` — Start the local development server.
+ * `vura dev`: start the local development server.
  *
- * Uses Vite under the hood with @celsian/vura-vite-plugin for:
- * - API route hot-reloading (CelsianJS-compatible req/reply)
- * - Server-mode page rendering (SSR with getServerData)
- * - Task management endpoints (/__tasks/*)
- * - File-based routing with automatic route scanning
- * - TypeScript compilation via Vite's esbuild transform
+ * With Vite and @celsian/vura-vite-plugin installed, it runs Vite with that
+ * plugin. Otherwise it runs the standalone Node server in this file: esbuild
+ * bundles each route (dev-bundles.ts), and a file watcher rebuilds what
+ * changed and reloads the browser (standalone-reload.ts).
  *
  * Usage:
  *   vura dev              — Start dev server on port 3000
@@ -15,7 +13,7 @@
 
 import { renderToString as builtinRenderToString } from 'what-framework/server';
 import type { PluginOption } from 'vite';
-import { importBundle } from './shared.js';
+import { importBundle, parseEnvFile } from './shared.js';
 import { loadConfig } from '../config-loader.js';
 import { createDevBundler, type DevBuildOptions, type DevBundle } from './dev-bundles.js';
 import { changedFiles, createStandaloneReload, emptiedFiles, sourceSnapshot, watchStandaloneSource } from './standalone-reload.js';
@@ -27,6 +25,8 @@ import {
   matchApiPath,
   getLogger,
   wrapDocument,
+  DEFAULT_PAGE_TITLE,
+  CLIENT_PAGE_SHELL,
   clientLayoutPayload,
   layoutExportsLoader,
   escapeHtml,
@@ -136,25 +136,14 @@ async function loadEnvFiles(projectRoot: string): Promise<void> {
   for (const envFile of envFiles) {
     try {
       const content = await rf(pjoin(projectRoot, envFile), 'utf-8');
-      for (const line of content.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const eqIndex = trimmed.indexOf('=');
-        if (eqIndex === -1) continue;
-        const key = trimmed.slice(0, eqIndex).trim();
-        let value = trimmed.slice(eqIndex + 1).trim();
-        // Strip surrounding quotes
-        if ((value.startsWith('"') && value.endsWith('"')) ||
-            (value.startsWith("'") && value.endsWith("'"))) {
-          value = value.slice(1, -1);
-        }
+      for (const { key, value } of parseEnvFile(content)) {
         // Don't override existing env vars (earlier files take precedence)
         if (process.env[key] === undefined) {
           process.env[key] = value;
         }
       }
     } catch {
-      // File doesn't exist — skip silently
+      // A missing or unreadable file is skipped.
     }
   }
 }
@@ -725,7 +714,7 @@ export async function startStandaloneServer(
       return;
     }
 
-    // Try API route matching via CelsianApp.handle (A1.3 dev/prod parity)
+    // Try API route matching via CelsianApp.handle, as in production
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__vura/')) {
       // Route-existence pre-check (method-agnostic): if no manifest API route
       // pattern matches this pathname, skip celsian entirely and fall through to
@@ -803,8 +792,8 @@ export async function startStandaloneServer(
                 layoutExportsLoader(opts.projectRoot, layoutPath) ? loadHandlerCached(layoutPath, requestModules) : undefined,
               ),
             );
-            const html = wrapDocument('<div id="loading">Loading...</div>', {
-              title: pageConfig.title ?? 'Vura App',
+            const html = wrapDocument(CLIENT_PAGE_SHELL, {
+              title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
               meta: pageConfig.meta ?? [],
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(pageMatch.page), reloadScript],
@@ -817,13 +806,9 @@ export async function startStandaloneServer(
           }
 
           if (typeof Component === 'function') {
-            // Rendered by the SAME function the production server uses.
-            // The dev server used to carry its own copy of this logic, and it
-            // drifted: it called the component directly instead of through
-            // `h()`, it knew only `getServerData` and not `loader`, and it had
-            // no layout data, no payload and no notFound/redirect. So RFC 0001
-            // loaders worked in a built app and failed in `vura dev`, which is
-            // where a developer meets the feature first.
+            // Rendered by the same function the production server uses, so
+            // loaders, layout data, the payload and notFound/redirect behave
+            // in `vura dev` as they do in a built app.
             const layoutModules: Record<string, unknown>[] = [];
             for (const layoutPath of pageMatch.page.layouts ?? []) {
               layoutModules.push(await loadHandlerCached(layoutPath, requestModules));
@@ -1132,9 +1117,3 @@ export async function startStandaloneServer(
 function sameRoutes(a: RouteManifest, b: RouteManifest): boolean {
   return JSON.stringify({ ...a, timestamp: undefined }) === JSON.stringify({ ...b, timestamp: undefined });
 }
-
-// All rendering, matching, parsing, and escaping utilities are now imported
-// from @celsian/vura-core — no local copies needed. See:
-//   wrapDocument, escapeHtml — from static-render.ts; renderToString — from what-framework/server
-//   compilePageRoutes, matchPageRoute — from match.ts
-//   createApiApp, nodeToWebRequest, writeWebResponse — A1.3 celsian API path

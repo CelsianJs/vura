@@ -10,9 +10,15 @@
  * renderer into that graph and made the bundle unbuildable — which is a large
  * part of why those targets served no pages.
  *
- * static-render.ts re-exports all three names, so `wrapDocument` and
+ * static-render.ts re-exports these names, so `wrapDocument` and
  * `escapeHtml` keep their documented import path.
  */
+
+/** The title of a page that sets none. */
+export const DEFAULT_PAGE_TITLE = 'Vura App';
+
+/** A client page's body until its browser module mounts the app. */
+export const CLIENT_PAGE_SHELL = '<div id="loading">Loading...</div>';
 
 export interface DocumentOptions {
   title: string;

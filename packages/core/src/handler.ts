@@ -7,7 +7,7 @@
  * the Node dev/hot-server paths are migrated in Tasks 5-7.
  */
 
-// Re-export deprecated type aliases from compat (canonical home post-A1.3)
+// Re-export deprecated type aliases from compat, their canonical home.
 export type { ThenRequest, ThenReply, ThenHandler } from './compat.js';
 
 import type { ServerResponse } from 'node:http';

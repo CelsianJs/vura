@@ -4,10 +4,11 @@
  * 1. Scan routes → build manifest
  * 2. Bundle browser entries for client and hybrid pages
  * 3. Render build-time pages (static, client shells, hybrid HTML) → dist/static
- * 4. Copy public/ → dist/public
+ * 4. Copy public/ → dist/public, then precompress static assets when there is
+ *    no adapter
  * 5. core build(): server entry, function entries, task entries, manifest.json,
  *    then adapter.buildEnd()
- * 6. Emit hot deploy templates (Dockerfile, fly.toml, package.json)
+ * 6. Write dist/package.json, plus Dockerfile and fly.toml for hot routes
  *
  * The adapter runs last, and the two steps that write dist/static and
  * dist/public run before it, because an adapter that serves prerendered pages
@@ -17,10 +18,12 @@
 // The build-time subset: the package root also loads the server runtime.
 import { buildManifest, build, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, pruneStaleOutputs, precompressStaticAssets } from '@celsian/vura-core/build';
 import type { Plugin } from 'esbuild';
-import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join as pathJoin, resolve as pathResolve, relative, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadConfig } from '../config-loader.js';
 import { clientEntriesPlugin, clientEntryPoint, clientEntryText, layoutSpecifiers } from './client-entries.js';
 import { plural } from '../plural.js';
@@ -29,15 +32,9 @@ import { plural } from '../plural.js';
  * Remove hashed page bundles that this build did not emit.
  *
  * Bundle filenames carry a content hash, so every edit to a client or hybrid
- * page produces a new name and orphans the old one. Nothing removed those, so
- * `dist/static/_then/pages` grew with every incremental build and the dead
- * copies shipped to whatever the project deployed to.
- *
- * The sweep itself now lives in core as `pruneStaleOutputs`, because the same
- * accretion happens to `dist/server`, `dist/functions` and each adapter's own
- * output directory, and four copies of a recursive delete is four chances to
- * fix one and not the others. This wrapper is the client-bundle name and the
- * client-bundle reason; the behaviour is shared.
+ * page produces a new name and orphans the old one. The sweep is core's
+ * `pruneStaleOutputs`, shared with `dist/server`, `dist/functions` and the
+ * adapters' output directories.
  */
 export async function pruneStaleBundles(
   dir: string,
@@ -110,26 +107,18 @@ const nativeImport = (specifier: string): Promise<Record<string, unknown>> => im
  *   - `what-framework`, because API and page route modules are bundled with it
  *     kept external (see bundleRouteModule's `keepWhatFwExternal`). Without the
  *     dependency the container starts and dies on the first request to any API
- *     route with `ERR_MODULE_NOT_FOUND: what-framework/server`. It was only ever
- *     absent from this file, never from the imports.
+ *     route with `ERR_MODULE_NOT_FOUND: what-framework/server`.
  *   - `ws`, when the project has WebSocket routes.
  *
  * It is pinned to the version the project actually resolved, so the container
  * runs the What the app was built and tested against rather than whatever
- * `latest` is on deploy day.
- *
- * This runs for EVERY build. It used to run only for projects with hot routes,
- * which is unrelated to whether the bundles import anything.
+ * `latest` is on deploy day. It runs on every build, hot routes or not.
  */
 async function emitDeployPackageJson(
   distDir: string,
   projectRoot: string,
   hasWsRoutes: boolean,
 ): Promise<void> {
-  const { writeFile, readFile, mkdir } = await import('node:fs/promises');
-  const { existsSync } = await import('node:fs');
-  const { join } = await import('node:path');
-
   await mkdir(distDir, { recursive: true });
 
   const pkgPath = join(distDir, 'package.json');
@@ -169,12 +158,11 @@ function resolveWhatFrameworkVersion(projectRoot: string): string | null {
   // specifier. `require('what-framework/package.json')` looks like the obvious
   // way to do this and cannot work: what-framework's `exports` map lists `.`,
   // `./server`, `./router` and friends, and Node refuses any subpath an
-  // exports map does not name — including './package.json'. Every real install
-  // therefore threw ERR_PACKAGE_PATH_NOT_EXPORTED, the version came back null,
-  // and dist/package.json shipped without the dependency the container needs.
+  // exports map does not name, './package.json' included
+  // (ERR_PACKAGE_PATH_NOT_EXPORTED).
   let dir = projectRoot;
   for (let depth = 0; depth < 10; depth++) {
-    const candidate = pathJoin(dir, 'node_modules', 'what-framework', 'package.json');
+    const candidate = join(dir, 'node_modules', 'what-framework', 'package.json');
     if (existsSync(candidate)) {
       try {
         const manifest = JSON.parse(readFileSync(candidate, 'utf8')) as { version?: string };
@@ -184,7 +172,7 @@ function resolveWhatFrameworkVersion(projectRoot: string): string | null {
       }
       return null;
     }
-    const parent = pathResolve(dir, '..');
+    const parent = resolve(dir, '..');
     if (parent === dir) break;
     dir = parent;
   }
@@ -198,9 +186,6 @@ async function emitHotDeployTemplates(
   distDir: string,
   appName: string,
 ): Promise<void> {
-  const { writeFile, mkdir } = await import('node:fs/promises');
-  const { join } = await import('node:path');
-
   await mkdir(distDir, { recursive: true });
 
   // Dockerfile
@@ -235,10 +220,6 @@ export async function buildCommand(_args: string[]): Promise<void> {
 
   // Shared esbuild helpers
   const { build: esbuild } = await import('esbuild');
-  const { join, resolve } = await import('node:path');
-  const { mkdir, writeFile, rm, readdir } = await import('node:fs/promises');
-  const { existsSync } = await import('node:fs');
-  const { createHash } = await import('node:crypto');
 
   const cliRequire = createRequire(import.meta.url);
   const projectRequire = createRequire(join(root, 'package.json'));
@@ -258,9 +239,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
   // Plugin to help esbuild resolve ESM-only package exports.
   // Searches from the project root first (the user's installed copy), then
   // from the CLI's own location (monorepo/test environments).
-  const { fileURLToPath } = await import('node:url');
-  const { dirname: pathDirname } = await import('node:path');
-  const cliDir = pathDirname(fileURLToPath(import.meta.url));
+  const cliDir = dirname(fileURLToPath(import.meta.url));
   function findNodeModules(pkg: string): string {
     for (const base of [root, cliDir]) {
       let dir = base;
@@ -284,13 +263,11 @@ export async function buildCommand(_args: string[]): Promise<void> {
    * so `require.resolve` cannot find them. A **server** bundle must keep them
    * external, and this is the switch that says which.
    *
-   * It exists because an `onResolve` that returns a path *beats* esbuild's
-   * `external` list. Setting both, as the build-time page loader did, silently
-   * loses: the page module inlined its own copy of what-core while
-   * `renderToString` ran from the installed one, the two disagreed about which
-   * component was rendering, and `useSignal()` threw "can only be called
-   * inside a component function" in every `static` and `hybrid` page. Loaders
-   * escaped it only because `@celsian/vura-core` is not intercepted here.
+   * It exists because an `onResolve` that returns a path beats esbuild's
+   * `external` list. A server bundle that inlined its own what-core would
+   * disagree with the installed `renderToString` about which component is
+   * rendering, and every hook would throw "can only be called inside a
+   * component function".
    */
   const packageExports = new Map<string, Record<string, { production?: unknown } | undefined> | null>();
   /**
@@ -373,17 +350,8 @@ export async function buildCommand(_args: string[]): Promise<void> {
   /** Server bundles: what-framework stays external, so the process holds one copy. */
   const serverEsmResolvePlugin = makeEsmResolvePlugin({ inlineWhatFramework: false });
 
-  // Steps 3a and 3b used to live here: the CLI bundled every server-mode page
-  // and every layout into `dist/server/pages/`, and then core's `build()` ran
-  // `bundleServerPageModules()` over the same inputs and overwrote every one of
-  // those files. The output was byte-identical, so the only thing the CLI's
-  // copy produced was a second esbuild pass per page and per layout on every
-  // build, plus a second copy of the resolve configuration to keep in sync with
-  // core's. The `useSignal` bug shipped through exactly that kind of duplicate:
-  // one copy was fixed and the other was not.
-  //
-  // Page and layout bundling now happens once, in core. `serverEsmResolvePlugin`
-  // below is still used for the standalone entry.
+  // Server-mode pages and layouts are bundled once, by core's `build()` in
+  // step 5. `serverEsmResolvePlugin` is for the build-time render in step 3.
 
   // 2. Bundle browser entries for client and hybrid pages.
   // Each bundle is a generated wrapper (generateClientPageEntry) that imports
@@ -413,7 +381,6 @@ export async function buildCommand(_args: string[]): Promise<void> {
     // self-contained bundle with its own copy of what-framework. A split build
     // is named by esbuild and keeps the entry's `?<n>` suffix, which only an
     // unminified build prints.
-    const { dirname, basename } = await import('node:path');
     const entries = browserPages.map((page) => {
       const absPath = resolve(root, page.filePath);
       return {
@@ -526,11 +493,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
       }
     }
 
-    // Drop bundles left behind by earlier builds. The filename carries a
-    // content hash, so editing a page emits a new name and orphans the old
-    // one, which nothing then removes: `dist/` grew with every incremental
-    // build and shipped the dead copies to whatever you deployed to.
-    //
+    // Drop bundles left behind by earlier builds (see pruneStaleBundles).
     // Pruning *after* the writes rather than wiping the directory first is
     // deliberate. A build that fails partway leaves the previous bundles
     // intact instead of leaving nothing to serve.
@@ -602,10 +565,9 @@ export async function buildCommand(_args: string[]): Promise<void> {
       jsx: 'automatic',
       jsxImportSource,
       // esbuild anchors resolution to the working directory its service
-      // captured, which is not necessarily the cwd at call time. Core's
-      // bundlers pass this for the same reason; this one did not, and a
-      // second build in one process resolved against the first build's
-      // directory — which fails outright once that directory is gone.
+      // captured, which is not necessarily the cwd at call time, so a second
+      // build in one process would resolve against the first one's root.
+      // Core's bundlers pass it for the same reason.
       absWorkingDir: root,
       plugins: [serverEsmResolvePlugin],
       external: sharedRuntimeExternals,
@@ -630,7 +592,6 @@ export async function buildCommand(_args: string[]): Promise<void> {
     }
 
     // Clean up temp files
-    const { rm } = await import('node:fs/promises');
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 
@@ -645,7 +606,6 @@ export async function buildCommand(_args: string[]): Promise<void> {
       ? legacySrcPublicDir
       : null;
   if (publicSourceDir) {
-    const { cp } = await import('node:fs/promises');
     const distPublicDir = join(root, 'dist', 'public');
     await cp(publicSourceDir, distPublicDir, { recursive: true });
     const label = publicSourceDir === publicDir ? 'public/' : 'src/public/';
@@ -667,12 +627,9 @@ export async function buildCommand(_args: string[]): Promise<void> {
 
   // 5. Build API routes, task entries and the adapter artifacts.
   //
-  // This runs AFTER the page render and the public copy, not before. The
-  // adapter's buildEnd is the last step by design — this file's own header has
-  // said so since it was written — and an adapter that reads dist/static, which
-  // is what serving prerendered pages on Cloudflare and Lambda requires, saw
-  // either nothing on a clean build or the PREVIOUS build's HTML on a dirty
-  // one. It ran fourth of nine only because the page render was added later.
+  // This runs after the page render and the public copy: the adapter's
+  // buildEnd reads dist/static to serve prerendered pages on Cloudflare and
+  // Lambda.
   console.log('  Building...');
   const [precompressed, built] = await Promise.allSettled([precompressing, build(manifest, config, root)]);
   if (precompressed.status === 'rejected') throw precompressed.reason;
@@ -690,7 +647,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
     console.log(`  Adapter: ${config.adapter.name}`);
   }
 
-  // 6. Emit hot deploy templates when the project has hot routes
+  // 6. dist/package.json, and the hot deploy templates when there are hot routes
   const hotRoutes = manifest.api.filter(r => r.kind === 'hot');
   const hasWsRoutes = hotRoutes.some(r => r.hasWebsocket === true);
   const distDir = join(root, 'dist');
@@ -700,7 +657,6 @@ export async function buildCommand(_args: string[]): Promise<void> {
   await emitDeployPackageJson(distDir, root, hasWsRoutes);
 
   if (hotRoutes.length > 0) {
-    const { basename } = await import('node:path');
     const rawName = basename(root);
     // sanitize to lowercase [a-z0-9-], truncate to Fly's ~30-char DNS label limit,
     // then strip any trailing dashes introduced by truncation

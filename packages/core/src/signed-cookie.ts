@@ -114,7 +114,7 @@ const B64URL_LOOKUP = (() => {
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
 
-export function encodeUtf8(text: string): Uint8Array {
+function encodeUtf8(text: string): Uint8Array {
   return utf8Encoder.encode(text);
 }
 

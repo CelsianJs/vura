@@ -1,9 +1,7 @@
 /**
- * Shared helpers for CLI commands that need to load route module files
- * (TypeScript/JSX) at runtime without a full Vite build.
- *
- * Extracted from commands/dev.ts (Task 12) so that the tasks command can reuse
- * the same transpile-then-import flow without duplicating it.
+ * Helpers shared by CLI commands: loading route modules (TypeScript/JSX) at
+ * runtime without a full build, for `vura dev` and `vura tasks`, and reading
+ * `.env` files, for `vura dev` and `vura admin`.
  */
 
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -11,10 +9,11 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /**
- * Cache-dir relative to the project root — matches where dev.ts wrote its
- * temporary modules so we don't litter multiple cache dirs.
+ * Where dev bundles are written, relative to the project root: inside the
+ * project's node_modules, so Node resolves their external imports from the
+ * project (see `importBundle`). dev-bundles.ts writes to `out/` below it.
  */
-const DEV_CACHE_SUBPATH = join('node_modules', '.then-dev-cache');
+export const DEV_CACHE_SUBPATH = join('node_modules', '.then-dev-cache');
 
 /**
  * The framework stays external from dev server bundles, for the same reason it
@@ -107,4 +106,23 @@ export async function importBundle(
   } finally {
     await rm(outPath, { force: true });
   }
+}
+
+/** `KEY=value` lines of an env file; blank lines, comments and lines without a key are skipped. */
+export function parseEnvFile(content: string): Array<{ key: string; value: string }> {
+  const vars: Array<{ key: string; value: string }> = [];
+  for (const line of content.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx > 0) {
+      const key = trimmed.slice(0, eqIdx).trim();
+      let value = trimmed.slice(eqIdx + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      }
+      vars.push({ key, value });
+    }
+  }
+  return vars;
 }
