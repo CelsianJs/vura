@@ -171,7 +171,9 @@ async function callTool(params: unknown, cwd: string) {
 
   const run = await runCli(tool.argv(input as Record<string, unknown>), cwd);
   if (run.code !== 0) {
-    return textResult([run.stdout, run.stderr].filter(Boolean).join('\n').trim() || `vura ${tool.argv({}).join(' ')} exited ${run.code}`, true);
+    // A `--json` command that fails prints its error on stderr and again as JSON on stdout; send it once.
+    const output = tool.json ? [run.stderr] : [run.stdout, run.stderr];
+    return textResult(output.filter(Boolean).join('\n').trim() || `vura ${tool.argv({}).join(' ')} exited ${run.code}`, true);
   }
   if (!tool.json) return textResult([run.stdout, run.stderr].filter(Boolean).join('\n').trim());
   try {

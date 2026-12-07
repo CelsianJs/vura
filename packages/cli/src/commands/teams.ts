@@ -15,6 +15,7 @@
 
 import { announceAuth, formatApiError, resolveApiUrl, resolveToken, slugify, vuraApiRequest } from '../vura-client.js';
 import { listTeams } from './team-resolution.js';
+import { commandError } from '../command-error.js';
 
 interface TeamsFlags {
   token?: string;
@@ -92,11 +93,11 @@ async function createCommand(apiUrl: string, token: string, name: string, slugFl
 export async function teamsCommand(args: string[]): Promise<void> {
   const subcommand = args[0];
   const { flags, positionals } = parseFlags(args.slice(1));
+  const json = flags.json === true;
 
   const auth = await resolveToken(flags.token);
   if (!auth) {
-    console.error('  Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>.');
-    process.exitCode = 1;
+    commandError('Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>.', json);
     return;
   }
   const { token } = auth;
@@ -105,7 +106,7 @@ export async function teamsCommand(args: string[]): Promise<void> {
 
   try {
     if (subcommand === 'list') {
-      await listCommand(apiUrl, token, flags.json === true);
+      await listCommand(apiUrl, token, json);
       return;
     }
 
@@ -120,14 +121,12 @@ export async function teamsCommand(args: string[]): Promise<void> {
       return;
     }
   } catch (err) {
-    console.error(`  ${formatApiError(err)}`);
-    process.exitCode = 1;
+    commandError(formatApiError(err), json);
     return;
   }
 
-  console.error(`  Unknown subcommand: vura teams ${subcommand ?? ''}`);
-  console.error('  Usage:');
-  console.error('    vura teams list [--json]');
-  console.error('    vura teams create <name> [--slug <slug>]');
-  process.exitCode = 1;
+  commandError(
+    [`Unknown subcommand: vura teams ${subcommand ?? ''}`, 'Usage:', '  vura teams list [--json]', '  vura teams create <name> [--slug <slug>]'],
+    json,
+  );
 }

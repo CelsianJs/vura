@@ -57,9 +57,12 @@ afterAll(async () => {
 });
 
 /** Run the built CLI without blocking the stub API, which shares this process. */
-function run(args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
+function run(
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [BIN, ...args], { cwd: root, env, timeout: 30_000 });
+    const child = spawn(process.execPath, [BIN, ...args], { cwd: options.cwd ?? root, env: options.env ?? env, timeout: 30_000 });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
@@ -109,5 +112,57 @@ describe('--json output', () => {
     const result = await run(['teams', 'list', '--json']);
     expect(result.stderr).toContain(`Using the token from VURA_TOKEN with ${env.VURA_API_URL}`);
     expect(JSON.parse(result.stdout).teams[0].slug).toBe('acme');
+  });
+});
+
+describe('--json failures', () => {
+  /**
+   * The message of a failure under `--json`, after checking its shape: exit 1,
+   * `{ error: { message } }` alone on stdout, and the same text on stderr.
+   */
+  function jsonErrorMessage(result: { status: number | null; stdout: string; stderr: string }): string {
+    expect(result.status, result.stderr).toBe(1);
+    const parsed = JSON.parse(result.stdout) as { error: { message: string } };
+    expect(Object.keys(parsed)).toEqual(['error']);
+    expect(result.stderr).toContain(parsed.error.message.split('\n')[0]);
+    return parsed.error.message;
+  }
+
+  it.each(jsonInvocations.map((args) => [args.join(' '), args]))('vura %s --bogus prints a JSON error', async (_name, args) => {
+    const argv = args as string[];
+    expect(jsonErrorMessage(await run([...argv, '--bogus']))).toBe(`Unknown flag for vura ${argv[0]}: --bogus`);
+  });
+
+  it('an unknown command or subcommand prints a JSON error and no help', async () => {
+    expect(jsonErrorMessage(await run(['bogus', '--json']))).toBe('Unknown command: bogus');
+    expect(jsonErrorMessage(await run(['routes', 'bogus', '--json']))).toBe('Unknown subcommand for vura routes: bogus. It takes inspect.');
+  });
+
+  it('a platform command without a token prints a JSON error', async () => {
+    const { VURA_TOKEN: _token, ...noToken } = env;
+    for (const command of ['teams', 'projects']) {
+      expect(jsonErrorMessage(await run([command, 'list', '--json'], { env: noToken }))).toBe(
+        'Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>.',
+      );
+    }
+  });
+
+  it('an API error prints a JSON error', async () => {
+    const elsewhere = { env: { ...env, VURA_API_URL: `${env.VURA_API_URL}/nope` } };
+    expect(jsonErrorMessage(await run(['teams', 'list', '--json'], elsewhere))).toMatch(/no stub for \/nope\/v1\/teams/);
+    expect(jsonErrorMessage(await run(['projects', 'list', '--team', 'missing', '--json']))).toBe('no stub for /v1/teams/missing');
+  });
+
+  it('an error the command throws prints a JSON error', async () => {
+    const broken = mkdtempSync(join(tmpdir(), 'vura-json-output-broken-'));
+    try {
+      writeFileSync(join(broken, 'package.json'), JSON.stringify({ type: 'module' }));
+      writeFileSync(join(broken, 'vura.config.js'), 'export default {\n');
+      expect(jsonErrorMessage(await run(['manifest', '--json'], { cwd: broken }))).toBe(
+        '[vura] Could not load vura.config.js: Unexpected end of input',
+      );
+    } finally {
+      rmSync(broken, { recursive: true, force: true });
+    }
   });
 });

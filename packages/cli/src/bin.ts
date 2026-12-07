@@ -11,8 +11,11 @@
  */
 
 import { run } from './index.js';
+import { printJsonError } from './command-error.js';
 
-run(process.argv.slice(2)).catch((err: Error) => {
+const args = process.argv.slice(2);
+run(args).catch((err: Error) => {
   console.error(`\n  ✘ ${err.message}\n`);
-  process.exit(1);
+  if (args.includes('--json')) printJsonError(err.message, () => process.exit(1));
+  else process.exit(1);
 });

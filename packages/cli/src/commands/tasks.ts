@@ -15,6 +15,7 @@
 import { join } from 'node:path';
 import { buildManifest, runTaskOnce, buildTaskEnvelope, taskNameFromPattern, taskRunConfig } from '@celsian/vura-core';
 import { importRouteModule } from './shared.js';
+import { commandError } from '../command-error.js';
 
 // ─── Subcommands ─────────────────────────────────────────────────────────────
 
@@ -176,9 +177,8 @@ export async function tasksCommand(args: string[], projectRoot?: string): Promis
   }
 
   // Unknown subcommand
-  console.error(`  Unknown subcommand: vura tasks ${subcommand ?? ''}`);
-  console.error('  Usage:');
-  console.error('    vura tasks list [--json]');
-  console.error("    vura tasks run <name> [--input '<json>']");
-  process.exitCode = 1;
+  commandError(
+    [`Unknown subcommand: vura tasks ${subcommand ?? ''}`, 'Usage:', '  vura tasks list [--json]', "  vura tasks run <name> [--input '<json>']"],
+    args.includes('--json'),
+  );
 }

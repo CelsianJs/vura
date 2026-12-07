@@ -23,26 +23,21 @@ export async function loadConfig(projectRoot: string): Promise<VuraConfig> {
     const configPath = join(root, filename);
     if (!existsSync(configPath)) continue;
 
-    // Node 22.18 and later import a .ts config directly (type stripping).
-    if (filename.endsWith('.ts')) {
-      let mod: { default?: unknown };
-      try {
-        mod = await import(pathToFileURL(configPath).href);
-      } catch (error) {
-        // Only a runtime that cannot import TypeScript at all falls back. A
-        // config that throws, or fails to parse, stops here: building with the
-        // defaults instead would drop its adapter, cache and limits silently.
-        if ((error as NodeJS.ErrnoException).code !== 'ERR_UNKNOWN_FILE_EXTENSION') {
-          throw new Error(`[vura] Could not load ${filename}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-        }
+    let mod: { default?: unknown };
+    try {
+      mod = await import(pathToFileURL(configPath).href);
+    } catch (error) {
+      // Node 22.18 and later import a .ts config directly (type stripping); only
+      // a runtime that cannot import TypeScript at all falls back. A config that
+      // throws, or fails to parse, stops here: building with the defaults
+      // instead would drop its adapter, cache and limits silently.
+      if (filename.endsWith('.ts') && (error as NodeJS.ErrnoException).code === 'ERR_UNKNOWN_FILE_EXTENSION') {
         console.warn(`  ⚠ This Node cannot import ${filename}. Using the default config.`);
         console.warn(`    Use Node 22.18 or later, or rename it to vura.config.js.`);
         continue;
       }
-      return { root, ...normalizeConfig(mod.default ?? mod) };
+      throw new Error(`[vura] Could not load ${filename}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
-
-    const mod = await import(pathToFileURL(configPath).href);
     return { root, ...normalizeConfig(mod.default ?? mod) };
   }
 

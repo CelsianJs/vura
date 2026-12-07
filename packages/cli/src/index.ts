@@ -4,6 +4,7 @@
  */
 
 import { commandHelp, globalHelp, subcommandProblem, unknownFlag } from './usage.js';
+import { printJsonError } from './command-error.js';
 
 type Handler = (args: string[]) => Promise<void>;
 
@@ -34,10 +35,11 @@ export async function run(args: string[]): Promise<void> {
   }
 
   const load = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
+  const json = args.includes('--json');
   if (!load) {
     console.error(`Unknown command: ${command}`);
-    printHelp();
-    process.exit(1);
+    if (!json) printHelp();
+    return exitWithError(`Unknown command: ${command}`, json);
   }
 
   if (args.slice(1).some((arg) => arg === '--help' || arg === '-h')) {
@@ -49,7 +51,7 @@ export async function run(args: string[]): Promise<void> {
   const problem = subcommand ?? unknownFlag(command, args.slice(1));
   if (problem) {
     console.error(`  ${problem}\n  Run \`vura ${command} --help\` for its ${subcommand ? 'usage' : 'flags'}.`);
-    process.exit(1);
+    return exitWithError(problem, json);
   }
 
   const handler = await load();
@@ -58,4 +60,10 @@ export async function run(args: string[]): Promise<void> {
 
 function printHelp(): void {
   console.log(globalHelp());
+}
+
+/** Exit 1; under `--json`, once the JSON error has reached stdout. */
+function exitWithError(message: string, json: boolean): void {
+  if (json) printJsonError(message, () => process.exit(1));
+  else process.exit(1);
 }

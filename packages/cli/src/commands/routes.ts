@@ -1,15 +1,14 @@
 import { buildManifest } from '@celsian/vura-core';
 import { inspectRuntime } from './runtime-profile.js';
 import { plural } from '../plural.js';
+import { commandError } from '../command-error.js';
 
 export async function routesCommand(args: string[], projectRoot?: string): Promise<void> {
   const subcommand = args[0];
   const root = projectRoot ?? process.cwd();
 
   if (subcommand !== 'inspect') {
-    console.error(`  Unknown subcommand: vura routes ${subcommand ?? ''}`);
-    console.error('  Usage: vura routes inspect [--json]');
-    process.exitCode = 1;
+    commandError([`Unknown subcommand: vura routes ${subcommand ?? ''}`, 'Usage: vura routes inspect [--json]'], args.includes('--json'));
     return;
   }
 
