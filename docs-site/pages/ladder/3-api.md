@@ -73,17 +73,17 @@ export async function POST(req: CelsianRequest, reply: CelsianReply) {
 }
 ```
 
-For `{ "item": "", "qty": -1 }` the route answers:
+For `{ "item": "", "qty": -1 }` the route answers (the messages are Zod 4's):
 
 ```json
 {
   "error": "Validation failed",
-  "message": "Validation failed: • item: String must contain at least 1 character(s) • qty: Number must be greater than 0",
+  "message": "Validation failed: • item: Too small: expected string to have >=1 characters • qty: Too small: expected number to be >0",
   "statusCode": 400,
   "code": "VALIDATION_FAILED",
   "issues": [
-    { "message": "String must contain at least 1 character(s)", "path": ["item"] },
-    { "message": "Number must be greater than 0", "path": ["qty"] }
+    { "message": "Too small: expected string to have >=1 characters", "path": ["item"] },
+    { "message": "Too small: expected number to be >0", "path": ["qty"] }
   ]
 }
 ```
@@ -96,9 +96,9 @@ Once a query schema has run, `req.query` holds those same validated values:
 reading the ergonomic property never hands back input that skipped the schema
 you declared. `req.parsedQuery` is the explicitly-typed alias. Routes with no
 query schema are unaffected, and `req.query` there is the raw strings from the
-URL, as always. `zod` is a
-peer dependency — install it once per project (`npm install zod`). Any
-Zod-compatible library works.
+URL, as always. Vura does not ship Zod: install it once per project
+(`npm install zod`). Zod 4 and Zod 3 both work, and so does any library whose
+schemas have Zod's `parse` and `safeParse`.
 
 ## Calling an API route from a page
 
