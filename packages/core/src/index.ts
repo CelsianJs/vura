@@ -195,6 +195,8 @@ export {
   setDefaultHookRegistry,
   executeWithHooks,
   HOOK_HELPERS_SOURCE,
+  HEADER_ACCESSORS_SOURCE,
+  RUN_API_REQUEST_SOURCE,
 } from './hooks.js';
 
 export type {

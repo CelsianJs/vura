@@ -34,6 +34,8 @@ import {
   withSecurityHeaders,
   securityHeadersSource,
   HOOK_HELPERS_SOURCE,
+  HEADER_ACCESSORS_SOURCE,
+  RUN_API_REQUEST_SOURCE,
   QUERY_FROM_URL_SOURCE,
   ROUTE_PARAMS_SOURCE,
   VALIDATE_REQUEST_SOURCE,
@@ -358,28 +360,15 @@ const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 \u2014 Not Found</h1>
 
 ${PARSE_BODY_SOURCE}
 
-// req.headers is a plain lowercased object here, while the hot server and
-// core's dist/functions/ entry hand hooks a Headers. Adding non-enumerable
-// .get/.has lets one hooks file (req.headers.get('authorization')) run on every
-// target, and leaves Object.keys, spread, JSON.stringify and
-// req.headers['x-thing'] reads unchanged.
-function withHeaderAccessors(headers) {
-  const read = (name) => {
-    const value = headers[String(name).toLowerCase()];
-    return value === undefined ? null : value;
-  };
-  Object.defineProperties(headers, {
-    get: { value: read, writable: true, configurable: true, enumerable: false },
-    has: { value: (name) => read(name) !== null, writable: true, configurable: true, enumerable: false },
-  });
-  return headers;
-}
+${HEADER_ACCESSORS_SOURCE}
 
 ${VALIDATE_REQUEST_SOURCE}
 
 ${QUERY_FROM_URL_SOURCE}
 
 ${HOOK_HELPERS_SOURCE}
+
+${RUN_API_REQUEST_SOURCE}
 
 const globalHooks = normalizeHooks(globalHooksMod);
 
@@ -423,70 +412,13 @@ async function handleFetch(request, env, ctx) {
       __cf_ctx: ctx,
     };
 
-    let statusCode = 200;
-    const responseHeaders = { 'content-type': 'application/json' };
-    let responseBody = null;
-    // reply.headers is the header record itself, and the response below is
-    // built from reply.headers rather than from this variable, so a hook that
-    // replaces the property is read rather than ignored. cookieSession is why:
-    // it commits a session by putting a Proxy here whose ownKeys/get traps add
-    // set-cookie only when the session changed, which is the one seam that
-    // covers a handler returning a plain object — that path never calls
-    // reply.json. Without the property the hook crashed on a Proxy over undefined
-    // before any handler ran; with it but reading the local, every plain-object
-    // response silently lost its Set-Cookie. Measured in workerd: the Headers
-    // constructor drives ownKeys, getOwnPropertyDescriptor and get on the
-    // Proxy, so the injected header reaches the wire.
-    const reply = {
-      headers: responseHeaders,
-      status(code) { statusCode = code; return reply; },
-      header(name, value) { responseHeaders[name] = value; return reply; },
-      json(data) { responseBody = JSON.stringify(data); return null; },
-      send(data) { responseBody = data; return null; },
-      redirect(url, status) { statusCode = status || 302; responseHeaders.location = url; responseBody = 'Redirecting to ' + url; return null; },
-    };
-
-    const startedAt = performance.now();
-    let result;
-    let hadError = false;
-    try {
-      if (match.params === null) {
-        // The Node server answers this from its router, before any hook.
-        statusCode = 400;
-        responseBody = MALFORMED_URI_BODY;
-      } else {
-        await runHooks(lifecycleHooks.onRequest, req, reply);
-      }
-      // Validation runs after the onRequest hooks and inside the try: a hook's
-      // 401 wins over the route's 400, and onResponse sees a rejected request.
-      if (routeSchema && responseBody === null) {
-        const validationError = validateRequest(req, routeSchema);
-        if (validationError) {
-          statusCode = validationError.statusCode;
-          responseBody = JSON.stringify(validationError.body);
-        }
-      }
-      // A hook that answered (reply.json/send/redirect) short-circuits the
-      // handler, so a denied request never reaches it.
-      if (responseBody === null) result = await handlerFn(req, reply);
-    } catch (err) {
-      hadError = true;
-      // Only an error Vura constructed may choose its own status — see the
-      // note in core's generateFunctionEntry. Brand-keyed rather than an
-      // instanceof check because each bundle inlines its own copy of core.
-      statusCode = err && err[Symbol.for('vura.http-error')] === true && err.statusCode ? err.statusCode : 500;
-      const errorResult = await runOnError(err, req, reply, lifecycleHooks.onError);
-      if (!errorResult.handled && responseBody === null) {
-        responseBody = JSON.stringify({ error: statusCode === 500 ? 'Internal Server Error' : (errorResult.error?.message || 'Request failed') });
-      }
-    } finally {
-      const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-      await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
-    }
-
-    if (result instanceof Response) return result;
-    if (responseBody !== null) return new Response(responseBody, { status: statusCode, headers: reply.headers });
-    if (result && typeof result === 'object') return new Response(JSON.stringify(result), { status: statusCode, headers: reply.headers });
+    // A malformed escape in a matched segment: the Node server answers it from
+    // its router, before any hook.
+    const rejection = match.params === null ? { statusCode: 400, body: MALFORMED_URI_BODY } : null;
+    const outcome = await runApiRequest(req, handlerFn, lifecycleHooks, routeSchema, rejection);
+    if (outcome.result instanceof Response) return outcome.result;
+    if (outcome.body !== null) return new Response(outcome.body, { status: outcome.statusCode, headers: outcome.headers });
+    if (outcome.result && typeof outcome.result === 'object') return new Response(JSON.stringify(outcome.result), { status: outcome.statusCode, headers: outcome.headers });
     return new Response(null, { status: 204 });
 }
 
