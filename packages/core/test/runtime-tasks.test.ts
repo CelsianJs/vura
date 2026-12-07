@@ -9,7 +9,7 @@
 
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
 import { shouldStartInProcessTaskCron, startVuraServer, type VuraServer } from '../src/runtime/server.js';
-import { runTaskOnce, isTaskAdminAuthorized, createTaskResultStore } from '../src/runtime/tasks.js';
+import { runTaskOnce, isTaskAdminAuthorized, createTaskResultStore, registerTaskCrons } from '../src/runtime/tasks.js';
 
 let srv: VuraServer | undefined;
 afterEach(async () => { await srv?.close(); srv = undefined; });
@@ -468,6 +468,25 @@ describe('cron wiring', () => {
     const res = await fetch(`http://127.0.0.1:${srv.port}/__tasks`);
     const body = await res.json() as { tasks: { name: string; schedule?: string }[] };
     expect(body.tasks).toEqual([{ name: 'cleanup', schedule: '0 3 * * *' }]);
+  });
+
+  it('passes the registered cron expression to the task handler', async () => {
+    const cron = vi.fn<(name: string, schedule: string, tick: () => void) => void>();
+    const store = createTaskResultStore();
+    const schedule = '0 3 * * *';
+    const routes = [{
+      urlPattern: '/api/cleanup', methods: ['POST' as const], kind: 'task' as const,
+      filePath: 'src/api/cleanup.ts', config: {},
+      module: { schedule, POST: ({ input }: { input: unknown }) => input },
+    }];
+    registerTaskCrons({ cron } as unknown as Parameters<typeof registerTaskCrons>[0], routes, store, () => 'cleanup');
+
+    const [[name, expression, tick]] = cron.mock.calls;
+    expect([name, expression]).toEqual(['cleanup', schedule]);
+    tick();
+    await vi.waitFor(() => expect(store.results.get('1')).toMatchObject({
+      status: 'completed', result: { _cron: true, _schedule: schedule },
+    }));
   });
 
   it('skip-if-running guard: cron store records first run and skips second concurrent invocation (fix #4)', async () => {

@@ -33,6 +33,7 @@ import {
   HEADER_ACCESSORS_SOURCE,
   adapterCorePackageDir,
   serverlessRuntimeShimPlugin,
+  bundleScheduledTaskRunner,
   NOT_FOUND_HTML,
   RUN_API_REQUEST_SOURCE,
   QUERY_FROM_URL_SOURCE,
@@ -40,6 +41,7 @@ import {
   VALIDATE_REQUEST_SOURCE,
   PARSE_BODY_SOURCE,
   taskNameFromPattern,
+  taskRunConfig,
 } from '@celsian/vura-core';
 import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { RouteManifest, ApiRoute, PageRoute } from '@celsian/vura-core';
@@ -265,10 +267,12 @@ export function generateWorkerEntry(
     const importPath = `./routes/${moduleNames.get(route)}`;
     taskImports.push(`import * as ${varName} from '${importPath}';`);
     const taskName = taskNameFromPattern(route.urlPattern);
-    const schedule = route.config.schedule ? `'${route.config.schedule}'` : 'null';
-    taskTable.push(`  { name: '${taskName}', handler: ${varName}.POST, schedule: ${schedule} },`);
+    const schedule = JSON.stringify(route.config.schedule ?? null);
+    const config = JSON.stringify(taskRunConfig(route.config));
+    taskTable.push(`  { name: ${JSON.stringify(taskName)}, handler: ${varName}.POST, schedule: ${schedule}, config: ${config} },`);
   }
 
+  if (taskTable.length > 0) imports.push("import { runTaskOnce } from './task-runner.js';");
   const allImports = [...imports, ...taskImports].join('\n');
   const hooksImport = globalHooksFile
     ? "import * as globalHooksMod from './hooks.js';"
@@ -389,18 +393,19 @@ ${taskTable.length > 0 ? `
     // Execute all task routes that have schedules
     const results = [];
     for (const task of taskRoutes) {
-      if (task.schedule !== event.cron) continue;
-      if (typeof task.handler === 'function') {
-        try {
-          const result = await task.handler({
-            taskId: String(Date.now()),
-            input: { _cron: true, _schedule: task.schedule },
-            attempt: 1,
-          });
-          results.push({ task: task.name, status: 'completed', result });
-        } catch (err) {
-          results.push({ task: task.name, status: 'failed', error: err.message });
-        }
+      if (task.schedule !== event.cron || typeof task.handler !== 'function') continue;
+      try {
+        const taskId = String(Date.now());
+        const run = await runTaskOnce({
+          name: task.name,
+          config: task.config,
+          handler: (ctx) => task.handler({ ...ctx, taskId }),
+        }, { input: { _cron: true, _schedule: task.schedule }, keepAlive: true });
+        results.push(run.status === 'failed'
+          ? { task: task.name, status: run.status, error: run.error }
+          : { task: task.name, status: run.status, result: run.result });
+      } catch (err) {
+        results.push({ task: task.name, status: 'failed', error: err instanceof Error ? err.message : String(err) });
       }
     }
     return results;
@@ -573,6 +578,12 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions): VuraAdapte
           ctx.security,
         );
         await writeFile(join(workerDir, 'entry.js'), entry);
+        const taskRunnerOutfile = join(workerDir, 'task-runner.js');
+        if (taskRoutes.length > 0) {
+          await bundleScheduledTaskRunner(CORE_PACKAGE_DIR, taskRunnerOutfile);
+        } else {
+          await rm(taskRunnerOutfile, { force: true });
+        }
         const routesDir = join(workerDir, 'routes');
         const emitted = new Set<string>();
         const moduleNames = routeModuleFileNames([...routes, ...taskRoutes]);

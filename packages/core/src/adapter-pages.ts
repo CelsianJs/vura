@@ -78,6 +78,19 @@ export function serverlessRuntimeShimPlugin(packageDir: string, runtimeLabel: st
   };
 }
 
+/** Emit the shared task runner without the Node server or its admin routes. */
+export async function bundleScheduledTaskRunner(packageDir: string, outfile: string): Promise<void> {
+  const { build } = await import('esbuild');
+  await build({
+    entryPoints: [join(packageDir, `runtime/task-runner.${coreModuleExt('runtime/task-runner', packageDir)}`)],
+    bundle: true,
+    format: 'esm',
+    platform: 'neutral',
+    target: 'es2022',
+    outfile,
+  });
+}
+
 /** Pages rendered per request, in the order the manifest lists them. */
 export function serverPagesOf(manifest: RouteManifest): PageRoute[] {
   return manifest.pages.filter(p => p.mode === 'server');

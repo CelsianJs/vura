@@ -26,6 +26,10 @@ import {
   HEADER_ACCESSORS_SOURCE,
   adapterCorePackageDir,
   serverlessRuntimeShimPlugin,
+  bundleScheduledTaskRunner,
+  taskNameFromPattern,
+  taskRunConfig,
+  taskRetryDelay,
   NOT_FOUND_HTML,
   RUN_API_REQUEST_SOURCE,
   QUERY_FROM_URL_SOURCE,
@@ -401,6 +405,19 @@ function toPageEventId(page: PageRoute): string {
   return `Page${cleaned || 'Root'}`;
 }
 
+/** EventBridge needs one Lambda invocation to cover every attempt and its backoff. */
+function scheduledInvocationTimeout(route: ApiRoute, defaultTimeout: number): number {
+  const { retries, timeout } = taskRunConfig(route.config);
+  const maxSeconds = 900;
+  const attempts = 1 + Math.max(0, Math.floor(retries));
+  let durationMs = attempts * timeout;
+  for (let attempt = 2; attempt <= attempts && durationMs < maxSeconds * 1000; attempt++) {
+    durationMs += taskRetryDelay(attempt);
+  }
+  const floor = route.config.timeout === undefined ? defaultTimeout : 1;
+  return Math.min(maxSeconds, Math.max(floor, Math.ceil(durationMs / 1000) + 1));
+}
+
 /**
  * Generate the SAM template.yaml content.
  */
@@ -447,12 +464,12 @@ ${corsHeaders}` : '';
       // Task function with EventBridge cron trigger.
       // Runtime/Architectures/MemorySize/Timeout are inherited from Globals
       // to avoid SAM lint errors about duplicate values (E3032/E3037).
-      const taskTimeout = fn.route.config.timeout ? Math.ceil((fn.route.config.timeout as number) / 1000) : undefined;
+      const taskTimeout = scheduledInvocationTimeout(fn.route, options.timeout);
       resources.push(`  ${fn.name}Function:
     Type: AWS::Serverless::Function
     Properties:
       Handler: ${fn.handler}
-      CodeUri: ${fn.codeUri}${taskTimeout !== undefined && taskTimeout !== options.timeout ? `\n      Timeout: ${taskTimeout}` : ''}
+      CodeUri: ${fn.codeUri}${taskTimeout !== options.timeout ? `\n      Timeout: ${taskTimeout}` : ''}
       Events:
         Schedule:
           Type: Schedule
@@ -586,9 +603,27 @@ function generateHandlerFile(route: ApiRoute, globalHooksFile?: string | null, s
   const hooksImport = globalHooksFile
     ? "import * as globalHooksMod from './hooks.js';"
     : 'const globalHooksMod = {};';
+  const schedule = route.kind === 'task' ? route.config.schedule : undefined;
+  const taskRunnerImport = schedule ? "import { runTaskOnce } from './task-runner.js';" : '';
+  const runScheduled = schedule
+    ? `const taskId = event.id || String(Date.now());
+    const run = await runTaskOnce({
+      name: ${JSON.stringify(taskNameFromPattern(route.urlPattern))},
+      config: ${JSON.stringify(taskRunConfig(route.config))},
+      handler: (ctx) => taskHandler({ ...ctx, taskId }),
+    }, { input: { _cron: true, _schedule: ${JSON.stringify(schedule)} }, keepAlive: true });
+    if (run.status === 'failed') throw new Error(run.error);
+    const { status, result } = run;`
+    : `const status = 'completed';
+    const result = await taskHandler({
+      taskId: event.id || String(Date.now()),
+      input: { _cron: true, _schedule: event.resources?.[0] || 'scheduled' },
+      attempt: 1,
+    });`;
   return `// Auto-generated — self-contained Lambda handler
 import * as routeMod from './route.js';
 ${hooksImport}
+${taskRunnerImport}
 ${securityHeadersSource(resolveSecurityHeaders(security))}
 
 ${EVENT_CONVERSION_SOURCE}
@@ -622,12 +657,8 @@ async function handleEvent(event, context) {
     if (typeof taskHandler !== 'function') {
       return { statusCode: 500, body: JSON.stringify({ error: 'No POST handler for scheduled task' }) };
     }
-    const result = await taskHandler({
-      taskId: event.id || String(Date.now()),
-      input: { _cron: true, _schedule: event.resources?.[0] || 'scheduled' },
-      attempt: 1,
-    });
-    return { statusCode: 200, body: JSON.stringify({ status: 'completed', result }) };
+    ${runScheduled}
+    return { statusCode: 200, body: JSON.stringify({ status, result }) };
   }
 
   const request = eventToRequest(event);
@@ -945,7 +976,8 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): VuraAdapter {
         await writeFile(join(funcDir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
         await writeFile(join(funcDir, 'index.js'), handlerCode);
         await bundleRouteModule(route, ctx.projectRoot, join(funcDir, 'route.js'));
-        for (const f of ['package.json', 'index.js', 'route.js']) emitted.add(join(funcDir, f));
+        await bundleScheduledTaskRunner(CORE_PACKAGE_DIR, join(funcDir, 'task-runner.js'));
+        for (const f of ['package.json', 'index.js', 'route.js', 'task-runner.js']) emitted.add(join(funcDir, f));
 
         const funcName = 'Task' + route.urlPattern
           .replace(/^\/api\//, '')

@@ -109,6 +109,7 @@ export function vuraCoreRuntimeShimContents(options: RuntimeShimOptions = {}): s
     // shared streaming.ts with node:fs, so they now live in their own module
     // and streaming.ts re-exports them.
     `export { getMimeType, parseRangeHeader } from './streaming-headers.${ext('streaming-headers')}';`,
+    `export { runTaskOnce, buildTaskEnvelope } from './runtime/task-runner.${ext('runtime/task-runner')}';`,
   ];
 
   if (options.includeServerRuntime !== false) {
@@ -125,7 +126,6 @@ export function vuraCoreRuntimeShimContents(options: RuntimeShimOptions = {}): s
       `export { createApiApp } from './runtime/api-app.${ext('runtime/api-app')}';`,
       `export { createVuraCache, revalidatePath, revalidateTag } from './runtime/cache.${ext('runtime/cache')}';`,
       `export { buildWhatRoutes, createPagesHandler, createVuraRenderRoute, createVuraStreamRoute, isStreamingPage } from './runtime/pages.${ext('runtime/pages')}';`,
-      `export { runTaskOnce, buildTaskEnvelope } from './runtime/tasks.${ext('runtime/tasks')}';`,
       // What is left of the two groups that used to sit here whole.
       //
       // jwt and createJWTGuard reach `@celsian/jwt`, which imports

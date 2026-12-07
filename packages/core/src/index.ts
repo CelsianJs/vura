@@ -84,6 +84,7 @@ export {
   writeAssetSecurityHeaders,
   adapterCorePackageDir,
   serverlessRuntimeShimPlugin,
+  bundleScheduledTaskRunner,
 } from './adapter-pages.js';
 
 export type { PageAsset } from './adapter-pages.js';
@@ -337,7 +338,7 @@ export {
   buildTaskEnvelope,
 } from './runtime/tasks.js';
 
-export { taskNameFromPattern, taskRunConfig, readTaskDispatch } from './task-route.js';
+export { taskNameFromPattern, taskRunConfig, taskRetryDelay, readTaskDispatch } from './task-route.js';
 export type { TaskDispatch } from './task-route.js';
 
 export type {

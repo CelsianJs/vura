@@ -14,6 +14,11 @@ export function taskRunConfig(config: Record<string, unknown>): { retries: numbe
   };
 }
 
+/** Backoff in ms before a retry, given its 1-based attempt number. */
+export function taskRetryDelay(attempt: number): number {
+  return Math.min(100 * 2 ** (attempt - 1), 30_000);
+}
+
 /** What a POST to `/__tasks/<name>` asks to run. */
 export interface TaskDispatch {
   input: unknown;
