@@ -714,7 +714,7 @@ export async function startStandaloneServer(
       return;
     }
 
-    // Try API route matching via CelsianApp.handle (A1.3 dev/prod parity)
+    // Try API route matching via CelsianApp.handle, as in production
     if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__vura/')) {
       // Route-existence pre-check (method-agnostic): if no manifest API route
       // pattern matches this pathname, skip celsian entirely and fall through to
@@ -1121,9 +1121,3 @@ export async function startStandaloneServer(
 function sameRoutes(a: RouteManifest, b: RouteManifest): boolean {
   return JSON.stringify({ ...a, timestamp: undefined }) === JSON.stringify({ ...b, timestamp: undefined });
 }
-
-// All rendering, matching, parsing, and escaping utilities are now imported
-// from @celsian/vura-core — no local copies needed. See:
-//   wrapDocument, escapeHtml — from static-render.ts; renderToString — from what-framework/server
-//   compilePageRoutes, matchPageRoute — from match.ts
-//   createApiApp, nodeToWebRequest, writeWebResponse — A1.3 celsian API path

@@ -1,5 +1,5 @@
 /**
- * Vura hot routes — WebSocket peer adapter (A2.5)
+ * Vura hot routes — WebSocket peer adapter
  *
  * This module bridges the Celsian WSRegistry/WSConnection primitives into the
  * Vura public contract for `kind: 'hot'` API routes.

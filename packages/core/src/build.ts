@@ -9,7 +9,7 @@
  *
  * The adapter then takes these artifacts and generates platform-specific config.
  *
- * Server entry strategy (v0.3 rebase):
+ * Server entry strategy:
  *   generateServerEntry() emits a THIN wiring file that imports startVuraServer
  *   from @celsian/vura-core instead of inlining all runtime code as JS strings.
  *   build() then esbuild-bundles that thin source (bundle:true) into a fully
@@ -17,7 +17,7 @@
  *   The thin source is also written as entry.source.mjs for inspection.
  *
  * Task cron scheduling and admin endpoints (/__tasks) are handled by
- * startVuraServer via celsian app.cron (Task 11).  Task routes are passed
+ * startVuraServer via celsian app.cron.  Task routes are passed
  * in apiRoutes; createApiApp skips them for HTTP; startVuraServer wires them
  * to cron and the /__tasks admin layer.  generateTaskEntry remains for
  * serverless/adapter invocation paths.
@@ -113,7 +113,7 @@ function findGlobalHooksFile(projectRoot: string): string | null {
  * Global hooks are wired via a conventional file (src/api/_hooks.ts or src/hooks.ts).
  *
  * Task routes are passed in apiRoutes; startVuraServer wires them to cron
- * and the /__tasks admin layer (Task 11 complete).
+ * and the /__tasks admin layer.
  *
  * cacheConfig (vura.config `cache`) is wired into the entry as non-secret
  * literals only (store/dir/maxEntries/cdn ids). Secrets are always read from

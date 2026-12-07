@@ -487,9 +487,9 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
 
 export interface PagesHandlerOptions {
   routes: WhatPageRoute[];
-  /** what-isr cache engine (Task 3). Omit for pure server-mode rendering. */
+  /** what-isr cache engine. Omit for pure server-mode rendering. */
   cache?: CacheEngineLike;
-  /** On-demand revalidation webhook (Task 4). */
+  /** On-demand revalidation webhook. */
   revalidateWebhook?: RequestHandlerOptions['revalidateWebhook'];
   /** See `RenderRouteOptions.extraScripts`. */
   extraScripts?: (page: RuntimePage) => string[];

@@ -1,5 +1,5 @@
 /**
- * Vura runtime — CelsianApp-backed API application factory (A1.3).
+ * Vura runtime — CelsianApp-backed API application factory.
  *
  * Creates a CelsianApp from a Vura route manifest, wiring up:
  *   - Per-method handlers with the ThenRequest compat shim
@@ -236,7 +236,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
 
   // ─── Route registration ───
   for (const route of opts.routes) {
-    // 'task' routes are not HTTP routes — handled by the task worker (Task 11)
+    // 'task' routes are not HTTP routes — handled by the task worker
     if (route.kind === 'task') continue;
 
     // Optional schema export: `export const schema = { body: ..., querystring: ... }`
