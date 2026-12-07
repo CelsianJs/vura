@@ -19,6 +19,7 @@
 
 import {
   buildManifest,
+  routingOptions,
   matchPageRoute as coreMatchPageRoute,
   matchApiPath,
   queryFromUrl,
@@ -66,6 +67,7 @@ import type {
   MiddlewareModule,
   RuntimePage,
   SecurityConfig,
+  VuraConfig,
 } from '@celsian/vura-core';
 
 // CelsianApp type derived from createApiApp return — avoids needing @celsian/core as a direct dep
@@ -74,7 +76,7 @@ import type { Plugin, ViteDevServer } from 'vite';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-export interface VuraPluginOptions {
+export interface VuraPluginOptions extends Pick<VuraConfig, 'pages' | 'api'> {
   /** Project root (default: process.cwd()) */
   root?: string;
   /** Largest API request body in bytes (vura.config `api.bodyLimit`). */
@@ -178,6 +180,7 @@ function isInside(directory: string, path: string): boolean {
 }
 
 export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
+  const bodyLimit = options.bodyLimit ?? options.api?.bodyLimit;
   let manifest: RouteManifest;
   let projectRoot: string;
   // The CelsianApp instance — rebuilt whenever the manifest is rescanned.
@@ -204,7 +207,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       });
 
       // Scan routes on startup
-      manifest = await buildManifest(projectRoot);
+      manifest = await buildManifest(projectRoot, options);
       console.log(`  [vura] Scanned ${manifest.api.length} API routes, ${manifest.pages.length} pages`);
 
       const logger = getLogger();
@@ -225,7 +228,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
 
       // Build the initial CelsianApp and compile route regexes for 404 pre-check
       const actionServerId = `vite:${crypto.randomUUID()}`;
-      const initialApp = await buildApiApp(manifest, projectRoot, server, `${actionServerId}:0`, options.bodyLimit);
+      const initialApp = await buildApiApp(manifest, projectRoot, server, `${actionServerId}:0`, bodyLimit);
       commitActions(initialApp.actionModules);
       apiApp = initialApp.app;
       compiledApiRoutes = compileRoutes(manifest.api.filter(r => r.kind !== 'task'));
@@ -287,8 +290,11 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       }
 
       // Watch route, action, middleware and shared browser dependencies.
-      const srcDir = join(projectRoot, 'src');
-      server.watcher.add(srcDir);
+      const srcDir = resolve(projectRoot, 'src');
+      const { pagesDir, apiDir } = routingOptions(projectRoot, options);
+      const sourceRoots = [...new Set([srcDir, resolve(projectRoot, pagesDir), resolve(projectRoot, apiDir)])];
+      const privateRoots = [join(srcDir, 'actions'), join(srcDir, 'api'), resolve(projectRoot, apiDir)];
+      server.watcher.add(sourceRoots);
 
       // Open ws connection count — used by the rescan notice below.
       let openWsConnections = 0;
@@ -302,8 +308,8 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         do {
           revision = sourceRevision;
           try {
-            const nextManifest = await buildManifest(projectRoot);
-            const nextApp = await buildApiApp(nextManifest, projectRoot, server, `${actionServerId}:${revision}`, options.bodyLimit);
+            const nextManifest = await buildManifest(projectRoot, options);
+            const nextApp = await buildApiApp(nextManifest, projectRoot, server, `${actionServerId}:${revision}`, bodyLimit);
             const nextApiRoutes = compileRoutes(nextManifest.api.filter(r => r.kind !== 'task'));
             if (closed) return;
             if (revision !== sourceRevision) continue;
@@ -323,7 +329,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         } while (revision !== sourceRevision);
       };
       const rescanOnChange = (file: string) => {
-        if (!isInside(resolve(srcDir), resolve(file))) return;
+        if (!sourceRoots.some(dir => isInside(dir, resolve(file)))) return;
         sourceRevision++;
         browserBundleCache.clear();
         if (!rebuild) {
@@ -369,13 +375,13 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         if (!pathname.startsWith('/@fs/') && server.config.publicDir) {
           candidates.push(realPath(resolve(server.config.publicDir, '.' + pathname)));
         }
-        const privateDirectories = ['actions', 'api'].map(dir => realPath(join(srcDir, dir)));
+        const privateDirectories = privateRoots.map(realPath);
         const privateFiles = [manifest.middleware, findGlobalHooksFile(projectRoot), ...(manifest.actions ?? []).map(action => action.filePath), ...manifest.api.map(route => route.filePath)]
           .filter((file): file is string => typeof file === 'string')
           .map(file => realPath(resolve(projectRoot, file)));
         if (candidates.some(candidate => privateDirectories.some(dir => isInside(dir, candidate)) || privateFiles.includes(candidate) ||
           /^middleware\.(?:tsx?|jsx?|mts|mjs)$/.test(relative(realPath(srcDir), candidate))) ||
-          ['actions', 'api'].some(dir => isInside(resolve(srcDir, dir), resolve(source)))) {
+          privateRoots.some(dir => isInside(dir, resolve(source)))) {
           res.statusCode = 403;
           res.setHeader('Cache-Control', 'private, no-store');
           res.setHeader('Content-Type', 'text/plain; charset=utf-8');

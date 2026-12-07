@@ -2,7 +2,7 @@
 
 Place the config in the project root. If more than one file exists, Vura uses the first in this order: `vura.config.js`, `vura.config.mjs`, `vura.config.ts`. When none exists, Vura uses the defaults below.
 
-`vura build`, `vura dev`, `vura admin` and `vura manifest` can load a TypeScript config starting with Node 20.0.0. Use ES module syntax with a default export and TypeScript syntax that can be removed without generating JavaScript, such as type annotations and type-only imports. Use explicit file extensions for relative imports. Each helper keeps its own file URL and resolves packages from its own directory.
+`vura build`, `vura dev`, `vura admin`, `vura manifest`, `vura routes inspect`, `vura runtime advise` and `vura tasks` can load a TypeScript config starting with Node 20.0.0. Use ES module syntax with a default export and TypeScript syntax that can be removed without generating JavaScript, such as type annotations and type-only imports. Use explicit file extensions for relative imports. Each helper keeps its own file URL and resolves packages from its own directory.
 
 On Node without built-in TypeScript support, Vura transpiles `.ts` and `.mts` ES modules imported by the config and its helpers. That includes dynamic imports from callbacks such as an adapter's `buildEnd`. Use `.cjs` for compiled CommonJS helpers. If the selected config cannot load or a setting fails validation, the command exits with an error that names the file.
 
@@ -35,11 +35,11 @@ This applies when Vura selects `vura.config.ts`. Node 20.6 and later can initial
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `root` | `string` | `process.cwd()` | Project root directory. Auto-detected from the working directory at build and dev time. Override when calling the programmatic API from a different directory. |
-| `pages.dir` | `string` | `src/pages` | Directory scanned for page components. |
-| `pages.defaultMode` | `'static' \| 'server' \| 'client' \| 'hybrid'` | `'static'` | Rendering mode used when a page file does not export a `page` config. |
-| `api.dir` | `string` | `src/api` | Directory scanned for API route files. |
-| `api.defaultKind` | `'serverless' \| 'hot' \| 'task'` | `'serverless'` | Route kind used when a file does not export `kind` or `route`. |
+| `root` | `string` | `process.cwd()` | Project root. Relative values resolve from the config file’s directory. |
+| `pages.dir` | `string` | `src/pages` | Project directory scanned for pages and layouts. The page URL is relative to this directory. |
+| `pages.defaultMode` | `'static' \| 'server' \| 'client' \| 'hybrid'` | `'static'` | Fallback rendering mode. An explicit `page.mode` or inferred server rendering takes precedence. |
+| `api.dir` | `string` | `src/api` | Project directory scanned for API routes. URLs stay under `/api`. |
+| `api.defaultKind` | `'serverless' \| 'hot' \| 'task'` | `'serverless'` | Fallback kind for files that export neither `kind` nor `route`. Tasks still require a `POST` handler. |
 | `api.bodyLimit` | `number` (bytes) | `1048576` (1 MiB) | Largest request body an API route accepts on the built-in Node server and in `vura dev`. A larger body gets Celsian's `413 Payload Too Large`. `0` turns the limit off. Anything other than a whole number of bytes, 0 or more, stops the build or dev server when the config loads. Server action arguments keep their own 1 MiB cap. Cloudflare and Lambda builds ignore it and keep their platform's request limits. |
 | `security.headers` | `false \| Record<string, string \| false>` | the three defaults below | Security headers sent on every response: pages of every mode, `public/` and `/_then/` files, API routes, server actions, errors and redirects, on the Node server, in `vura dev`, in `dist/functions/` and in the Cloudflare and Lambda adapters. A header the app sets itself (a route, middleware, a hook or a page) always wins. `false` sends none. An object changes a header's value, removes a default with `false`, or adds a header such as `Strict-Transport-Security` (names are case-insensitive). See [Security headers](#security-headers). |
 | `static.publicCacheControl` | `string` | `'public, max-age=0, must-revalidate'` | `Cache-Control` for files the built-in Node server and `vura dev` serve from `public/`. The default makes browsers revalidate, which the server answers with a `304` when the file is unchanged (every static file has an `ETag` and `Last-Modified`), so an edited `robots.txt` or favicon is seen after a redeploy. Set a longer lifetime, such as `'public, max-age=86400'`, if your `public/` files rarely change. Content-hashed `/_then/` bundles are always `immutable`, and prerendered pages always revalidate. A value that is not a non-empty single-line string stops the build or dev server when the config loads. |
@@ -49,6 +49,16 @@ This applies when Vura selects `vura.config.ts`. Node 20.6 and later can initial
 | `build.minify` | `boolean` | `true` | Minify the browser bundles `vura build` writes. Set `false` to read or debug production bundles; they stay in What production mode either way. `vura dev` never minifies. |
 | `build.splitting` | `boolean` | `false` | Move modules that several pages' browser bundles share, What Framework first among them, into content-hashed chunks under `dist/static/_then/pages/_chunks/`, and list the chunks each page's bundle imports as `<link rel="modulepreload">` in its HTML. A visit downloads fewer bytes in total, but the first page makes one request per chunk instead of one, so turn it on when your server or CDN speaks HTTP/2 or HTTP/3. `vura dev` never splits. |
 | `build.precompress` | `boolean` | `true` | Write brotli (`.br`) and gzip (`.gz`) copies next to each compressible file of 1 KiB or more in `dist/static` and `dist/public`. The built-in Node server sends the smallest copy the request's `Accept-Encoding` allows. Nothing is written when an `adapter` is set, because adapters serve static files their own way. |
+
+## Routing
+
+Set `pages.dir` and `api.dir` to directories inside the project root. Relative
+paths resolve from `root`. Lifecycle hooks keep their conventional locations,
+`src/api/_hooks.*` or `src/hooks.*`. Middleware and actions continue to use
+`src/middleware.*` and `src/actions/`.
+
+When starting Vite directly, pass the same `pages` and `api` options to
+`vuraPlugin()`. The `vura dev` command passes them through automatically.
 
 ## Security headers
 
@@ -116,9 +126,11 @@ import { defineConfig } from '@celsian/vura-core';
 
 export default defineConfig({
   pages: {
+    dir: 'site/pages',
     defaultMode: 'server',
   },
   api: {
+    dir: 'services',
     defaultKind: 'serverless',
     bodyLimit: 5 * 1024 * 1024, // accept uploads up to 5 MiB
   },

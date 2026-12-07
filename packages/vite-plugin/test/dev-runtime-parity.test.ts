@@ -322,3 +322,38 @@ describe('real Vite dev runtime parity', () => {
     expect(actionRegistry.ids().filter(id => !initialRegistryIds.includes(id))).toHaveLength(1);
   });
 });
+
+it('watches configured routes and keeps custom API sources private', async () => {
+  const project = await mkdtemp(join(fixtures, '.custom-routing-'));
+  let customServer: ViteDevServer | undefined;
+  try {
+    await mkdir(join(project, 'site/pages'), { recursive: true });
+    await mkdir(join(project, 'services'));
+    const page = join(project, 'site/pages/home.ts');
+    const route = join(project, 'services/count.ts');
+    await writeFile(page, "import { h } from 'what-framework'; export default () => h('p', null, 'configured page');");
+    await writeFile(route, 'export function GET() { return { first: true }; }');
+    await writeFile(join(project, 'services/_private.ts'), 'export const internal = 42;');
+    customServer = await createServer({
+      root: project, configFile: false, logLevel: 'silent',
+      server: { host: '127.0.0.1', port: 0 },
+      plugins: [vuraPlugin({
+        pages: { dir: 'site/pages', defaultMode: 'client' },
+        api: { dir: 'services', defaultKind: 'hot' },
+      })],
+    });
+    await customServer.listen();
+    const url = `http://127.0.0.1:${(customServer.httpServer!.address() as { port: number }).port}`;
+    const html = await (await fetch(url + '/home')).text();
+    expect(html).toContain('Loading...');
+    expect(await (await fetch(url + '/api/count')).json()).toEqual({ first: true });
+    expect((await fetch(url + '/services/_private.ts?raw')).status).toBe(403);
+    await writeFile(route, 'export function GET() { return { refreshed: true }; }');
+    await expect.poll(async () => (await fetch(url + '/api/count')).json(), {
+      timeout: 5000, interval: 50,
+    }).toEqual({ refreshed: true });
+  } finally {
+    await customServer?.close();
+    await rm(project, { recursive: true, force: true });
+  }
+});

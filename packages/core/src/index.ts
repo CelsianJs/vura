@@ -1,5 +1,6 @@
 export {
   buildManifest,
+  routingOptions,
   extractApiExports,
   extractPageConfig,
   fileToUrlPattern,

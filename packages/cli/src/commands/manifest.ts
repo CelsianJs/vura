@@ -15,23 +15,23 @@ import { plural } from '../plural.js';
 export async function manifestCommand(args: string[]): Promise<void> {
   const projectRoot = process.cwd();
   const config = await loadConfig(projectRoot);
-  const root = config.root ?? projectRoot;
+  const { root } = config;
 
   // An empty manifest from the wrong folder looks like a project with no
   // routes. Say so on stderr, which leaves `--json` output parseable.
-  if (!existsSync(join(root, 'src'))) {
+  if (!config.pages?.dir && !config.api?.dir && !existsSync(join(root, 'src'))) {
     console.error(`  No src/ folder in ${root}. Vura reads routes from src/api/ and src/pages/; run this in the project's root.`);
   }
 
   // `--json` prints the manifest and nothing else, so it can be piped.
   if (args.includes('--json')) {
-    console.log(JSON.stringify(await buildManifest(root), null, 2));
+    console.log(JSON.stringify(await buildManifest(root, config), null, 2));
     return;
   }
 
   console.log('\n  Scanning routes...\n');
 
-  const manifest = await buildManifest(root);
+  const manifest = await buildManifest(root, config);
 
   // API routes
   if (manifest.api.length > 0) {
@@ -42,7 +42,7 @@ export async function manifestCommand(args: string[]): Promise<void> {
     }
     console.log();
   } else {
-    console.log('  No API routes found in src/api/\n');
+    console.log(`  No API routes found in ${config.api?.dir ?? 'src/api'}/\n`);
   }
 
   // Pages
@@ -53,7 +53,7 @@ export async function manifestCommand(args: string[]): Promise<void> {
     }
     console.log();
   } else {
-    console.log('  No pages found in src/pages/\n');
+    console.log(`  No pages found in ${config.pages?.dir ?? 'src/pages'}/\n`);
   }
 
   console.log(`  Total: ${plural(manifest.api.length, 'API route')}, ${plural(manifest.pages.length, 'page')}`);

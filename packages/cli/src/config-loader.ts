@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs';
 import * as nodeModule from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, checkSecurityConfig, type VuraConfig } from '@celsian/vura-core/build';
+import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, checkSecurityConfig, routingOptions, type VuraConfig } from '@celsian/vura-core/build';
 import { CONFIG_FILES, startupLoaderReady } from './config-files.js';
 
 let configHooksReady: Promise<void> | undefined;
@@ -29,7 +29,7 @@ async function importTypeScriptConfig(url: string): Promise<Record<string, unkno
   }
 }
 
-export async function loadConfig(projectRoot: string): Promise<VuraConfig> {
+export async function loadConfig(projectRoot: string): Promise<VuraConfig & { root: string }> {
   const root = resolve(projectRoot);
 
   for (const filename of CONFIG_FILES) {
@@ -45,7 +45,10 @@ export async function loadConfig(projectRoot: string): Promise<VuraConfig> {
     } catch (error) {
       throw new Error(`[vura] Could not load ${filename}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
-    return { root, ...normalizeConfig(Object.hasOwn(mod, 'default') ? mod.default : mod, filename) };
+    const config = normalizeConfig(Object.hasOwn(mod, 'default') ? mod.default : mod, filename);
+    const projectRoot = resolve(root, config.root ?? '.');
+    routingOptions(projectRoot, config, filename);
+    return { ...config, root: projectRoot };
   }
 
   return { root };

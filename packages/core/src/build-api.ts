@@ -7,7 +7,7 @@
  * the root exports, from the same module, so there is still one copy.
  */
 
-export { buildManifest } from './manifest.js';
+export { buildManifest, routingOptions } from './manifest.js';
 export { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl } from './config.js';
 export { checkSecurityConfig } from './security-headers.js';
 export { build, pruneStaleOutputs } from './build.js';

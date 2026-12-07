@@ -120,6 +120,7 @@ interface AdminProject {
   root: string;
   name: string;
   adapter: string | null;
+  config: Awaited<ReturnType<typeof loadConfig>>;
   /** Scanned at startup and again on each manifest request; deployments reads the latest. */
   manifest: RouteManifest;
 }
@@ -137,7 +138,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 }
 
 async function getManifest({ project, res }: AdminRequest): Promise<void> {
-  project.manifest = await buildManifest(project.root);
+  project.manifest = await buildManifest(project.root, project.config);
   sendJson(res, 200, project.manifest);
 }
 
@@ -310,11 +311,12 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
 }> {
   assertSafeAdminBindHost(opts.host);
 
-  const manifest = await buildManifest(opts.projectRoot);
   const config = await loadConfig(opts.projectRoot);
+  const manifest = await buildManifest(config.root, config);
   const project: AdminProject = {
-    root: opts.projectRoot,
-    name: basename(opts.projectRoot),
+    root: config.root,
+    name: basename(config.root),
+    config,
     adapter: config.adapter?.name ?? null,
     manifest,
   };

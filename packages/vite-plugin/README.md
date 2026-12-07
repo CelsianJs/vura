@@ -39,6 +39,8 @@ Pass a `root` option to override the project root if it differs from `process.cw
 vuraPlugin({ root: '/path/to/project' })
 ```
 
+If your Vura config changes route directories or defaults, pass its `pages` and `api` options to `vuraPlugin()` when running Vite directly. `vura dev` passes them through automatically.
+
 ## Documentation
 
 - [Scaffold and dev server — /ladder/0-create/](https://vura.io/ladder/0-create/)

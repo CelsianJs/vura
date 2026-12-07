@@ -15,7 +15,7 @@ export async function POST(ctx: { attempt: number; input: unknown }) {
 }
 ```
 
-A task is a file in `src/api/` with `kind: 'task'`. It is **not** an HTTP endpoint — it's invoked through the task surface below.
+A file in the API directory is a task when it declares `kind: 'task'` or inherits `api.defaultKind: 'task'`. It is **not** an HTTP endpoint — it's invoked through the task surface below.
 
 ---
 

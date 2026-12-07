@@ -8,7 +8,7 @@ import { CONFIG_FILES, startupLoaderReady } from './config-files.js';
 
 function needsStartupLoader(args: string[]): boolean {
   if (typeof nodeModule.register === 'function' || process.features.typescript || startupLoaderReady()) return false;
-  if (!['build', 'manifest', 'dev', 'admin'].includes(args[0] ?? '')) return false;
+  if (!['build', 'manifest', 'dev', 'admin', 'tasks', 'routes', 'runtime'].includes(args[0] ?? '')) return false;
   if (args.includes('--help') || args.includes('-h')) return false;
   try {
     return CONFIG_FILES.find(file => lstatSync(file, { throwIfNoEntry: false })) === 'vura.config.ts';

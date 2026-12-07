@@ -1135,14 +1135,17 @@ export async function bootServer(env: Record<string, string>, appDir?: string): 
  * and putting it through the same assertions as production is the only check
  * that catches that class of divergence.
  */
-export async function bootDevServer(env: Record<string, string> = {}): Promise<{
+export async function bootDevServer(
+  env: Record<string, string> = {},
+  app?: { dir: string; cliBin: string },
+): Promise<{
   port: number;
   url: string;
   wsUrl: string;
   kill: () => Promise<void>;
   stdout: () => string;
 }> {
-  const { dir, cliBin } = await scaffoldAndBuild();
+  const { dir, cliBin } = app ?? await scaffoldAndBuild();
 
   const cleanEnv: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env as Record<string, string>)) {

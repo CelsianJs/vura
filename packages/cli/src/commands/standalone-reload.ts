@@ -104,7 +104,11 @@ export interface SourceSnapshot {
   files: Map<string, string>;
 }
 
-export async function sourceSnapshot(root: string, hooksFiles: readonly string[]): Promise<SourceSnapshot> {
+export async function sourceSnapshot(
+  root: string,
+  hooksFiles: readonly string[],
+  sourceRoots: readonly string[] = ['src'],
+): Promise<SourceSnapshot> {
   const hash = createHash('sha256');
   const files = new Map<string, string>();
   async function addFile(path: string) {
@@ -127,8 +131,8 @@ export async function sourceSnapshot(root: string, hooksFiles: readonly string[]
       else if (entry.isFile()) await addFile(next);
     }
   }
-  await visit('src');
-  // A hooks file under src/ is already in the walk.
+  for (const dir of sourceRoots) await visit(dir);
+  // Hooks under a source root are already in the walk.
   for (const file of hooksFiles) if (!files.has(file)) await addFile(file);
   return { fingerprint: hash.digest('hex'), files };
 }
@@ -194,24 +198,34 @@ function watchDirectories(dir: string, changed: () => void): { close(): void } {
   return { close: () => unwatch(dir) };
 }
 
-/** Watch all src imports, including folders created after the server starts. */
-export function watchStandaloneSource(root: string, hooksFiles: readonly string[], changed: () => void): () => void {
-  let sourceWatcher: { close(): void } | undefined;
-  const watchSource = () => {
-    sourceWatcher?.close();
-    const src = join(root, 'src');
+/** Watch source trees and reattach when their root directories are replaced. */
+export function watchStandaloneSource(
+  root: string,
+  hooksFiles: readonly string[],
+  changed: () => void,
+  sourceRoots: readonly string[] = ['src'],
+): () => void {
+  const watchers = new Map<string, { close(): void }>();
+  const watchSource = (dir: string) => {
+    watchers.get(dir)?.close();
+    watchers.delete(dir);
+    const source = join(root, dir);
     if (process.platform !== 'darwin' && process.platform !== 'win32') {
-      sourceWatcher = watchDirectories(src, changed);
+      watchers.set(dir, watchDirectories(source, changed));
       return;
     }
-    try { sourceWatcher = watch(src, { recursive: true }, changed); }
-    catch { sourceWatcher = undefined; /* src can be added later */ }
+    try { watchers.set(dir, watch(source, { recursive: true }, changed)); }
+    catch { /* the directory can be added later */ }
   };
-  watchSource();
+  for (const dir of sourceRoots) watchSource(dir);
   const rootWatcher = watch(root, (_event, filename) => {
     const file = filename?.toString();
-    if (file === 'src') { watchSource(); changed(); }
-    else if (file && hooksFiles.includes(file)) changed();
+    if (!file) return;
+    if (sourceRoots.includes(file)) { watchSource(file); changed(); }
+    else if (hooksFiles.includes(file)) changed();
   });
-  return () => { sourceWatcher?.close(); rootWatcher.close(); };
+  return () => {
+    for (const watcher of watchers.values()) watcher.close();
+    rootWatcher.close();
+  };
 }
