@@ -141,7 +141,7 @@ async function buildApiApp(
   // Inject a dev-only onError hook (appended after any user hooks) that prints
   // handler errors to the terminal so they aren't silently swallowed by celsian's
   // logger:false + 500 JSON response. Uses server.config.logger (same as Vite plugins).
-  const devErrorHook = (err: unknown, req: any, _reply: any) => {
+  const devErrorHook = (err: unknown, req: { url?: string; raw?: { url?: string } } | undefined) => {
     const path: string = req?.url ?? req?.raw?.url ?? '(unknown path)';
     const message = err instanceof Error ? err.message : String(err);
     // Use Vite's logger so the output matches other Vite plugin messages.
@@ -172,7 +172,7 @@ async function buildApiApp(
   // keeps stable public ids; only this app's current allowlist can map them to
   // callable ids. Deleted exports cannot reach an older global registration,
   // and this server never clears or overwrites another app's action registry.
-  mergedHooks.onRequest!.push((req: any) => {
+  mergedHooks.onRequest!.push((req) => {
     if (req.method !== 'POST' || new URL(req.url, 'http://localhost').pathname !== ACTION_ENDPOINT) return;
     const id = req.headers.get('x-vura-action');
     if (!id) return;
@@ -223,7 +223,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
         // The native registry is a Symbol.for Map (the cross-bundle contract).
         // It has no public remove API. Delete only ids this server registered,
         // never clear shared state or retain obsolete source generations.
-        const registry = (globalThis as any)[Symbol.for('vura.actions.registry')] as Map<string, unknown> | undefined;
+        const registry = (globalThis as Record<symbol, unknown>)[Symbol.for('vura.actions.registry')] as Map<string, unknown> | undefined;
         for (const id of previousIds) registry?.delete(id);
       }
       server.httpServer?.once('close', () => { closed = true; commitActions({}); });
@@ -258,7 +258,6 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
 
         let jsxImportSource = '@celsian/vura-core';
         try {
-          // @ts-ignore — optional peer dep
           await import('what-framework/jsx-runtime');
           jsxImportSource = 'what-framework';
         } catch { /* not installed — keep default */ }
@@ -570,10 +569,10 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/json');
             res.end(JSON.stringify({ ...envelope, status: runResult.status, ...(runResult.error !== undefined ? { error: runResult.error } : {}) }));
-          } catch (err: any) {
+          } catch (err) {
             res.statusCode = 500;
             res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ error: err.message }));
+            res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
           }
           return;
         }
@@ -608,7 +607,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           // A matched route's response is always delivered — including intentional
           // 404s from the handler. The pre-check above guarantees the route exists.
           await writeWebResponse(res, webRes);
-        } catch (err: any) {
+        } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method: req.method ?? 'GET', path: url.pathname }, logger);
           if (!res.writableEnded) {
@@ -639,7 +638,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store');
           res.end(code);
-        } catch (err: any) {
+        } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method: 'GET', path: url.pathname }, logger);
           if (!res.writableEnded) {
@@ -754,14 +753,14 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           res.setHeader('Cache-Control', 'private, no-store');
           for (const [name, value] of Object.entries(result.headers ?? {})) res.setHeader(name, value);
           res.end(method === 'HEAD' ? undefined : result.html);
-        } catch (err: any) {
+        } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method: 'GET', path: url.pathname }, logger);
           if (!res.writableEnded) {
             res.statusCode = 500;
             res.setHeader('Content-Type', 'text/html');
             res.setHeader('Cache-Control', 'private, no-store');
-            res.end(method === 'HEAD' ? undefined : `<h1>500 — Server Error</h1><pre>${escapeHtml(String(err.message))}</pre>`);
+            res.end(method === 'HEAD' ? undefined : `<h1>500 — Server Error</h1><pre>${escapeHtml(error.message)}</pre>`);
           }
         }
       });
