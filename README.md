@@ -25,7 +25,7 @@ The CLI exposes `vura` as the installed command. The package was historically na
 
 ## Requirements
 
-- Node.js 20 or 22 (`engines.node` is constrained to `>=20 <23`)
+- Node.js 20, 22, 24 or 26 (`engines.node` is `>=20`; CI tests all four)
 - pnpm 10.11.0 (the version pinned by `packageManager`)
 
 Recommended activation on fresh machines:

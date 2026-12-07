@@ -57,8 +57,9 @@ credentials, waive security findings, or authorize unrelated production changes.
 
 ### Agent-owned pre-release evidence
 
-- [ ] `CI / verify (20)` and `CI / verify (22)` — lint, build, test,
-      verify-publish, audit (matrix: Node 20 + 22)
+- [ ] `CI / verify (20)`, `CI / verify (22)`, `CI / verify (24)` and
+      `CI / verify (26)`: lint, build, test, verify-publish (package size
+      and audit run on the Node 22 job)
 - [ ] `CI / selfhost-audit` — assertions A0–A12 (no-platform-gating)
 - [ ] `Self-host guides / scaffold` + all six target jobs:
       `Self-host guides / node-vps`,

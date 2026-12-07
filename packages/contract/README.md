@@ -3,7 +3,7 @@
 The dependency-free wire contract for Vura route manifests. This package exports
 data types, validation, requirement discovery, and capability evaluation. It does
 not import Vura's compiler, runtime, filesystem, Node built-ins, or a platform SDK.
-Its ESM entry works in Node 20/22 and ES2022 browser/worker environments.
+Its ESM entry works in Node 20 and later and in ES2022 browser and worker environments.
 
 ## Read and negotiate
 
