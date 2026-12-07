@@ -378,9 +378,7 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
     const displayUrl = displayHost.includes(':')
       ? `http://[${displayHost}]:${boundPort}`
       : `http://${displayHost}:${boundPort}`;
-    // Every line is padded to one width. They used to be padded to four
-    // different ones (36, 39, 39 and 38 inside a 41-wide box), so the box only
-    // ever looked square by accident of the default port's length.
+    // Every line is padded to the box's inner width, whatever the port's length.
     const W = 41;
     const line = (text = '') => `  │${text.padEnd(W).slice(0, W)}│`;
     const rule = (l: string, r: string) => `  ${l}${'─'.repeat(W)}${r}`;

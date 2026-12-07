@@ -37,13 +37,13 @@ export interface ApiAppOptions {
    * representation of the request (headers record + parsed body) so it
    * doesn't need to deal with Web Request APIs.
    *
-   * Both `headers` and `body` are marked optional here so that what-isr's
-   * `WebhookRequest`-typed handler (`headers?: …; body?: …`) is directly
-   * assignable without a cast. The call site always passes both fields, so
-   * the looser parameter contract is safe — TypeScript's contravariance rule
-   * requires the *option* type to be no stricter than the callee's param type.
+   * Both `headers` and `body` are optional so that what-isr's
+   * `WebhookRequest`-typed handler (`headers?: …; body?: …`) is assignable
+   * without a cast. It is a method signature, whose parameters TypeScript
+   * checks both ways, so a handler that types `body` more narrowly than
+   * `unknown` is accepted too. The call site always passes both fields.
    */
-  revalidateWebhook?: (reqLike: { headers?: Record<string, string>; body?: any }) => Promise<{ status: number; body?: unknown }>;
+  revalidateWebhook?(reqLike: { headers?: Record<string, string>; body?: unknown }): Promise<{ status: number; body?: unknown }>;
   /**
    * Mount `GET/POST /__vura/action` when the project has server actions.
    * Off by default: a project with no `src/actions/` should not expose the

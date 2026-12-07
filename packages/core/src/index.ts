@@ -346,7 +346,7 @@ export type {
   TaskRunEnvelope,
 } from './runtime/tasks.js';
 
-// Vura Tasks Phase 2 — durable-execution step API.
+// Durable-execution step API for tasks.
 export {
   createTaskStep,
   SuspendSignal,

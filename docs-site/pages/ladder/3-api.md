@@ -25,7 +25,9 @@ export async function POST(req: CelsianRequest, reply: CelsianReply) {
 ```
 
 `req.parsedBody` is the parsed JSON body. `req.query` is the querystring as
-a plain object. `req.params` has path params for dynamic routes
+a plain object: a key that appears once is a string, a repeated key
+(`?tag=a&tag=b`) is an array of strings in order, on every target.
+`req.params` has path params for dynamic routes
 (`src/api/orders/[id].ts` → `req.params.id`).
 
 ## It runs on Function compute by default

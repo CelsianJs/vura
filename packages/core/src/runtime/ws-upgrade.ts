@@ -336,7 +336,7 @@ export function createWsUpgradeHandler(opts: WsUpgradeHandlerOptions): WsUpgrade
           // available for future connections.  Without this, hot servers that
           // serve many unique room IDs accumulate one Map entry per room
           // indefinitely — an unbounded memory leak.
-          // TODO: upstream an unregister(path) method to @celsian/core WSRegistry.
+          // WSRegistry has no unregister(path), so the eviction below reaches into its map.
           if (
             pathname !== matchedRoute!.urlPattern &&
             wsRegistry.getConnectionCount(pathname) === 0
