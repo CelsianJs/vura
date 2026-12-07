@@ -1,10 +1,12 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { brotliCompressSync, brotliDecompressSync, constants, gzipSync, gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { bootServer, pageModules, scaffoldAndBuild } from './helpers.js';
+import { bootDevServer, bootServer, pageModules, scaffoldAndBuild } from './helpers.js';
 
 let installed: Awaited<ReturnType<typeof scaffoldAndBuild>>;
 const roots: string[] = [];
@@ -57,7 +59,8 @@ it('keeps the previous packed Node build usable after a late syntax error and re
 
   writeFileSync(page, generationPage('generation one'));
   writeFileSync(join(root, 'src/pages/keeper.tsx'), generationPage('keep this page'));
-  writeFileSync(asset, 'old asset\n'.repeat(400));
+  const oldAsset = Buffer.from('old asset\n'.repeat(400));
+  writeFileSync(asset, oldAsset);
   writeFileSync(api, 'export function GET() { return { unfinished: }; }');
   expect(build(root, 1)).toContain('src/api/feedback.ts');
   expect(existsSync(dist)).toBe(false);
@@ -67,7 +70,7 @@ it('keeps the previous packed Node build usable after a late syntax error and re
   const before = snapshot(dist);
   const oldModule = [...pageModules(root, '/nested/feedback').keys()][0]!;
   const keeper = pageModules(root, '/keeper');
-  expect(existsSync(join(dist, 'public/old.txt.br'))).toBe(true);
+  expect(existsSync(join(dist, 'precompressed-public/br/old.txt'))).toBe(true);
 
   writeFileSync(page, generationPage('generation two'));
   writeFileSync(api, 'export function GET() { return { unfinished: }; }');
@@ -77,6 +80,10 @@ it('keeps the previous packed Node build usable after a late syntax error and re
 
   const server = await bootServer({ NODE_ENV: 'production', PORT: '0', HOST: '127.0.0.1' }, root);
   try {
+    const staleBuildAsset = await readWire(server.url + '/old.txt', 'br');
+    expect(staleBuildAsset.encoding).toBe('br');
+    expect(staleBuildAsset.bytes).toEqual(readFileSync(join(dist, 'precompressed-public/br/old.txt')));
+    expect(brotliDecompressSync(staleBuildAsset.bytes)).toEqual(oldAsset);
     const html = await (await fetch(server.url + '/nested/feedback')).text();
     expect(html).toContain('generation one');
     expect(html).toContain(oldModule);
@@ -87,9 +94,13 @@ it('keeps the previous packed Node build usable after a late syntax error and re
   }
 
   writeFileSync(api, 'export function GET() { return { version: 2 }; }');
+  writeFileSync(asset, 'small replacement');
   build(root);
   const serverAfterRetry = await bootServer({ NODE_ENV: 'production', PORT: '0', HOST: '127.0.0.1' }, root);
   try {
+    expect(await readWire(serverAfterRetry.url + '/old.txt', 'br')).toEqual({
+      status: 200, encoding: undefined, bytes: Buffer.from('small replacement'),
+    });
     const html = await (await fetch(serverAfterRetry.url + '/nested/feedback')).text();
     const nextModule = [...pageModules(root, '/nested/feedback').keys()][0]!;
     expect(html).toContain('generation two');
@@ -102,12 +113,96 @@ it('keeps the previous packed Node build usable after a late syntax error and re
   }
   expect(pageModules(root, '/keeper')).toEqual(keeper);
   expect(existsSync(join(dist, 'static', oldModule))).toBe(false);
-  expect(existsSync(join(dist, 'public/old.txt.br'))).toBe(false);
+  expect(existsSync(join(dist, 'precompressed-public/br/old.txt'))).toBe(false);
 
   rmSync(join(root, 'src/pages'), { recursive: true });
   build(root);
   expect(existsSync(join(dist, 'static'))).toBe(false);
   expect(readdirSync(root).filter(name => name.startsWith('.vura-build-'))).toEqual([]);
+});
+
+function readWire(url: string, acceptEncoding: string) {
+  return new Promise<{ status?: number; encoding?: string; bytes: Buffer }>((resolve, reject) => {
+    const request = get(url, { headers: { 'accept-encoding': acceptEncoding } }, response => {
+      const chunks: Buffer[] = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('error', reject);
+      response.on('end', () => resolve({
+        status: response.statusCode,
+        encoding: response.headers['content-encoding'],
+        bytes: Buffer.concat(chunks),
+      }));
+    });
+    request.on('error', reject);
+  });
+}
+
+it.each(['small', 'large', 'disabled'] as const)('preserves authored archives and independently serves the %s base asset', async (scenario) => {
+  const root = fixture();
+  const name = '/catalog/feed.json';
+  const publicFile = join(root, 'public', name);
+  mkdirSync(join(root, 'public/catalog'));
+  const source = Buffer.from(JSON.stringify({ current: scenario === 'small' ? 'a' : 'current-data'.repeat(512) }));
+  writeFileSync(publicFile, source);
+  if (scenario === 'disabled') writeFileSync(join(root, 'vura.config.js'), 'export default { build: { precompress: false } };');
+  const archived = Buffer.from('independently authored download');
+  const archives = [
+    { suffix: '.br', encoding: 'br', bytes: brotliCompressSync(archived), decode: brotliDecompressSync,
+      generated: brotliCompressSync(source, { params: {
+        [constants.BROTLI_PARAM_QUALITY]: 9,
+        [constants.BROTLI_PARAM_SIZE_HINT]: source.length,
+      } }) },
+    { suffix: '.gz', encoding: 'gzip', bytes: gzipSync(archived), decode: gunzipSync,
+      generated: gzipSync(source, { level: constants.Z_BEST_COMPRESSION }) },
+  ];
+  for (const archive of archives) writeFileSync(publicFile + archive.suffix, archive.bytes);
+
+  build(root);
+  const server = await bootServer({ NODE_ENV: 'production', PORT: '0', HOST: '127.0.0.1' }, root);
+  try {
+    expect(await readWire(server.url + name, 'identity')).toEqual({ status: 200, encoding: undefined, bytes: source });
+    for (const archive of archives) {
+      const path = name + archive.suffix;
+      expect.soft(readFileSync(publicFile + archive.suffix)).toEqual(archive.bytes);
+      const download = await readWire(server.url + path, 'br, gzip');
+      expect.soft(download.status, path).toBe(200);
+      expect.soft(download.encoding, path).toBeUndefined();
+      expect.soft(download.bytes, path).toEqual(archive.bytes);
+      if (download.status === 200) expect.soft(readFileSync(join(root, 'dist/public', path))).toEqual(archive.bytes);
+
+      const negotiated = await readWire(server.url + name, archive.encoding);
+      expect.soft(negotiated.status, archive.encoding).toBe(200);
+      if (scenario === 'large') {
+        expect.soft(negotiated.encoding).toBe(archive.encoding);
+        expect.soft(negotiated.bytes).toEqual(archive.generated);
+        if (negotiated.encoding === archive.encoding) expect.soft(archive.decode(negotiated.bytes)).toEqual(source);
+      } else {
+        expect.soft(negotiated.encoding).toBeUndefined();
+        expect.soft(negotiated.bytes).toEqual(source);
+      }
+    }
+    if (scenario === 'large') {
+      const changed = Buffer.from('changed after publication');
+      const distFile = join(root, 'dist/public', name);
+      writeFileSync(distFile, changed);
+      const future = new Date(Date.now() + 60_000);
+      utimesSync(distFile, future, future);
+      expect(await readWire(server.url + name, 'br, gzip')).toEqual({
+        status: 200, encoding: undefined, bytes: changed,
+      });
+    }
+  } finally {
+    await server.kill();
+  }
+
+  if (scenario === 'disabled') {
+    const dev = await bootDevServer({}, { dir: root, cliBin: installed.cliBin });
+    try {
+      expect(await readWire(dev.url + name, 'br, gzip')).toEqual({ status: 200, encoding: undefined, bytes: source });
+    } finally {
+      await dev.kill();
+    }
+  }
 });
 
 it('discards failed adapter output and retries under the configured root', () => {

@@ -30,7 +30,7 @@ import {
   statSync,
   type Stats,
 } from 'node:fs';
-import { extname, normalize, resolve, sep } from 'node:path';
+import { extname, join, normalize, relative, resolve, sep } from 'node:path';
 import { nodeToWebRequest, writeWebResponse } from '@celsian/core';
 import { createApiApp, type RuntimeApiRoute, type GlobalHooks } from './api-app.js';
 import { registerActionModules } from './actions.js';
@@ -108,17 +108,21 @@ interface StaticRoot {
   realDir: string;
   /** Position in the server's `staticDirs`: 0 is `public/`. */
   index: number;
+  /** undefined uses legacy siblings. false disables lookup. */
+  variantsDir?: string | false;
 }
 
-/**
- * Resolve each directory's real path once. One that does not exist serves
- * nothing, and is not looked for again.
- */
-function resolveStaticRoots(staticDirs: readonly string[], indexOffset = 0): StaticRoot[] {
+/** Resolve existing roots at startup. */
+function resolveStaticRoots(staticDirs: readonly string[], indexOffset = 0, publicVariantsDir?: string | false): StaticRoot[] {
+  let variantsDir: string | false | undefined = publicVariantsDir;
+  if (typeof publicVariantsDir === 'string') {
+    try { variantsDir = realpathSync(publicVariantsDir); } catch { variantsDir = false; }
+  }
   const roots: StaticRoot[] = [];
   staticDirs.forEach((dir, i) => {
     try {
-      roots.push({ dir, realDir: realpathSync(dir), index: i + indexOffset });
+      const index = i + indexOffset;
+      roots.push({ dir, realDir: realpathSync(dir), index, variantsDir: index === 0 ? variantsDir : undefined });
     } catch (_) {
       // missing directory: nothing to serve from it
     }
@@ -199,42 +203,35 @@ function acceptedPrecompressedEncodings(header: string | string[] | undefined): 
   return accepted;
 }
 
-/** A precompressed copy `vura build` wrote next to a file. */
+/** A precompressed representation of a static file. */
 interface PrecompressedCopy {
   path: string;
   encoding: string;
   size: number;
   mtimeMs: number;
-  /** The copy is a plain file at `<file><suffix>`, not a symlink to one. */
+  /** The copy is a plain file at its expected path, not a symlink to one. */
   direct: boolean;
 }
 
-/**
- * The copies found for each file, keyed by its real path and valid while the
- * file keeps the size and mtime they were found against. Bounded: past
- * VARIANT_CACHE_MAX files the oldest entry goes.
- */
+/** Bound the variant cache and invalidate entries when the source changes. */
 const VARIANT_CACHE_MAX = 1000;
-const variantCache = new Map<string, { size: number; mtimeMs: number; copies: PrecompressedCopy[] }>();
+const variantCache = new Map<string, { size: number; mtimeMs: number; variantsDir: StaticRoot['variantsDir']; sourceRoot: string; copies: PrecompressedCopy[] }>();
 
-/**
- * Every precompressed copy of `realFilePath`, in PRECOMPRESSED_ENCODINGS
- * order. A copy goes through the same symlink guard as the file itself, and
- * one older than the file is ignored, so a file changed after the build is
- * never answered with its old compressed bytes. Looked up once per file
- * version; `fresh` skips the cache.
- */
-function precompressedCopies(realFilePath: string, realBaseDir: string, source: Stats, fresh = false): PrecompressedCopy[] {
+/** Look up fresh copies in encoding order, bounded by their real root. */
+function precompressedCopies(realFilePath: string, root: StaticRoot, source: Stats, fresh = false): PrecompressedCopy[] {
+  const { variantsDir, realDir } = root;
+  const copyRoot = variantsDir || realDir;
   const cached = variantCache.get(realFilePath);
-  if (!fresh && cached && cached.size === source.size && cached.mtimeMs === source.mtimeMs) return cached.copies;
+  if (!fresh && cached && cached.variantsDir === variantsDir && cached.sourceRoot === realDir && cached.size === source.size && cached.mtimeMs === source.mtimeMs) return cached.copies;
   const copies: PrecompressedCopy[] = [];
   for (const { encoding, suffix } of PRECOMPRESSED_ENCODINGS) {
     try {
-      const realPath = realpathSync(realFilePath + suffix);
-      if (!realPath.startsWith(realBaseDir + sep)) continue;
+      const target = variantsDir ? join(variantsDir, encoding, relative(realDir, realFilePath)) : realFilePath + suffix;
+      const realPath = realpathSync(target);
+      if (!realPath.startsWith(copyRoot + sep)) continue;
       const st = statSync(realPath);
       if (st.isFile() && st.mtimeMs >= source.mtimeMs) {
-        copies.push({ path: realPath, encoding, size: st.size, mtimeMs: st.mtimeMs, direct: realPath === realFilePath + suffix });
+        copies.push({ path: realPath, encoding, size: st.size, mtimeMs: st.mtimeMs, direct: realPath === target });
       }
     } catch (_) {
       // no copy for this encoding
@@ -242,22 +239,20 @@ function precompressedCopies(realFilePath: string, realBaseDir: string, source: 
   }
   variantCache.delete(realFilePath);
   if (variantCache.size >= VARIANT_CACHE_MAX) variantCache.delete(variantCache.keys().next().value!);
-  variantCache.set(realFilePath, { size: source.size, mtimeMs: source.mtimeMs, copies });
+  variantCache.set(realFilePath, { size: source.size, mtimeMs: source.mtimeMs, variantsDir, sourceRoot: realDir, copies });
   return copies;
 }
 
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 
 /**
- * Open a copy and confirm it is still the file it was found as. A direct copy
- * is opened without following a symlink (its directory is the source file's,
- * resolved for this request), so a copy swapped for a symlink since is
- * refused; a copy that was a symlink is put through the guard again.
+ * Recheck containment for symlinked copies and for the separate public tree,
+ * whose parent paths are independent of the source path resolved this request.
  */
-function openCopy(copy: PrecompressedCopy, realBaseDir: string): number | null {
+function openCopy(copy: PrecompressedCopy, root: StaticRoot): number | null {
   let fd: number;
   try {
-    if (!copy.direct && !realpathSync(copy.path).startsWith(realBaseDir + sep)) return null;
+    if ((!copy.direct || root.variantsDir) && !realpathSync(copy.path).startsWith((root.variantsDir || root.realDir) + sep)) return null;
     fd = openSync(copy.path, fsConstants.O_RDONLY | (copy.direct ? O_NOFOLLOW : 0));
   } catch (_) {
     return null;
@@ -279,19 +274,19 @@ function openCopy(copy: PrecompressedCopy, realBaseDir: string): number | null {
  */
 function pickPrecompressed(
   realFilePath: string,
-  realBaseDir: string,
+  root: StaticRoot,
   source: Stats,
   accepted: Map<string, number>,
 ): { copy: PrecompressedCopy; fd: number } | null {
-  if (accepted.size === 0) return null;
+  if (accepted.size === 0 || root.variantsDir === false) return null;
   for (const fresh of [false, true]) {
     let best: PrecompressedCopy | undefined;
-    for (const copy of precompressedCopies(realFilePath, realBaseDir, source, fresh)) {
+    for (const copy of precompressedCopies(realFilePath, root, source, fresh)) {
       const q = accepted.get(copy.encoding);
       if (q !== undefined && (!best || q > accepted.get(best.encoding)!)) best = copy;
     }
     if (!best) return null;
-    const fd = openCopy(best, realBaseDir);
+    const fd = openCopy(best, root);
     if (fd !== null) return { copy: best, fd };
   }
   return null;
@@ -322,7 +317,7 @@ function notModified(headers: IncomingHttpHeaders, etag: string, mtimeMs: number
 
 function sendStaticFile(
   file: { path: string; stats: Stats },
-  realBaseDir: string,
+  root: StaticRoot,
   method: string,
   res: ServerResponse,
   cacheControl: string,
@@ -331,7 +326,7 @@ function sendStaticFile(
   const { path: realFilePath, stats: st } = file;
   const compressible = COMPRESSIBLE_EXTENSIONS.has(extname(realFilePath).toLowerCase());
   const variant = compressible
-    ? pickPrecompressed(realFilePath, realBaseDir, st, acceptedPrecompressedEncodings(requestHeaders['accept-encoding']))
+    ? pickPrecompressed(realFilePath, root, st, acceptedPrecompressedEncodings(requestHeaders['accept-encoding']))
     : null;
   const etag = staticEtag(st, variant?.copy.encoding);
   // Headers already set on `res` (middleware's, for one) are merged by Node,
@@ -398,9 +393,8 @@ function serveFromRoots(
       : HASHED_CLIENT_BUNDLE.test(pathname)
         ? IMMUTABLE_CACHE_CONTROL
         : root.index === 0 ? publicCacheControl : REVALIDATE_CACHE_CONTROL;
-    // Allow index.html fallback only for dirs beyond public/ (SSG-style dirs)
     const file = tryResolveStaticFile(root.dir, root.realDir, pathname, root.index > 0);
-    if (file && sendStaticFile(file, root.realDir, method, res, cacheControl, requestHeaders)) return true;
+    if (file && sendStaticFile(file, root, method, res, cacheControl, requestHeaders)) return true;
   }
   return false;
 }
@@ -430,12 +424,12 @@ export async function serveStaticIfFound(
   globalIndexOffset = 0,
   privateResponse = false,
   acceptEncoding?: string | string[],
-  options: { requestHeaders?: IncomingHttpHeaders; publicCacheControl?: string } = {},
+  options: { requestHeaders?: IncomingHttpHeaders; publicCacheControl?: string; publicPrecompression?: false } = {},
 ): Promise<boolean> {
   if (method !== 'GET' && method !== 'HEAD') return false;
   const requestHeaders = { ...options.requestHeaders, 'accept-encoding': acceptEncoding ?? options.requestHeaders?.['accept-encoding'] };
   return serveFromRoots(
-    resolveStaticRoots(staticDirs, globalIndexOffset), pathname, method, res, privateResponse,
+    resolveStaticRoots(staticDirs, globalIndexOffset, options.publicPrecompression), pathname, method, res, privateResponse,
     requestHeaders as IncomingHttpHeaders, options.publicCacheControl ?? DEFAULT_PUBLIC_CACHE_CONTROL,
   );
 }
@@ -462,6 +456,8 @@ export interface VuraServerOptions {
    * resolved once, at start; one that does not exist then serves nothing.
    */
   staticDirs?: string[];
+  /** A separate tree for generated public variants. If missing on disk, public compression is off. */
+  publicVariantsDir?: string;
   /**
    * Cache-Control for unhashed files from the first static dir (`public/`);
    * see vura.config `static.publicCacheControl`. Default
@@ -558,7 +554,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
   const publicCacheControl = checkPublicCacheControl(opts.publicCacheControl, 'startVuraServer publicCacheControl')
     ?? DEFAULT_PUBLIC_CACHE_CONTROL;
   // Real paths resolved once: public/ first, the rest after the API routes.
-  const staticRoots = resolveStaticRoots(opts.staticDirs ?? []);
+  const staticRoots = resolveStaticRoots(opts.staticDirs ?? [], 0, opts.publicVariantsDir);
   const publicRoots = staticRoots.filter(root => root.index === 0);
   const laterRoots = staticRoots.filter(root => root.index > 0);
 

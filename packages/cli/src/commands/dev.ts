@@ -323,9 +323,10 @@ export async function startStandaloneServer(
 
     // public/ files, served by the production server's code: the same
     // symlink guard, Cache-Control (static.publicCacheControl), ETag,
-    // Last-Modified, 304 and precompressed copies.
+    // Last-Modified and 304. The source tree has only authored assets.
     if (await serveStaticIfFound([join(opts.projectRoot, 'public')], url.pathname, method, res, 0, false, undefined, {
       requestHeaders: req.headers,
+      publicPrecompression: false,
       publicCacheControl: opts.publicCacheControl,
     })) return;
 

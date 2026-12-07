@@ -638,7 +638,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         try {
           if (server.config.publicDir && await serveStaticIfFound(
             [server.config.publicDir], withoutBase(url.pathname), req.method ?? 'GET', res, 0, !!manifest.middleware,
-            undefined, { requestHeaders: req.headers },
+            undefined, { requestHeaders: req.headers, publicPrecompression: false },
           )) return;
           if (!app) return denySource(res);
           const webReq = nodeToWebRequest(req, url);

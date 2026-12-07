@@ -122,7 +122,7 @@ export function findGlobalHooksFile(projectRoot: string): string | null {
  * env at runtime (VURA_REVALIDATE_SECRET / VURA_CDN_API_TOKEN); `redis` is a
  * build error (live client not serializable — use createVuraCache instead).
  */
-export function generateServerEntry(manifest: RouteManifest, projectRoot: string, globalHooksFile?: string | null, cacheConfig?: VuraCacheConfig, bodyLimit?: number, security?: SecurityConfig, publicCacheControl?: string): string {
+export function generateServerEntry(manifest: RouteManifest, projectRoot: string, globalHooksFile?: string | null, cacheConfig?: VuraCacheConfig, bodyLimit?: number, security?: SecurityConfig, publicCacheControl?: string, publicVariantsDir?: string): string {
   manifest = readNodeManifest(manifest);
   // Reset used var names for each server entry generation
   _usedVarNames.clear();
@@ -322,6 +322,9 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
   }
 
   lines.push('  staticDirs: [_publicDir, _staticDir],');
+  if (publicVariantsDir !== undefined) {
+    lines.push(`  publicVariantsDir: _resolve(_dirname_entry, '..', ${JSON.stringify(publicVariantsDir)}),`);
+  }
   lines.push('  shutdownTimeoutMs: parseInt(process.env.THEN_SHUTDOWN_TIMEOUT || \'30000\', 10),');
   lines.push('  installSignalHandlers: true,');
   lines.push('});');
@@ -597,6 +600,7 @@ export async function build(
   config: VuraConfig,
   projectRoot: string,
   outDir = join(projectRoot, 'dist'),
+  options: { publicVariantsDir?: string } = {},
 ): Promise<BuildResult> {
   // Refuse invalid/unsupported artifacts before mkdir, writes, source bundling,
   // pruning, or adapter dispatch. Validation preserves the full input object.
@@ -653,7 +657,7 @@ export async function build(
   if (globalHooksFile) {
     console.log(`  [vura] Global hooks file found: ${globalHooksFile}`);
   }
-  const serverEntryCode = generateServerEntry(manifest, projectRoot, globalHooksFile, config.cache, config.api?.bodyLimit, config.security, config.static?.publicCacheControl);
+  const serverEntryCode = generateServerEntry(manifest, projectRoot, globalHooksFile, config.cache, config.api?.bodyLimit, config.security, config.static?.publicCacheControl, options.publicVariantsDir);
   // Write thin source for inspection, then esbuild-bundle it into entry.js
   const thinSourcePath = join(serverDir, 'entry.source.mjs');
   await writeFile(thinSourcePath, serverEntryCode);

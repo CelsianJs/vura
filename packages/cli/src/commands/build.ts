@@ -146,10 +146,11 @@ async function emitHotDeployTemplates(
   await writeFile(join(distDir, 'fly.toml'), flyToml, 'utf8');
 }
 
+const publicVariantsDir = 'precompressed-public';
 const generatedPaths = new Set([
   'static', 'public', 'server', 'functions', 'manifest.json', 'package.json',
   'cloudflare', 'lambda', 'template.yaml', 'samconfig.toml', 'Dockerfile', 'fly.toml',
-  '.page-tmp',
+  '.page-tmp', publicVariantsDir,
 ]);
 
 export async function buildCommand(_args: string[]): Promise<void> {
@@ -615,7 +616,10 @@ async function buildInto(
   // an adapter there is nothing to compress, so the adapter still runs after
   // every write to dist/static. Errors are reported in step order.
   const precompressing = !config.adapter && config.build?.precompress !== false
-    ? precompressStaticAssets([join(outDir, 'static'), join(outDir, 'public')])
+    ? precompressStaticAssets([
+        join(outDir, 'static'),
+        { dir: join(outDir, 'public'), variantsDir: join(outDir, publicVariantsDir) },
+      ])
     : Promise.resolve(0);
 
   // 5. Build API routes, task entries and the adapter artifacts.
@@ -624,7 +628,7 @@ async function buildInto(
   // buildEnd reads dist/static to serve prerendered pages on Cloudflare and
   // Lambda.
   console.log('  Building...');
-  const [precompressed, built] = await Promise.allSettled([precompressing, build(manifest, config, root, outDir)]);
+  const [precompressed, built] = await Promise.allSettled([precompressing, build(manifest, config, root, outDir, { publicVariantsDir })]);
   if (precompressed.status === 'rejected') throw precompressed.reason;
   if (built.status === 'rejected') throw built.reason;
   const result = built.value;

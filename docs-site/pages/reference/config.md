@@ -48,7 +48,7 @@ This applies when Vura selects `vura.config.ts`. Node 20.6 and later can initial
 | `cache` | `VuraCacheConfig` | `undefined` | ISR/on-demand revalidation cache. See the cache sub-keys below. |
 | `build.minify` | `boolean` | `true` | Minify the browser bundles `vura build` writes. Set `false` to read or debug production bundles; they stay in What production mode either way. `vura dev` never minifies. |
 | `build.splitting` | `boolean` | `false` | Move modules that several pages' browser bundles share, What Framework first among them, into content-hashed chunks under `dist/static/_then/pages/_chunks/`, and list the chunks each page's bundle imports as `<link rel="modulepreload">` in its HTML. A visit downloads fewer bytes in total, but the first page makes one request per chunk instead of one, so turn it on when your server or CDN speaks HTTP/2 or HTTP/3. `vura dev` never splits. |
-| `build.precompress` | `boolean` | `true` | Write brotli (`.br`) and gzip (`.gz`) copies next to each compressible file of 1 KiB or more in `dist/static` and `dist/public`. The built-in Node server sends the smallest copy the request's `Accept-Encoding` allows. Nothing is written when an `adapter` is set, because adapters serve static files their own way. |
+| `build.precompress` | `boolean` | `true` | Generate smaller brotli and gzip copies of compressible files of 1 KiB or more. Copies for `dist/static` sit alongside their source files. Public copies go under `dist/precompressed-public` so authored archive downloads keep their bytes. The Node server uses the highest accepted encoding q-value, preferring brotli on a tie. With an adapter, Vura leaves compression to the adapter. |
 
 ## Routing
 

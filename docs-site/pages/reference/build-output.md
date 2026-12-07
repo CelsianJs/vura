@@ -29,6 +29,8 @@ dist/
     <route>/index.html
     _then/pages/*.js    browser bundles for client and hybrid pages, content-hashed
     _then/pages/_chunks/*.js  code those bundles share (only with build.splitting)
+  public/**             authored downloads and other public assets
+  precompressed-public/**  generated encodings of public assets for the Node server
   functions/**          per-route bundles for serverless targets
   package.json          { "type": "module" } + pinned runtime dependencies
 ```

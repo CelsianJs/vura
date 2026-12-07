@@ -1,17 +1,10 @@
 /**
- * Build-time compression of static assets for the Node production server.
- *
- * `vura build` writes a brotli (`.br`) and a gzip (`.gz`) copy next to every
- * compressible file in `dist/static` and `dist/public`, and the server sends
- * the smallest copy the request's `Accept-Encoding` allows. Compressing once at
- * build time costs nothing per request.
- *
- * Brotli runs at quality 9. Quality 11 makes files about 8% smaller and takes
- * about 16 times as long: on a 300-page app, 6 s of CPU against 0.4 s.
+ * Build-time compression for the Node server. Brotli quality 9 avoids the
+ * cost of quality 11 (0.4 s vs 6 s of CPU in a 300-page build).
  */
 
-import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, extname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 
@@ -47,23 +40,23 @@ async function listFiles(dir: string): Promise<string[]> {
 }
 
 /**
- * Write `.br` and `.gz` siblings for every compressible file of at least
- * {@link PRECOMPRESS_MIN_BYTES} under `dirs`, and remove siblings left by an
- * earlier build for a file that no longer qualifies, so a stale compressed
- * copy is never served in place of a changed file. A copy that would not be
- * smaller than the file is not written.
- *
- * @returns how many compressed files were written.
+ * Return the number of smaller copies written. Remove stale copies for files
+ * that no longer qualify. Use a separate variants directory for authored
+ * assets so generated copies cannot overwrite downloadable archives.
  */
-export async function precompressStaticAssets(dirs: string[]): Promise<number> {
-  const sources = (await Promise.all(dirs.map(listFiles))).flat()
-    .filter(file => COMPRESSIBLE_EXTENSIONS.has(extname(file).toLowerCase()));
+export async function precompressStaticAssets(dirs: (string | { dir: string; variantsDir: string })[]): Promise<number> {
+  const sources = (await Promise.all(dirs.map(async entry => {
+    const dir = typeof entry === 'string' ? entry : entry.dir;
+    const files = await listFiles(dir);
+    return files.filter(file => COMPRESSIBLE_EXTENSIONS.has(extname(file).toLowerCase()))
+      .map(file => ({ file, dir, variantsDir: typeof entry === 'string' ? undefined : entry.variantsDir }));
+  }))).flat();
   let written = 0;
-  const compressOne = async (file: string) => {
+  const compressOne = async ({ file, dir, variantsDir }: (typeof sources)[number]) => {
     const size = (await stat(file)).size;
     const contents = size >= PRECOMPRESS_MIN_BYTES ? await readFile(file) : null;
     for (const { encoding, suffix } of PRECOMPRESSED_ENCODINGS) {
-      const target = file + suffix;
+      const target = variantsDir ? join(variantsDir, encoding, relative(dir, file)) : file + suffix;
       const compressed = contents === null
         ? null
         : encoding === 'br'
@@ -75,6 +68,7 @@ export async function precompressStaticAssets(dirs: string[]): Promise<number> {
             })
           : await gzipAsync(contents, { level: zlibConstants.Z_BEST_COMPRESSION });
       if (compressed && compressed.length < size) {
+        if (variantsDir) await mkdir(dirname(target), { recursive: true });
         await writeFile(target, compressed);
         written++;
       } else {
