@@ -25,6 +25,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { announceAuth, formatApiError, readProjectLink, resolveApiUrl, resolveToken, vuraApiRequest, writeProjectLink } from '../vura-client.js';
 import { resolveTeam, TeamResolutionError } from './team-resolution.js';
+import { commandError } from '../command-error.js';
 
 const CONFIG_FILES = ['vura.config.ts', 'vura.config.js', 'vura.config.mjs'];
 
@@ -133,11 +134,11 @@ async function createCommand(
 export async function projectsCommand(args: string[], projectRoot: string = process.cwd()): Promise<void> {
   const subcommand = args[0];
   const { flags, positionals } = parseFlags(args.slice(1));
+  const json = flags.json === true;
 
   const auth = await resolveToken(flags.token);
   if (!auth) {
-    console.error('  Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>.');
-    process.exitCode = 1;
+    commandError('Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>.', json);
     return;
   }
   const { token } = auth;
@@ -146,7 +147,7 @@ export async function projectsCommand(args: string[], projectRoot: string = proc
 
   try {
     if (subcommand === 'list') {
-      await listCommand(apiUrl, token, flags.team, flags.json === true);
+      await listCommand(apiUrl, token, flags.team, json);
       return;
     }
 
@@ -161,18 +162,17 @@ export async function projectsCommand(args: string[], projectRoot: string = proc
       return;
     }
   } catch (err) {
-    if (err instanceof TeamResolutionError) {
-      console.error(`  ${err.message}`);
-    } else {
-      console.error(`  ${formatApiError(err)}`);
-    }
-    process.exitCode = 1;
+    commandError(err instanceof TeamResolutionError ? err.message : formatApiError(err), json);
     return;
   }
 
-  console.error(`  Unknown subcommand: vura projects ${subcommand ?? ''}`);
-  console.error('  Usage:');
-  console.error('    vura projects list [--team <id-or-slug>] [--json]');
-  console.error('    vura projects create <name> [--team <id-or-slug>]');
-  process.exitCode = 1;
+  commandError(
+    [
+      `Unknown subcommand: vura projects ${subcommand ?? ''}`,
+      'Usage:',
+      '  vura projects list [--team <id-or-slug>] [--json]',
+      '  vura projects create <name> [--team <id-or-slug>]',
+    ],
+    json,
+  );
 }

@@ -1,14 +1,13 @@
 import { buildManifest } from '@celsian/vura-core';
 import { adviseRuntime } from './runtime-profile.js';
+import { commandError } from '../command-error.js';
 
 export async function runtimeCommand(args: string[], projectRoot?: string): Promise<void> {
   const subcommand = args[0];
   const root = projectRoot ?? process.cwd();
 
   if (subcommand !== 'advise') {
-    console.error(`  Unknown subcommand: vura runtime ${subcommand ?? ''}`);
-    console.error('  Usage: vura runtime advise [--json]');
-    process.exitCode = 1;
+    commandError([`Unknown subcommand: vura runtime ${subcommand ?? ''}`, 'Usage: vura runtime advise [--json]'], args.includes('--json'));
     return;
   }
 

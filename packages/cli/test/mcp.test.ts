@@ -175,3 +175,24 @@ describe('vura_build over MCP', () => {
     }
   }, 120_000);
 });
+
+describe('a failing --json tool over MCP', () => {
+  it('reports the error once, as text, not also as the JSON the CLI prints on stdout', async () => {
+    const broken = mkdtempSync(join(tmpdir(), 'vura-mcp-json-error-'));
+    try {
+      writeFileSync(join(broken, 'package.json'), JSON.stringify({ type: 'module' }));
+      writeFileSync(join(broken, 'vura.config.js'), 'export default {\n');
+      const child = spawn(process.execPath, [BIN, 'mcp'], { cwd: broken, stdio: ['pipe', 'pipe', 'pipe'] });
+      let stdout = '';
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
+      child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vura_manifest', arguments: {} } }) + '\n');
+      await new Promise((resolve) => child.on('close', resolve));
+      const result = (JSON.parse(stdout.trim()) as Response).result;
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe('✘ Unexpected end of input');
+      expect(result.content[0].text).not.toContain('"error"');
+    } finally {
+      rmSync(broken, { recursive: true, force: true });
+    }
+  }, 60_000);
+});

@@ -46,7 +46,8 @@ describe('vura.config.ts', () => {
     const run = manifestJson("throw new Error('config exploded');\nexport default {};\n");
     expect(run.status).toBe(1);
     expect(run.stderr).toContain('Could not load vura.config.ts: config exploded');
-    expect(run.stdout).toBe('');
+    // Under --json the failure is also JSON on stdout, and nothing else is.
+    expect(JSON.parse(run.stdout)).toEqual({ error: { message: '[vura] Could not load vura.config.ts: config exploded' } });
   });
 
   it.runIf(canImportTypeScript)('stops on an invalid value', () => {
