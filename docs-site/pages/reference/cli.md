@@ -87,7 +87,7 @@ No flags. Reads `vura.config.ts` (or `.js`) from the current directory.
 List all task routes in the project.
 
 ```sh
-vura tasks list
+vura tasks list [--json]
 ```
 
 **Expected output:**
@@ -97,6 +97,17 @@ vura tasks list
 
     cleanup  (cron: 0 3 * * *)
     notify
+```
+
+`--json` prints only JSON, so it can be piped:
+
+```json
+{
+  "tasks": [
+    { "name": "cleanup", "urlPattern": "/api/cleanup", "filePath": "src/api/cleanup.ts", "schedule": "0 3 * * *" },
+    { "name": "notify", "urlPattern": "/api/notify", "filePath": "src/api/notify.ts", "schedule": null }
+  ]
+}
 ```
 
 Runs against the source files; does not require a running server.
@@ -235,6 +246,33 @@ The first advisor pass is manifest-only:
 
 ---
 
+## `vura mcp`
+
+Serves the project to a coding agent over the [Model Context Protocol](https://modelcontextprotocol.io), on stdin and stdout. Start it from the project root, or register it with your agent as a stdio server whose command is `npx vura mcp`:
+
+```json
+{
+  "mcpServers": {
+    "vura": { "command": "npx", "args": ["vura", "mcp"] }
+  }
+}
+```
+
+That is the `.mcp.json` format Claude Code and Cursor read. With the Claude Code CLI: `claude mcp add vura -- npx vura mcp`.
+
+| Tool | Runs | Returns |
+|---|---|---|
+| `vura_manifest` | `vura manifest --json` | Pages with their modes, API routes with methods and compute class, layouts, middleware, tasks |
+| `vura_routes_inspect` | `vura routes inspect --json` | Where each route runs and why |
+| `vura_runtime_advise` | `vura runtime advise --json` | Placement recommendations |
+| `vura_tasks_list` | `vura tasks list --json` | Task routes with their files and cron schedules |
+| `vura_build` | `vura build` | The build output, marked as an error when the build fails |
+| `vura_help` | `vura <command> --help` | Usage and flags for one command (`command` argument), or all commands |
+
+`vura_build` writes `dist/`. Every other tool only reads, and each says so in its MCP annotations. The JSON tools return the command's JSON both as text and as structured content. Each tool runs the CLI in a child process, so nothing a command logs reaches the protocol stream. The server stops when its input closes.
+
+---
+
 ## `vura login`
 
 Authenticate the CLI against the Vura Platform (see `vura deploy` below). Credentials are written to `~/.vura/credentials` at mode `0600`, the same file every other platform-aware command reads.
@@ -258,12 +296,14 @@ With no flags, `vura login` prompts interactively for an email and password (mas
 Thin wrappers over the Vura Platform's team and project APIs. Every subcommand resolves the auth token the same way `vura deploy` does (`--token` > `VURA_TOKEN` > `~/.vura/credentials`), says on stderr which of those it used and which API it calls (`Using the token from VURA_TOKEN with https://api.vura.io`), and prints `run vura login` on a `401`.
 
 ```sh
-vura teams list
+vura teams list [--json]
 vura teams create <name> [--slug <slug>]
 
-vura projects list [--team <id-or-slug>]
+vura projects list [--team <id-or-slug>] [--json]
 vura projects create <name> [--team <id-or-slug>]
 ```
+
+- `--json` on `list` prints only JSON on stdout: `{ "teams": [...] }`, or `{ "team": {...}, "projects": [...] }`. The token line stays on stderr.
 
 - `--team` accepts either a team id or a team slug. If omitted, the CLI uses your only team — every account gets one automatically at signup. With multiple teams, `--team` is required and the error lists your team slugs to choose from.
 - `vura projects create` derives a slug from `<name>` automatically (mirroring how the API itself derives slugs) — an explicit slug flag isn't needed.

@@ -44,6 +44,32 @@ vura routes inspect --json
 vura runtime advise --json
 ```
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `vura dev` | Start the local development server (`--port`, `--host`) |
+| `vura build` | Build the project into `dist/` for production |
+| `vura manifest` | Print the routes and pages a build would find |
+| `vura routes inspect` | Show where each route runs and why, without deploying |
+| `vura runtime advise` | Explain runtime placement recommendations |
+| `vura tasks list`, `vura tasks run <name>` | List task routes, or run one now |
+| `vura mcp` | Serve the project to coding agents over MCP (stdio) |
+| `vura admin` | Launch the local admin dashboard |
+| `vura login`, `vura teams`, `vura projects`, `vura deploy` | Work with the Vura Platform |
+
+Every command takes `--help` for its usage and flags, and exits 1 on a flag or subcommand it does not take. `vura manifest`, `vura routes inspect`, `vura runtime advise` and the `list` subcommands take `--json`, and then print only JSON on stdout.
+
+## Coding agents
+
+```sh
+claude mcp add vura -- npx vura mcp
+```
+
+`vura mcp` serves the route manifest, route placement, the task list, `vura build` and every command's help to an MCP client over stdio. Every tool but `vura_build` only reads. The [CLI reference](https://vura.io/reference/cli/) lists the tools.
+
+## Dev reload
+
 Without Vite, `vura dev` watches application files under `src/` and automatically
 reloads browser pages after a successful rebuild, including changes to imported
 modules and added or deleted routes. This is a full-page reload: browser-local
@@ -61,6 +87,7 @@ and 12 GiB profiles.
 ## Documentation
 
 - [Quick start — /ladder/0-create/](https://vura.io/ladder/0-create/)
+- [CLI reference: /reference/cli/](https://vura.io/reference/cli/)
 - [Task routes — /ladder/5-tasks/](https://vura.io/ladder/5-tasks/)
 - [Self-host — /self-host/](https://vura.io/self-host/)
 

@@ -42,6 +42,9 @@ process in production. Reference: https://vura.io/reference/page-modes/.
 ${taskCommands}
 Every \`vura\` command takes \`--help\` for its flags, and exits 1 on a flag it does not take.
 
+\`npx vura mcp\` serves the manifest, route placement, \`vura build\` and every command's help to an
+MCP client over stdio. Register it as a stdio server with the command \`npx vura mcp\`.
+
 ## Layout
 
 - \`vura.config.js\`: project config (\`defineConfig\` from \`@celsian/vura-core/config\`).

@@ -76,6 +76,28 @@ describe('CLI projects command', () => {
       expect(logs.join('\n')).toMatch(/my-app/);
     });
 
+    it('prints only JSON on stdout with --json: the team and its projects', async () => {
+      vi.stubGlobal('fetch', vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        if (u === 'https://api.test/v1/teams') return jsonResponse(200, { data: [{ id: 't1', name: 'Acme', slug: 'acme', role: 'owner' }] });
+        if (u === 'https://api.test/v1/projects?teamId=t1') return jsonResponse(200, { data: [{ id: 'p1', name: 'My App', slug: 'my-app' }] });
+        throw new Error(`unexpected fetch: ${u}`);
+      }));
+      const logs: string[] = [];
+      const restore = withSilencedConsole();
+      const logSpy = vi.spyOn(console, 'log').mockImplementation((...args) => logs.push(args.join(' ')));
+      try {
+        await projectsCommand(['list', '--json'], root);
+      } finally {
+        restore();
+        logSpy.mockRestore();
+      }
+      expect(process.exitCode).toBeFalsy();
+      const printed = JSON.parse(logs.join('\n'));
+      expect(printed.team).toMatchObject({ id: 't1', slug: 'acme' });
+      expect(printed.projects).toEqual([{ id: 'p1', name: 'My App', slug: 'my-app' }]);
+    });
+
     it('errors with a disambiguation hint when the caller has multiple teams', async () => {
       const fetchMock = vi.fn(async () =>
         jsonResponse(200, {

@@ -19,6 +19,7 @@ export interface CommandUsage {
 
 const TOKEN: Flag = { name: '--token', value: '<token>', description: 'API token (else VURA_TOKEN, else the one `vura login` saved)' };
 const API_URL: Flag = { name: '--api-url', value: '<url>', description: 'API base URL (else VURA_API_URL, else https://api.vura.io)' };
+const LIST_JSON: Flag = { name: '--json', description: 'With list: print JSON instead of a table' };
 
 export const USAGE: Record<string, CommandUsage> = {
   dev: {
@@ -41,13 +42,13 @@ export const USAGE: Record<string, CommandUsage> = {
   },
   teams: {
     summary: 'Manage Vura Platform teams',
-    usage: ['vura teams list', 'vura teams create <name> [--slug <slug>]'],
-    flags: [{ name: '--slug', value: '<slug>', description: 'URL slug for the new team' }, TOKEN, API_URL],
+    usage: ['vura teams list [--json]', 'vura teams create <name> [--slug <slug>]'],
+    flags: [{ name: '--slug', value: '<slug>', description: 'URL slug for the new team' }, LIST_JSON, TOKEN, API_URL],
   },
   projects: {
     summary: 'Manage Vura Platform projects',
-    usage: ['vura projects list [--team <id-or-slug>]', 'vura projects create <name> [--team <id-or-slug>]'],
-    flags: [{ name: '--team', value: '<id-or-slug>', description: "Team to work in (else the caller's only team)" }, TOKEN, API_URL],
+    usage: ['vura projects list [--team <id-or-slug>] [--json]', 'vura projects create <name> [--team <id-or-slug>]'],
+    flags: [{ name: '--team', value: '<id-or-slug>', description: "Team to work in (else the caller's only team)" }, LIST_JSON, TOKEN, API_URL],
   },
   deploy: {
     summary: 'Deploy the built project to the Vura Platform (beta)',
@@ -83,10 +84,15 @@ export const USAGE: Record<string, CommandUsage> = {
     usage: ['vura runtime advise [--json]'],
     flags: [{ name: '--json', description: 'Print JSON instead of a table' }],
   },
+  mcp: {
+    summary: 'Serve the project to coding agents over MCP (stdio)',
+    usage: ['vura mcp'],
+    flags: [],
+  },
   tasks: {
     summary: 'List and run task routes',
-    usage: ['vura tasks list', "vura tasks run <name> [--input '<json>']"],
-    flags: [{ name: '--input', value: '<json>', description: 'JSON passed to the handler as ctx.input' }],
+    usage: ['vura tasks list [--json]', "vura tasks run <name> [--input '<json>']"],
+    flags: [LIST_JSON, { name: '--input', value: '<json>', description: 'JSON passed to the handler as ctx.input' }],
   },
 };
 
