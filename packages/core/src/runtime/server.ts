@@ -373,8 +373,9 @@ function sendStaticFile(
  */
 export const HASHED_CLIENT_BUNDLE = /^\/_then\/pages\/.+\.(?:[a-f0-9]{12}|[A-Z2-7]{8})\.js$/;
 
-const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
-const REVALIDATE_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
+/** Cache-Control for a HASHED_CLIENT_BUNDLE file, and for every other static file. */
+export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+export const REVALIDATE_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
 
 /** Serve `pathname` from the first root that has it; see serveStaticIfFound. */
 function serveFromRoots(

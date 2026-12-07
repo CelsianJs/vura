@@ -103,6 +103,7 @@ export type {
 
 export {
   parseNodeBody,
+  PARSE_BODY_SOURCE,
 } from './body-parser.js';
 
 export type {
@@ -305,6 +306,8 @@ export {
   startVuraServer,
   serveStaticIfFound,
   HASHED_CLIENT_BUNDLE,
+  IMMUTABLE_CACHE_CONTROL,
+  REVALIDATE_CACHE_CONTROL,
 } from './runtime/server.js';
 
 export {
