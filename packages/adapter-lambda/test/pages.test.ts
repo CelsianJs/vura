@@ -156,6 +156,43 @@ function compressed() {
     }
   });
 
+  it('gives both generated handlers one copy of the event and result conversions', async () => {
+    const { root, ctx } = scaffold();
+    try {
+      mkdirSync(join(root, 'src/api'), { recursive: true });
+      writeFileSync(join(root, 'src/api/echo.ts'), `export async function POST(req: any) {
+  return new Response(new Uint8Array([0, 1, 2, 255]), { headers: { 'content-type': 'image/png', 'x-echo': JSON.stringify(req.body) } });
+}`);
+      ctx.manifest.api.push({ filePath: 'src/api/echo.ts', urlPattern: '/api/echo', methods: ['POST'], kind: 'serverless', config: {} });
+      await lambdaAdapter().buildEnd(ctx);
+      const apiPath = join(root, 'dist/lambda/api_echo_post/index.js');
+      const api = readFileSync(apiPath, 'utf8');
+      const pages = readFileSync(join(root, 'dist/lambda/__pages/index.js'), 'utf8');
+      for (const name of ['eventToRequest', 'isBinaryContentType', 'arrayBufferToBase64', 'responseToResult']) {
+        const definition = new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n}`, 'g');
+        const inApi = api.match(definition) ?? [];
+        const inPages = pages.match(definition) ?? [];
+        expect(inApi, name).toHaveLength(1);
+        expect(inPages, name).toHaveLength(1);
+        expect(inApi[0], name).toBe(inPages[0]);
+      }
+
+      const event = {
+        ...(apiGatewayEvent('/api/echo', 'POST') as Record<string, unknown>),
+        headers: { host: 'example.com', 'content-type': 'application/json' },
+        body: Buffer.from('{"a":1}').toString('base64'),
+        isBase64Encoded: true,
+      };
+      const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `const mod = await import(${JSON.stringify(pathToFileURL(apiPath).href)});
+process.stdout.write(JSON.stringify(await mod.handler(${JSON.stringify(event)}, {})));`], { encoding: 'utf8' }));
+      expect(result.headers['x-echo']).toBe('{"a":1}');
+      expect(result.isBase64Encoded).toBe(true);
+      expect(result.body).toBe(Buffer.from([0, 1, 2, 255]).toString('base64'));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('serves prerendered pages and client bundles from its own asset copy', async () => {
     const { root, ctx } = scaffold();
     try {

@@ -261,6 +261,71 @@ export async function responseToResult(response: Response): Promise<APIGatewayPr
   return result;
 }
 
+/**
+ * The same conversions as source text, for the generated API and pages
+ * handlers. Each ships as a standalone file with no node_modules beside it, so
+ * it carries the code inline, and both templates interpolate this one copy.
+ * The typed functions above stay separate: sharing them would mean building
+ * this text from compiled code with toString(), or the functions from this
+ * text with new Function().
+ */
+const EVENT_CONVERSION_SOURCE = `function eventToRequest(event) {
+  const { rawPath, rawQueryString, headers, requestContext } = event;
+  const protocol = headers['x-forwarded-proto'] || 'https';
+  const host = headers['host'] || requestContext.domainName;
+  const queryPart = rawQueryString ? '?' + rawQueryString : '';
+  const reqHeaders = new Headers();
+  for (const [key, value] of Object.entries(headers)) {
+    if (value !== undefined) reqHeaders.set(key, value);
+  }
+  if (event.cookies && event.cookies.length > 0) reqHeaders.set('cookie', event.cookies.join('; '));
+  const method = requestContext.http.method.toUpperCase();
+  const init = { method, headers: reqHeaders };
+  // GET and HEAD must not carry a body.
+  if (method !== 'GET' && method !== 'HEAD' && event.body) {
+    init.body = event.isBase64Encoded ? Uint8Array.from(atob(event.body), c => c.charCodeAt(0)) : event.body;
+  }
+  return new Request(protocol + '://' + host + rawPath + queryPart, init);
+}
+
+function isBinaryContentType(ct) {
+  if (!ct) return false;
+  return ct.startsWith('image/') || ct.startsWith('audio/') || ct.startsWith('video/') ||
+    ct.startsWith('application/octet-stream') || ct.startsWith('application/pdf') ||
+    ct.startsWith('application/zip') || ct.startsWith('font/');
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+async function responseToResult(response) {
+  const headers = {};
+  const cookies = [];
+  response.headers.forEach((value, key) => {
+    if (key.toLowerCase() === 'set-cookie') cookies.push(value);
+    else headers[key] = value;
+  });
+  const encoded = response.headers.get('content-encoding')?.split(',').some(value => value.trim() && value.trim().toLowerCase() !== 'identity');
+  const isBinary = encoded || isBinaryContentType(response.headers.get('content-type') || '');
+  let body;
+  let isBase64Encoded = false;
+  if (response.body) {
+    if (isBinary) {
+      body = arrayBufferToBase64(await response.arrayBuffer());
+      isBase64Encoded = true;
+    } else {
+      body = await response.text();
+    }
+  }
+  const result = { statusCode: response.status, headers, body, isBase64Encoded };
+  if (cookies.length > 0) result.cookies = cookies;
+  return result;
+}`;
+
 // ─── createLambdaHandler ───
 
 /**
@@ -550,40 +615,7 @@ import * as routeMod from './route.js';
 ${hooksImport}
 ${securityHeadersSource(resolveSecurityHeaders(security))}
 
-function eventToRequest(event) {
-  const { rawPath, rawQueryString, headers, body, isBase64Encoded, requestContext } = event;
-  const protocol = headers['x-forwarded-proto'] || 'https';
-  const host = headers['host'] || requestContext.domainName;
-  const queryPart = rawQueryString ? '?' + rawQueryString : '';
-  const url = protocol + '://' + host + rawPath + queryPart;
-
-  const reqHeaders = new Headers();
-  for (const [key, value] of Object.entries(headers)) {
-    if (value !== undefined) reqHeaders.set(key, value);
-  }
-  if (event.cookies && event.cookies.length > 0) {
-    reqHeaders.set('cookie', event.cookies.join('; '));
-  }
-
-  const method = requestContext.http.method.toUpperCase();
-  let requestBody;
-  if (body) {
-    if (isBase64Encoded) {
-      const binaryStr = atob(body);
-      const bytes = new Uint8Array(binaryStr.length);
-      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
-      requestBody = bytes;
-    } else {
-      requestBody = body;
-    }
-  }
-
-  const init = { method, headers: reqHeaders };
-  if (method !== 'GET' && method !== 'HEAD' && requestBody !== undefined) {
-    init.body = requestBody;
-  }
-  return new Request(url, init);
-}
+${EVENT_CONVERSION_SOURCE}
 
 function parseBody(request) {
   const ct = (request.headers && request.headers.get ? request.headers.get('content-type') : '') || '';
@@ -591,49 +623,6 @@ function parseBody(request) {
   if (ct.includes('application/json')) return request.json().catch(() => null);
   if (ct.includes('application/x-www-form-urlencoded')) return request.text().then(t => Object.fromEntries(new URLSearchParams(t)));
   return request.text();
-}
-
-function isBinaryContentType(ct) {
-  if (!ct) return false;
-  return ct.startsWith('image/') || ct.startsWith('audio/') || ct.startsWith('video/') ||
-    ct.startsWith('application/octet-stream') || ct.startsWith('application/pdf') ||
-    ct.startsWith('application/zip') || ct.startsWith('font/');
-}
-
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
-async function responseToResult(response) {
-  const headers = {};
-  const cookies = [];
-  response.headers.forEach((value, key) => {
-    if (key.toLowerCase() === 'set-cookie') cookies.push(value);
-    else headers[key] = value;
-  });
-
-  const contentType = response.headers.get('content-type') || '';
-  const encoded = response.headers.get('content-encoding')?.split(',').some(value => value.trim() && value.trim().toLowerCase() !== 'identity');
-  const isBinary = encoded || isBinaryContentType(contentType);
-  let body;
-  let isBase64Encoded = false;
-
-  if (response.body) {
-    if (isBinary) {
-      const buffer = await response.arrayBuffer();
-      body = arrayBufferToBase64(buffer);
-      isBase64Encoded = true;
-    } else {
-      body = await response.text();
-    }
-  }
-
-  const result = { statusCode: response.status, headers, body, isBase64Encoded };
-  if (cookies.length > 0) result.cookies = cookies;
-  return result;
 }
 
 // The hot server and core's dist/functions/ entry both hand a hook a request
@@ -850,20 +839,6 @@ function mimeFor(path) {
   return (dot === -1 ? null : MIME[path.slice(dot).toLowerCase()]) || 'application/octet-stream';
 }
 
-function isBinaryContentType(ct) {
-  if (!ct) return false;
-  return ct.startsWith('image/') || ct.startsWith('audio/') || ct.startsWith('video/') ||
-    ct.startsWith('application/octet-stream') || ct.startsWith('application/pdf') ||
-    ct.startsWith('application/zip') || ct.startsWith('font/');
-}
-
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
 /**
  * Resolve a URL path to a file inside ASSET_ROOT, or null.
  *
@@ -897,48 +872,7 @@ async function findAsset(pathname) {
   return null;
 }
 
-function eventToRequest(event) {
-  const { rawPath, rawQueryString, headers, requestContext } = event;
-  const protocol = headers['x-forwarded-proto'] || 'https';
-  const host = headers['host'] || requestContext.domainName;
-  const queryPart = rawQueryString ? '?' + rawQueryString : '';
-  const reqHeaders = new Headers();
-  for (const [key, value] of Object.entries(headers)) {
-    if (value !== undefined) reqHeaders.set(key, value);
-  }
-  if (event.cookies && event.cookies.length > 0) reqHeaders.set('cookie', event.cookies.join('; '));
-  const method = requestContext.http.method.toUpperCase();
-  const init = { method, headers: reqHeaders };
-  // A page render never reads a body, and GET/HEAD must not carry one.
-  if (method !== 'GET' && method !== 'HEAD' && event.body) {
-    init.body = event.isBase64Encoded ? Uint8Array.from(atob(event.body), c => c.charCodeAt(0)) : event.body;
-  }
-  return new Request(protocol + '://' + host + rawPath + queryPart, init);
-}
-
-async function responseToResult(response) {
-  const headers = {};
-  const cookies = [];
-  response.headers.forEach((value, key) => {
-    if (key.toLowerCase() === 'set-cookie') cookies.push(value);
-    else headers[key] = value;
-  });
-  const encoded = response.headers.get('content-encoding')?.split(',').some(value => value.trim() && value.trim().toLowerCase() !== 'identity');
-  const isBinary = encoded || isBinaryContentType(response.headers.get('content-type') || '');
-  let body;
-  let isBase64Encoded = false;
-  if (response.body) {
-    if (isBinary) {
-      body = arrayBufferToBase64(await response.arrayBuffer());
-      isBase64Encoded = true;
-    } else {
-      body = await response.text();
-    }
-  }
-  const result = { statusCode: response.status, headers, body, isBase64Encoded };
-  if (cookies.length > 0) result.cookies = cookies;
-  return result;
-}
+${EVENT_CONVERSION_SOURCE}
 
 export async function handler(event) {
   const result = await handleEvent(event);
