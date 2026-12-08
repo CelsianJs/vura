@@ -17,6 +17,7 @@
  * stops the build instead of being handed back to esbuild's wider rules.
  */
 
+import type { PluginBuild, OnResolveArgs, OnLoadArgs } from 'esbuild';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -73,7 +74,7 @@ function realpathOrSelf(path: string): string {
   try {
     return realpathSync(path);
   } catch {
-    return path;
+    return path; // does not exist (yet): compare it as written
   }
 }
 
@@ -347,7 +348,7 @@ export function vuraActionsStubPlugin(options: ActionsStubPluginOptions) {
 
   return {
     name: 'vura-actions-stub',
-    setup(build: any) {
+    setup(build: PluginBuild) {
       // The shared transport, one copy per bundle.
       build.onResolve(
         { filter: new RegExp(`^${ACTION_RUNTIME_NAMESPACE}:runtime$`) },
@@ -360,7 +361,7 @@ export function vuraActionsStubPlugin(options: ActionsStubPluginOptions) {
 
       // Any import that lands in src/actions/ becomes a stub. Answering here
       // means esbuild never opens the real file for this bundle.
-      build.onResolve({ filter: /.*/ }, (args: any) => {
+      build.onResolve({ filter: /.*/ }, (args: OnResolveArgs) => {
         if (args.namespace === ACTION_STUB_NAMESPACE) return null;
         if (!existsSync(actionsRoot)) return null;
         const resolveDir = args.resolveDir ?? '';
@@ -383,7 +384,7 @@ export function vuraActionsStubPlugin(options: ActionsStubPluginOptions) {
         };
       });
 
-      build.onLoad({ filter: /.*/, namespace: ACTION_STUB_NAMESPACE }, (args: any) => {
+      build.onLoad({ filter: /.*/, namespace: ACTION_STUB_NAMESPACE }, (args: OnLoadArgs) => {
         // `args.path` is already real-path normalised by resolveActionImport,
         // so the project root has to be too or the id comes out as a `../..`
         // climb instead of `todos`.

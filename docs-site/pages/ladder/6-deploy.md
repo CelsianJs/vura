@@ -29,7 +29,7 @@ PORT=3000 NODE_ENV=production node dist/server/entry.js
 # → [vura] listening on port 3000
 ```
 
-These commands run inside an already-installed project on Node 20 or 22. For a
+These commands run inside an already-installed project on Node 20, 22, 24 or 26. For a
 fresh VPS, first follow the [Node / VPS copy and dependency-install procedure](/self-host/node-vps/).
 `dist/server/entry.js` is the unified server that handles static files, server-rendered pages, serverless
 API routes, hot routes, and task cron — one process, one port.

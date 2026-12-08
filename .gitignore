@@ -15,6 +15,7 @@ target/
 examples/phase0-cursors/
 
 .claude/
+.selfhost-tarballs/
 
 # Local agent scratch state (omx). Never source, and it fails the clean-tree
 # release assertion if left untracked.

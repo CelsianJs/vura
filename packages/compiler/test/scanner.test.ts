@@ -13,9 +13,10 @@ describe('scanRoute', () => {
     const source = `
       export function GET(req, reply) { return reply.json({}); }
       export async function POST(req, reply) { return reply.json({}); }
+      export function OPTIONS(req, reply) { return reply.status(204).send(); }
     `;
     const result = scanRoute(source, 'ts');
-    expect(result.methods).toEqual(['GET', 'POST']);
+    expect(result.methods).toEqual(['GET', 'POST', 'OPTIONS']);
     expect(result.kind).toBe('serverless');
   });
 
@@ -128,5 +129,11 @@ describe('transformJsx', () => {
   it('uses custom jsxImportSource', () => {
     const result = transformJsx('<div/>', { jsxImportSource: '@celsian/vura-core' });
     expect(result.code).toContain("from '@celsian/vura-core/jsx-runtime'");
+  });
+
+  it('escapes quotes and newlines in jsxImportSource', () => {
+    const result = transformJsx('<div/>', { jsxImportSource: "pkg';\nalert(1)//\\" });
+    expect(result.code).toContain("from 'pkg\\';alert(1)//\\\\/jsx-runtime'");
+    expect(result.code).not.toContain('\nalert(1)');
   });
 });

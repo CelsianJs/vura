@@ -9,33 +9,34 @@
  *   - routes: array of objects with `.path` (string) and `.page` (config object)
  *   - render: async (routeMatch) => { html, status, tags, path }
  *   - routeMatch shape: { path, query, config, route, params, request }
- *     where config === route.page (set at core.js line 183)
+ *     where config === route.page
  *   - Cache-Control: private, no-store is set by core.js when config.mode === 'server'
  *     (the streaming path bypasses core.js and must set it itself)
  *
  * what-router compilePath syntax (verified against packages/router/src/match.js):
  *   - :param → named segment
- *   - *:name → named catch-all (compilePath line 23: `segment.startsWith('*:')`)
+ *   - *:name → named catch-all
  *   - bare * → catch-all named 'rest'
  *
  * Vura urlPattern uses *name (no colon), so we convert *name → *:name.
  */
 
-// what-framework/server re-exports everything from what-server at runtime
-// (verified: src/server.js does `export * from 'what-server'`), including
-// createRequestHandler. The bundled type stubs (server.d.ts) don't yet
-// declare it, so we use @ts-ignore on that specific import.
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// TODO(what-fw): server.d.ts doesn't declare createRequestHandler — fix upstream, then drop this shim
-// @ts-ignore — createRequestHandler is exported at runtime, not yet in .d.ts
-import { renderToString, renderToStream, createRequestHandler as _createRequestHandler } from 'what-framework/server';
-import { h } from 'what-framework';
+import {
+  renderToString,
+  renderToStream,
+  createRequestHandler,
+  type CacheEngineLike,
+  type RequestHandlerOptions,
+  type RouteDefinition,
+  type RouteMatchContext,
+} from 'what-framework/server';
+import { h, type Component, type VNode, type VNodeChild } from 'what-framework';
 // document.js, not static-render.js: this module is bundled into the
 // Cloudflare Worker and the Lambda pages function, and static-render.js
 // imports node:fs/promises at module scope, which does not resolve there.
-import { wrapDocument, documentShell } from '../document.js';
+import { wrapDocument, documentShell, DEFAULT_PAGE_TITLE, type DocumentOptions } from '../document.js';
 import { buildVuraCacheTagHeader } from './cache-tags.js';
-import { compilePageRoutes, matchPageRoute } from '../match.js';
+import { compilePageRoutes, matchPageRoute, queryFromUrl } from '../match.js';
 import {
   createLoaderContext,
   isLoaderNotFound,
@@ -46,13 +47,21 @@ import {
   type Loader,
   type LoaderSegment,
 } from './loader.js';
-
-const createRequestHandler = _createRequestHandler as (
-  options: Record<string, unknown>,
-) => (req: Request) => Promise<Response>;
 import type { PageRoute } from '../manifest.js';
 
+// what-fw's own unmatched-route 404, byte for byte: the page 404 on every target.
+export const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>';
+
 // ─── Runtime Types ───
+
+/** A page or layout module's default export. */
+export type PageComponent = Component<Record<string, unknown>>;
+
+/** The `export const page` fields the runtime reads at request time. */
+export interface PageModuleConfig extends Partial<Pick<DocumentOptions, 'title' | 'meta' | 'styles' | 'scripts' | 'head' | 'lang' | 'dir'>> {
+  streaming?: boolean;
+  [key: string]: unknown;
+}
 
 /**
  * A PageRoute extended with the loaded module and optional layout modules,
@@ -60,12 +69,12 @@ import type { PageRoute } from '../manifest.js';
  */
 export interface RuntimePage extends PageRoute {
   module: {
-    default: (props: any) => unknown;
+    default: PageComponent;
     /** RFC 0001 server-side data fetching. Supersedes getServerData. */
     loader?: Loader;
     /** @deprecated Use `loader`. Kept working; its result is still spread into props. */
-    getServerData?: (ctx: any) => Promise<any> | any;
-    page?: Record<string, any>;
+    getServerData?: LoaderSegment['getServerData'];
+    page?: PageModuleConfig;
   };
   /**
    * Loaded layout module objects, outermost first.
@@ -73,7 +82,7 @@ export interface RuntimePage extends PageRoute {
    * The server entry MUST load those paths (PageRoute.layouts) into actual
    * modules and populate this field (layoutModules) before calling buildWhatRoutes.
    */
-  layoutModules?: Array<{ default: (props: any) => unknown; loader?: Loader }>;
+  layoutModules?: Array<{ default: PageComponent; loader?: Loader }>;
 }
 
 /**
@@ -87,12 +96,22 @@ export interface WhatPageRoute {
     revalidate?: number;
     tags?: string[];
     swr?: number;
-    /** Forwarded intact so what-isr can refuse malformed or unsupported declarations. */
-    vary?: unknown;
+    /**
+     * The page's declaration, forwarded unchecked: what-isr validates it and
+     * renders a malformed or unsupported one per request, outside the cache.
+     */
+    vary?: string | string[];
   };
   /** The vura RuntimePage, passed through for the render callback. */
   vura: RuntimePage;
 }
+
+/**
+ * What's route contract requires a component. Vura passes its own `render`,
+ * which builds the tree from the route's `vura` page, so what-server never
+ * calls this.
+ */
+const renderedByVura = (): null => null;
 
 // ─── Route Mapping ───
 
@@ -133,7 +152,8 @@ export function buildWhatRoutes(pages: RuntimePage[]): WhatPageRoute[] {
             ...(tags ? { tags } : {}),
             ...(swr != null ? { swr } : {}),
             // Dropping this would turn a per-user cache into a shared public one.
-            ...(p.config.vary !== undefined ? { vary: p.config.vary } : {}),
+            // Not narrowed here: what-isr must see a malformed value to refuse it.
+            ...(p.config.vary !== undefined ? { vary: p.config.vary as string | string[] } : {}),
           }
         : { mode: 'server' as const },
       vura: p,
@@ -141,38 +161,16 @@ export function buildWhatRoutes(pages: RuntimePage[]): WhatPageRoute[] {
   });
 }
 
-// ─── Loader redirects ───
-
-/**
- * Redirects a loader asked for, keyed by the Request that produced them.
- *
- * what-server's direct-render path (server mode, no cache) builds its Response
- * from `out.html` and `out.status` only — it drops `out.headers`, which the
- * cached path does honour. So a 302 returned from `render` arrives at the
- * browser with no `Location`, which is worse than not redirecting at all.
- *
- * Rather than emit a meta-refresh, the render records the redirect against the
- * request object and the handler below converts it into a real Response. A
- * WeakMap keyed by the Request keeps this per-request with no cleanup to forget
- * and nothing shared between concurrent requests.
- *
- * Fixed upstream in what-framework 0.13.3, which spreads `out.headers` on the
- * direct-render branch like the cache branch always did. This stays until Vura's
- * declared range excludes 0.13.2, because a project on 0.13.2 would otherwise
- * get a 302 with no Location — a blank page with nothing to explain it.
- */
-const pendingRedirects = new WeakMap<Request, { location: string; status: number }>();
-
 // ─── Render Callback ───
 
 /**
  * Create the vura render callback for createRequestHandler's `render` option.
  *
- * routeMatch (from core.js line 184):
+ * routeMatch, as what-server's core.js passes it:
  *   { path, query, config, route, params, request }
  *   where config = route.page (the WhatPageRoute.page object)
  *
- * Expected return (from core.js line 54-59):
+ * Expected return:
  *   { html, status, tags, path }
  */
 export interface RenderRouteOptions {
@@ -205,7 +203,7 @@ async function prepareRender(
   path: string,
   request: Request,
   onRequestRead?: () => void,
-): Promise<{ vnode: unknown; pageConfig: Record<string, any>; byId: Record<string, unknown>; page: RuntimePage }> {
+): Promise<{ vnode: VNode<{ value: unknown; children?: VNodeChild }>; pageConfig: PageModuleConfig; byId: Record<string, unknown>; page: RuntimePage }> {
   const p = route.vura;
   const mod = p.module;
   const pageConfig = mod.page ?? {};
@@ -233,18 +231,18 @@ async function prepareRender(
       ? (pageData as Record<string, unknown>)
       : {};
 
-  let vnode: unknown = h(
-    LoaderDataProvider as any,
+  let vnode = h(
+    LoaderDataProvider,
     { value: pageData },
-    h(mod.default as any, { ...legacyProps, params }),
+    h(mod.default, { ...legacyProps, params }),
   );
   for (let i = layouts.length - 1; i >= 0; i--) {
     const Layout = layouts[i]!.default;
     if (typeof Layout === 'function') {
       vnode = h(
-        LoaderDataProvider as any,
+        LoaderDataProvider,
         { value: data[i] },
-        h(Layout as any, { children: vnode, params }),
+        h(Layout, { children: vnode, params }),
       );
     }
   }
@@ -287,7 +285,7 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
     } catch (err) {
       // Still before the first byte: a real status is still possible.
       if (isLoaderNotFound(err)) {
-        return new Response(request.method === 'HEAD' ? null : '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>', {
+        return new Response(request.method === 'HEAD' ? null : NOT_FOUND_HTML, {
           status: 404,
           headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, no-store' },
         });
@@ -319,7 +317,7 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
       });
     }
     const { open, close } = documentShell({
-      title: pageConfig.title ?? 'Vura App',
+      title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
       meta: pageConfig.meta ?? [],
       styles: pageConfig.styles ?? [],
       scripts: [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(page) ?? [])],
@@ -355,7 +353,7 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
         };
         try {
           if (!write(open)) return;
-          for await (const chunk of renderToStream(vnode as any)) {
+          for await (const chunk of renderToStream(vnode)) {
             if (chunk && !write(String(chunk))) return;
           }
           write(close);
@@ -418,8 +416,8 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
       );
 
       // Produce full HTML document
-      const html = wrapDocument(renderToString(vnode as any), {
-        title: pageConfig.title ?? 'Vura App',
+      const html = wrapDocument(renderToString(vnode), {
+        title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
         meta: pageConfig.meta ?? [],
         styles: pageConfig.styles ?? [],
         scripts: [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(p) ?? [])],
@@ -443,14 +441,13 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
       // the wrong thing to page someone about.
       if (isLoaderNotFound(err)) {
         return {
-          html: '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>',
+          html: NOT_FOUND_HTML,
           status: 404,
           tags: [],
           path,
         };
       }
       if (isLoaderRedirect(err)) {
-        if (request) pendingRedirects.set(request, { location: err.location, status: err.status });
         return {
           html: '',
           status: err.status,
@@ -474,16 +471,13 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
 
 export interface PagesHandlerOptions {
   routes: WhatPageRoute[];
-  /** what-isr cache engine (Task 3). Omit for pure server-mode rendering. */
-  cache?: unknown;
-  /** On-demand revalidation webhook (Task 4). */
-  revalidateWebhook?: unknown;
+  /** what-isr cache engine. Omit for pure server-mode rendering. */
+  cache?: CacheEngineLike;
+  /** On-demand revalidation webhook. */
+  revalidateWebhook?: RequestHandlerOptions['revalidateWebhook'];
   /** See `RenderRouteOptions.extraScripts`. */
   extraScripts?: (page: RuntimePage) => string[];
 }
-
-type CacheResult = { headers?: Record<string, string> } & Record<string, unknown>;
-type CacheWithHandle = { handle: (routeMatch: { config?: { tags?: unknown } }, ...args: unknown[]) => Promise<CacheResult> | CacheResult };
 
 /**
  * Wrap an ISR cache engine so tagged responses carry the Vura cache-tag
@@ -505,11 +499,10 @@ type CacheWithHandle = { handle: (routeMatch: { config?: { tags?: unknown } }, .
  * when a page declares no valid tags. (what-isr's Fastly `surrogate-key` is a
  * separate, engine-owned header and is left as-is.)
  */
-function addVuraCacheTagHeaders(cache: unknown): unknown {
-  if (typeof cache !== 'object' || cache === null || typeof (cache as CacheWithHandle).handle !== 'function') return cache;
-  const wrapped = cache as CacheWithHandle;
-  return { ...wrapped, async handle(routeMatch: { config?: { tags?: unknown } }, ...args: unknown[]) {
-    const result = await wrapped.handle(routeMatch, ...args);
+function addVuraCacheTagHeaders(cache: CacheEngineLike | undefined): CacheEngineLike | undefined {
+  if (!cache) return cache;
+  return { ...cache, async handle(routeMatch, render) {
+    const result = await cache.handle(routeMatch, render);
     const cacheTag = buildVuraCacheTagHeader(routeMatch.config?.tags);
     if (cacheTag === null) return result;
     const headers = { ...(result.headers ?? {}) };
@@ -537,10 +530,19 @@ function addVuraCacheTagHeaders(cache: unknown): unknown {
 export function createPagesHandler(
   opts: PagesHandlerOptions,
 ): (req: Request) => Promise<Response> {
+  // what-server matches RouteDefinitions and hands the match back to `render`;
+  // the Vura route behind each one is found again by its (unique) path.
+  const byPath = new Map(opts.routes.map((route) => [route.path, route]));
+  const definitions: RouteDefinition[] = opts.routes.map((route) => ({ ...route, component: renderedByVura }));
+  const renderRoute = createVuraRenderRoute(opts.extraScripts ? { extraScripts: opts.extraScripts } : {});
   const handler = createRequestHandler({
-    routes: opts.routes,
+    routes: definitions,
     cache: addVuraCacheTagHeaders(opts.cache),
-    render: createVuraRenderRoute(opts.extraScripts ? { extraScripts: opts.extraScripts } : {}),
+    render: (match: RouteMatchContext) => {
+      const route = byPath.get(match.route.path);
+      if (!route) throw new Error(`[vura] no page behind route ${match.route.path}`);
+      return renderRoute({ ...match, route, config: route.page });
+    },
     revalidateWebhook: opts.revalidateWebhook,
     csrf: false,
   });
@@ -550,9 +552,11 @@ export function createPagesHandler(
   // HTML string. A streamed page has no such string, and it deliberately skips
   // the ISR cache: a response the server is still producing is not one the
   // cache can store or a revalidation can replace.
+  // Every route is ranked, not only the streaming ones: a streaming `[id]`
+  // page must not take a URL that a concrete non-streaming sibling owns.
   const streamingRoutes = opts.routes.filter(r => isStreamingPage(r.vura));
   const compiledStreaming = streamingRoutes.length > 0
-    ? compilePageRoutes(streamingRoutes.map(r => r.vura))
+    ? compilePageRoutes(opts.routes.map(r => r.vura))
     : [];
   const streamRoute = createVuraStreamRoute(
     opts.extraScripts ? { extraScripts: opts.extraScripts } : {},
@@ -564,18 +568,11 @@ export function createPagesHandler(
     if (compiledStreaming.length > 0 && (req.method === 'GET' || req.method === 'HEAD')) {
       const url = new URL(req.url);
       const match = matchPageRoute(compiledStreaming, url.pathname);
-      if (match) {
-        const route = streamingRoutes.find(r => r.vura.urlPattern === match.page.urlPattern)!;
-        const query: Record<string, string | string[]> = Object.create(null);
-        url.searchParams.forEach((v, k) => {
-          const previous = query[k];
-          if (previous === undefined) query[k] = v;
-          else if (typeof previous === 'string') query[k] = [previous, v];
-          else previous.push(v);
-        });
+      const route = match && streamingRoutes.find(r => r.vura.urlPattern === match.page.urlPattern);
+      if (match && route) {
         return streamRoute({
           path: url.pathname,
-          query,
+          query: queryFromUrl(url),
           route,
           params: match.params,
           request: req,
@@ -583,15 +580,6 @@ export function createPagesHandler(
       }
     }
 
-    const response = await handler(req);
-    const redirect = pendingRedirects.get(req);
-    if (!redirect) return response;
-    pendingRedirects.delete(req);
-    // Carry the cookies the inner handler set (the CSRF cookie among them) so a
-    // redirect does not silently drop session state on the way to the target.
-    const headers = new Headers(response.headers);
-    headers.set('Location', redirect.location);
-    headers.delete('content-type');
-    return new Response(null, { status: redirect.status, headers });
+    return handler(req);
   };
 }

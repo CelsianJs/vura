@@ -1,13 +1,71 @@
 <!-- description: The four Vura page modes, static, server, client and hybrid: when each renders, what the browser receives, and how to choose. -->
 # Page modes
 
-Pages live in `src/pages/`. The `mode` field of the `page` export controls when rendering happens, what the browser receives, and how Vura's build splits the work.
+Pages live in `src/pages/` by default. The `mode` field of the `page` export controls when rendering happens, what the browser receives, and how Vura's build splits the work.
 
 ```ts
 export const page = { mode: 'static' };
 ```
 
-If no `page` export is present, `mode` defaults to `'static'` (or whatever `pages.defaultMode` is set to in `vura.config.ts`).
+An explicit `page.mode` takes precedence. Vura can infer `'server'` from server-data exports such as `loader`. Other pages without an explicit mode use `pages.defaultMode`, which defaults to `'static'`.
+
+## File names and URLs
+
+Page URLs follow paths relative to `pages.dir`. API URLs follow paths relative to `api.dir`, under `/api/`.
+
+| File | URL |
+|---|---|
+| `src/pages/index.tsx` | `/` |
+| `src/pages/blog/index.tsx` | `/blog` |
+| `src/pages/blog/[slug].tsx` | `/blog/:slug`, read as `ctx.params.slug` in a loader |
+| `src/pages/docs/[...rest].tsx` | `/docs/*rest`, any number of segments |
+| `src/pages/(marketing)/pricing.tsx` | `/pricing`: a folder in parentheses groups files without adding a segment |
+| `src/api/orders/[id].ts` | `/api/orders/:id`, read as `req.params.id` |
+
+When several files match a URL, the one with fewer dynamic segments wins and a catch-all comes after every other route. So `src/pages/items/item-03.tsx` answers `/items/item-03` even though `src/pages/items/[id].tsx` matches it too. `vura dev` and the production server rank routes the same way. Standalone development, Vite and the built Node server accept a final slash on page URLs such as `/about/` and API URLs such as `/api/items/`.
+
+## Layouts
+
+A `_layout.tsx` file wraps every page in its folder and in the folders below it. Layouts nest: a page under `src/pages/shop/` renders inside `src/pages/shop/_layout.tsx`, which renders inside `src/pages/_layout.tsx`. A layout is not a page and has no URL of its own.
+
+```tsx
+// src/pages/_layout.tsx
+import type { VNodeChild } from 'what-framework';
+
+export default function RootLayout({ children }: { children?: VNodeChild }) {
+  return (
+    <div class="site">
+      <nav><a href="/">Home</a> <a href="/shop">Shop</a></nav>
+      <main>{children}</main>
+    </div>
+  );
+}
+```
+
+```tsx
+// src/pages/shop/_layout.tsx
+import type { VNodeChild } from 'what-framework';
+import { useLoaderData } from '@celsian/vura-core';
+
+export async function loader() {
+  return { section: 'Shop' };
+}
+
+export default function ShopLayout({ children }: { children?: VNodeChild }) {
+  const { section } = useLoaderData<typeof loader>();
+  return (
+    <section>
+      <h2>{section}</h2>
+      {children}
+    </section>
+  );
+}
+```
+
+- The default export receives the page as `children`. On a `server` page it also receives the matched `params`.
+- A layout may export a `loader`, read with `useLoaderData` like a page's. Layout and page loaders run in parallel; see [data fetching](/reference/data-fetching).
+- Layouts apply in every page mode: at build time for `static` and `hybrid` pages, per request for `server` pages, and in the browser for `client` pages.
+- A folder in parentheses can hold a layout too, so `src/pages/(marketing)/_layout.tsx` wraps only the pages in that group. `layout.tsx` without the underscore also works.
 
 ---
 
@@ -54,17 +112,19 @@ export const page = {
   tags: ['posts'],         // array of cache tags; revalidateTag('posts') purges
 };
 
-export async function getServerData({ params, url, query }) {
-  const data = await fetchSomething(params.id);
-  return { data };
+export async function loader({ params }: LoaderContext) {
+  return { data: await fetchSomething(params.id) };
 }
 
-export default function Post({ data }) {
+export default function Post() {
+  const { data } = useLoaderData<typeof loader>();
   return <article>{data.title}</article>;
 }
 ```
 
-**`getServerData` contract:** exported async function called before rendering on each request (or on cache miss for ISR). Receives `{ params, url, query }`. Its return value is spread as props into the page component. Absent on static/client pages — they have no server context.
+(`useLoaderData` and the `LoaderContext` type import from `@celsian/vura-core`.)
+
+**`loader` contract:** an exported async function called before rendering on each request (or on a cache miss for ISR). It receives a `LoaderContext` with `params`, `url`, `query` and the `request`, and can throw `ctx.notFound()` or `ctx.redirect()`. The component reads its return value with `useLoaderData()`. [Data fetching](/reference/data-fetching/#loader-server-side-data-fetching) has the full contract, including how loaders run for `static`, `hybrid` and `client` pages. The older `getServerData` export, which passes its result as props, still works as an alias.
 
 **`revalidate` and `tags`:**
 - `revalidate: 60` — cache the rendered HTML for 60 seconds, then revalidate in the background (stale-while-revalidate)
@@ -207,10 +267,14 @@ The unified Node server (`dist/server/entry.js`) dispatches application HTTP req
 
 | Order | Layer | Serves | Cache-Control |
 |---|---|---|---|
-| 1 | `dist/public/` | user assets copied from `public/` | `public, max-age=31536000, immutable` |
+| 1 | `dist/public/` | user assets copied from `public/` | `public, max-age=0, must-revalidate` (set with `static.publicCacheControl`) |
 | 2 | API routes | `/api/*` and `/__vura/*` (Celsian app) | per-route |
-| 3 | `dist/static/` | prerendered pages + `_then/` bundles (with `index.html` fallback) | `public, max-age=0, must-revalidate` |
+| 3 | `dist/static/` | prerendered pages + `_then/` bundles (with `index.html` fallback) | `public, max-age=0, must-revalidate`; content-hashed `_then/pages/*.<hash>.js` bundles get `public, max-age=31536000, immutable` |
 | 4 | SSR pages handler | `server`-mode pages, rendered per request | `private, no-store`, or ISR headers with `revalidate` |
+
+The static layers send the brotli or gzip copy generated by `vura build` when the request's `Accept-Encoding` allows it (the highest q-value wins, brotli on a tie), with `Content-Encoding` and `Vary: Accept-Encoding`. Public variants are stored in `dist/precompressed-public`. A request for an authored `.br` or `.gz` download serves its original bytes. See `build.precompress` in the [config reference](/reference/config/).
+
+Every static file carries a weak `ETag` (from its size and modification time, different for each encoding) and `Last-Modified`, and a request with a matching `If-None-Match` or `If-Modified-Since` gets a `304 Not Modified` with no body. So revalidating an unchanged `robots.txt` or favicon costs one small request, and an edited one is picked up after a redeploy.
 
 Per mode, that means:
 
@@ -223,20 +287,29 @@ Per mode, that means:
 
 This dispatch order is locked in by the self-host audit (`tests/self-host-audit/`, assertions A10–A12): one booted entry serves a static `/`, a client shell + bundle, and a prerendered hybrid page, alongside the API/ISR/WebSocket/task assertions A0–A9.
 
-## Build output summary (v0.4)
+## Document shell escaping
+
+When Vura wraps prerendered and server-rendered pages in its HTML document shell (`documentShell`), all metadata and asset references are escaped by default:
+
+- Page `<title>`, stylesheet `href`, `<script type="module" src>`, and `<link rel="modulepreload" href>` attributes are HTML-escaped.
+- `<meta>` attribute names are validated against a strict identifier pattern (invalid attribute names throw) and all values are HTML-escaped.
+- Inline `<style>` blocks escape closing `</style` sequences (`<\/style`) so style strings cannot break out of the tag.
+
+## Build output summary
 
 ```
 dist/
-  static/           ← static, client, and hybrid pages
+  static/                  static, client, and hybrid pages
     about/index.html
-    dashboard/index.html   (client — shell only)
-    landing/index.html     (hybrid — prerendered + hydration bundle)
+    dashboard/index.html   (client: shell only)
+    landing/index.html     (hybrid: prerendered + hydration bundle)
     _then/pages/
-      dashboard.js          (client bundle)
-      landing.js            (hybrid hydration bundle)
+      dashboard.<hash>.js  (content-hashed client bundle)
+      landing.<hash>.js    (content-hashed hybrid hydration bundle)
+  precompressed-public/    generated .br/.gz copies for public/ assets
   server/
-    entry.js         ← unified server handles server-mode pages at request time
+    entry.js               unified server handles server-mode pages at request time
   manifest.json
-  Dockerfile         ← emitted only when hot routes are present
-  fly.toml           ← emitted only when hot routes are present
+  Dockerfile               emitted only when hot routes are present
+  fly.toml                 emitted only when hot routes are present
 ```

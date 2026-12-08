@@ -4,8 +4,9 @@ import {
   validate,
   withValidation,
   validateRequest,
+  VALIDATE_REQUEST_SOURCE,
 } from '../src/validation.js';
-import type { ThenRequest, ThenReply } from '../src/handler.js';
+import type { VuraRequest, VuraReply } from '../src/handler.js';
 import type { RouteSchema, ZodLikeSchema } from '../src/validation.js';
 
 // ─── Zod-like Mock Schema (mimics Zod's API without importing it) ───
@@ -95,7 +96,7 @@ function objectSchema<T extends Record<string, unknown>>(
 
 // ─── Test Helpers ───
 
-function createRequest(overrides: Partial<ThenRequest> = {}): ThenRequest {
+function createRequest(overrides: Partial<VuraRequest> = {}): VuraRequest {
   return {
     method: 'POST',
     url: '/api/test',
@@ -107,9 +108,9 @@ function createRequest(overrides: Partial<ThenRequest> = {}): ThenRequest {
   };
 }
 
-function createReply(): ThenReply & { _status: number; _data: unknown; _headers: Record<string, string> } {
+function createReply(): VuraReply & { _status: number; _data: unknown; _headers: Record<string, string> } {
   const state = { _status: 200, _data: null as unknown, _headers: {} as Record<string, string> };
-  const reply: ThenReply & typeof state = {
+  const reply: VuraReply & typeof state = {
     ...state,
     status(code: number) { state._status = code; reply._status = code; return reply; },
     header(name: string, value: string) { state._headers[name] = value; reply._headers = state._headers; return reply; },
@@ -129,14 +130,13 @@ describe('defineSchema', () => {
   });
 
   it('supports all three schema targets', () => {
-    const schema = defineSchema({
-      body: objectSchema({ name: { type: 'string' } }),
-      query: objectSchema({ page: { type: 'string', required: false } }),
-      params: objectSchema({ id: { type: 'string' } }),
-    });
-    expect(schema.body).toBeDefined();
-    expect(schema.query).toBeDefined();
-    expect(schema.params).toBeDefined();
+    const body = objectSchema({ name: { type: 'string' } });
+    const query = objectSchema({ page: { type: 'string', required: false } });
+    const params = objectSchema({ id: { type: 'string' } });
+    const schema = defineSchema({ body, query, params });
+    expect(schema.body).toBe(body);
+    expect(schema.query).toBe(query);
+    expect(schema.params).toBe(params);
   });
 
   it('allows partial schema definition', () => {
@@ -321,6 +321,18 @@ describe('withValidation', () => {
 });
 
 describe('validateRequest', () => {
+  it('validates a real Request, whose body is a getter with no setter', () => {
+    const schema = defineSchema({
+      body: objectSchema<{ name: string }>({ name: { type: 'string' } }),
+    });
+    const req = Object.assign(new Request('http://x/users', { method: 'POST', body: '{"name":"Bob"}' }), {
+      parsedBody: { name: 'Bob' }, query: {}, params: {},
+    });
+    expect(validateRequest(req, schema)).toBeNull();
+    expect(req.body).toEqual({ name: 'Bob' });
+    expect(req.parsedBody).toEqual({ name: 'Bob' });
+  });
+
   it('returns null on success and attaches validated data', () => {
     const schema = defineSchema({
       body: objectSchema<{ name: string }>({ name: { type: 'string' } }),
@@ -404,6 +416,54 @@ describe('validateRequest', () => {
     expect(error!.statusCode).toBe(400);
     expect(req.parsedQuery).toBeUndefined();
     expect(req.query).toEqual({ page: 'abc' });
+  });
+});
+
+describe('VALIDATE_REQUEST_SOURCE, the copy inlined into generated entries', () => {
+  // dist/functions/ and the Lambda and Cloudflare handlers cannot import core;
+  // they run this source on the plain request object they build.
+  type Inlined = (req: Record<string, any>, schema: Record<string, unknown>) => { statusCode: number; body: any } | null;
+  const inlinedValidate = new Function(`${VALIDATE_REQUEST_SOURCE}\nreturn validateRequest;`)() as Inlined;
+  const pass = (coerce: (data: any) => unknown) => ({ safeParse: (data: unknown) => ({ success: true, data: coerce(data) }) });
+  const fail = (path: string, message: string) => ({
+    safeParse: () => ({ success: false, error: { issues: [{ path: [path], message, code: 'invalid_type' }] } }),
+  });
+
+  it('refuses a request when a single target fails, and attaches nothing', () => {
+    const req: Record<string, any> = { parsedBody: {}, query: { page: '2' }, params: { id: '7' } };
+    const error = inlinedValidate(req, { body: fail('name', 'Required') });
+    expect(error).toEqual({
+      statusCode: 400,
+      body: {
+        error: 'Validation failed',
+        message: 'Validation failed: \u2022 name: Required',
+        statusCode: 400,
+        code: 'VALIDATION_FAILED',
+        issues: [{ path: ['name'], message: 'Required' }],
+      },
+    });
+    expect(req.validated).toBeUndefined();
+  });
+
+  it('reports the first failing target only, as the Node server does', () => {
+    const error = inlinedValidate({ parsedBody: {}, query: {}, params: {} }, { body: fail('a', 'x'), query: fail('b', 'y') });
+    expect(error!.body.message).toBe('Validation failed: \u2022 a: x');
+    expect(error!.body.issues).toEqual([{ path: ['a'], message: 'x' }]);
+    const queryOnly = inlinedValidate({ parsedBody: {}, query: {}, params: {} }, { body: pass((b) => b), query: fail('b', 'y') });
+    expect(queryOnly!.body.issues).toEqual([{ path: ['b'], message: 'y' }]);
+  });
+
+  it('replaces query and params with the coerced output, so raw strings never reach the handler', () => {
+    const req: Record<string, any> = { parsedBody: { n: 1 }, query: { page: '2' }, params: { id: '7' } };
+    const error = inlinedValidate(req, {
+      query: pass((q) => ({ page: Number(q.page) })),
+      params: pass((p) => ({ id: Number(p.id) })),
+    });
+    expect(error).toBeNull();
+    expect(req.query).toEqual({ page: 2 });
+    expect(req.parsedQuery).toEqual({ page: 2 });
+    expect(req.params).toEqual({ id: 7 });
+    expect(req.validated).toEqual({ body: { n: 1 }, query: { page: 2 }, params: { id: 7 } });
   });
 });
 

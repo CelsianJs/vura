@@ -253,13 +253,132 @@ describe('A1.4 success metric', () => {
     //   Measured on the rebased branch, with pages, auth and the library swap
     //   all in the tree: actual 11052 (11114 − 62). Ceiling 11110 leaves ~58
     //   headroom.
-    // Page lang and dir (ENG-4915, 2026-12-07): the document shell hardcoded
-    //   <html lang="en">, so no Vura page could declare another language or
-    //   a right-to-left direction. document.ts (+20) takes `lang` and `dir`,
-    //   escapes lang and writes dir only for ltr, rtl or auto; the four render
-    //   call sites in pages.ts and static-render.ts pass them through (+6).
-    //   main measured 11108 before the change, 11134 after. Ceiling 11160.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11160);
+    // Compressed static assets (2026-12-06): precompress.ts (+93) writes the
+    //   brotli and gzip copies at build time; server.ts (+71) picks one by
+    //   Accept-Encoding, holds each copy to the same symlink guard as its file,
+    //   ignores a copy older than its file, and marks content-hashed client
+    //   bundles immutable; config.ts and index.ts (+7) are the `build` options
+    //   and the export. Batching the esbuild calls in build.ts on the same
+    //   branch was net -12. Measured: actual 11267, ceiling 11330.
+    // Route ranking and shared browser chunks (2026-12-06): match.ts (+41)
+    //   ranks routes the way what-router does, so `vura dev` picks the page
+    //   production picks. document.ts (+11) writes a modulepreload link per
+    //   shared chunk, static-render.ts (+3) passes them through, server.ts (+5)
+    //   also treats esbuild's 8-character hash as a content hash, and config.ts
+    //   (+7) documents `build.splitting`. Measured: actual 11336, ceiling 11400.
+    // Client page layout loaders (2026-12-06): static-render.ts (+93) runs the
+    //   layout loaders of a client page at build time and serializes them for
+    //   the browser entry (`clientLayoutPayload`, shared with both dev
+    //   servers), reads from source whether a layout has a loader so others
+    //   are never imported, and moves the build-time notFound()/redirect()
+    //   error into one helper the static path also uses. Measured: actual
+    //   11360, ceiling 11420.
+    // Both together on candidate/vura-round2 (2026-12-06): measured actual
+    //   11420, ceiling 11480.
+    // Default security headers (2026-12-06): security-headers.ts (+141) holds
+    //   the defaults, the vura.config `security` check and merge, and the one
+    //   implementation every server applies (Node response, Web Response, and
+    //   the source the self-contained generated entries inline). build.ts
+    //   (+19) threads it into the server, function and task entries,
+    //   adapter-pages.ts (+26) writes Cloudflare's `_headers`, and server.ts,
+    //   config.ts and index.ts (+40) wire, document and export it. Measured:
+    //   actual 11680, ceiling 11740.
+    // Static lookup cost (2026-12-06): server.ts (+108) resolves the static
+    //   dirs once at start, stats a candidate before the realpath walk, and
+    //   caches each file's precompressed copies per file version (bounded),
+    //   re-checking a copy with open+fstat instead of realpath+stat. Measured:
+    //   actual 11788, ceiling 11850.
+    // Encoding by q-value (2026-12-06): server.ts (+6) keeps each accepted
+    //   encoding's q-value and sends the highest among the copies that exist.
+    //   Measured: actual 11794, ceiling 11850 (unchanged).
+    // public/ caching (2026-12-06): +82. server.ts sends a weak ETag and
+    //   Last-Modified on static files, answers If-None-Match and
+    //   If-Modified-Since with a 304, and takes public/'s Cache-Control from
+    //   `static.publicCacheControl`; config.ts defines and checks that key,
+    //   build.ts and index.ts thread and export it. Measured: actual 11876,
+    //   ceiling 11950.
+    // Reported errors (2026-12-06): +37. hooks.ts holds the onResponse runner
+    //   the generated entries inline, build.ts reads hooks by name, and
+    //   errors.ts, streaming.ts, hot.ts, steps.ts, server.ts and manifest.ts
+    //   log or rethrow what they used to drop. Measured: actual 11913, ceiling
+    //   11950 (unchanged).
+    // Access log (2026-12-06): +42. server.ts reads `accessLog` or
+    //   VURA_ACCESS_LOG once at start and writes one getLogger() line per
+    //   request on the response's close, without the query string, keeping a
+    //   plain client x-request-id. Measured: actual 11955, ceiling 12010.
+    // Verified sessions for pages (2026-12-06): +88. auth.ts adds
+    //   readSession; signed-cookie.ts holds the one session verify path
+    //   (verifySessionCookie, copySessionData) and the header reader both
+    //   cookieSession and readSession use. Measured: actual 12001, ceiling
+    //   12050.
+    //   The same branch moves the generated entries' validateRequest into
+    //   core as VALIDATE_REQUEST_SOURCE (+47 here, the same lines leave
+    //   build.ts and both adapters).
+    // candidate/vura-round3 (2026-12-06): the access log and verified sessions
+    //   together, and one validation body (+11). Measured: actual 12101,
+    //   ceiling 12150.
+    // Target parity (2026-12-06): +24 over the candidate's 12125. match.ts
+    //   holds ROUTE_PARAMS_SOURCE, which the function entry and the Cloudflare
+    //   Worker interpolate (the Worker's own copy is gone); task-route.ts holds
+    //   readTaskDispatch and runtime/tasks.ts the one timing-safe
+    //   isTaskAdminRequestAuthorized, both copied before in `vura dev` and the
+    //   Vite plugin; index.ts's second GLOBAL_HOOKS_FILENAMES list is gone.
+    //   Measured: actual 12149, ceiling 12150 (unchanged).
+    // Last duplicates (2026-12-06): +87. hooks.ts holds RUN_API_REQUEST_SOURCE
+    //   (reply shim, hooks, validation, handler, onError, onResponse) and
+    //   HEADER_ACCESSORS_SOURCE (+84, index.ts +2). The same pipeline leaves
+    //   build.ts's function entry (-57) and both adapters (Cloudflare -68,
+    //   Lambda -65, outside this count), which each held a copy, and the
+    //   header accessors leave both adapters. runtime/pages.ts holds
+    //   NOT_FOUND_HTML (+3), which replaces its own two copies and one in each
+    //   adapter. Measured: actual 12181.
+    //   runtime/tasks.ts holds createLocalChildDispatch (+25, index.ts +1),
+    //   the step.waitForTask child dispatcher the Node server (-19 here) and
+    //   `vura dev` each wrote out, and the Vite plugin lacked. Measured: actual
+    //   12188.
+    //   adapter-pages.ts holds adapterCorePackageDir and
+    //   serverlessRuntimeShimPlugin (+46, index.ts +2), which the Lambda and
+    //   Cloudflare adapters each wrote out with their own coreModuleExt (-46
+    //   in each adapter, outside this count). Measured: actual 12236, ceiling
+    //   12237.
+    // Scheduled task parity (2026-12-06): +26 to separate the portable runner
+    //   from Node task administration, bundle it for the adapters and share
+    //   retry backoff with the Lambda invocation budget. Actual 12262.
+    // ISR memory capacity (2026-12-06): +22 for the What ISR option name
+    // and one capacity check shared by the CLI, build and runtime.
+    // Measured: 12284.
+    // Precompression Brotli window cap (2026-12-08): +11 in precompress.ts for
+    // adaptive BROTLI_PARAM_LGWIN capped at 16 (64 KiB) and deduped mkdir to
+    // eliminate the 32 MiB/encoder memory spike on starter and large builds.
+    // Measured: 12295.
+    // Build parallelization and pipelining (2026-12-08): +95 across manifest.ts
+    // (single-pass pages+layouts walk, bounded parallel reads, O(1) layout map),
+    // static-render.ts (bounded module preload and async HTML writes), and
+    // build.ts (parallel function/task directory setup and beforeAdapter hook).
+    // Measured: 12390.
+    // Incremental build cache (2026-12-08): +362 across new build-cache.ts
+    // (content-addressed SHA-256 metafile verification, CoW reflink restore,
+    // precompression hash cache), encoder-slot semaphore in precompress.ts,
+    // and stage wiring in build.ts and build-api.ts.
+    // Measured: 12752.
+    // Cache stat fast-path and pure precompress top-level (2026-12-08): +3
+    // in build-cache.ts (stat size/mtimeNs/ino for node_modules inputs) and
+    // precompress.ts (move promisify inside precompressStaticAssets so server
+    // bundles tree-shake unused node:crypto/zlib/fs imports).
+    // Measured: 12755.
+    // Page lang and dir (ENG-4915, 2026-12-07, merged from origin/main #216):
+    //   document.ts (+20) takes `lang` and `dir`, escapes lang and writes dir
+    //   only for ltr, rtl or auto; pages.ts and static-render.ts pass them
+    //   through (+6). Measured: 12777. Ceiling 12785.
+    // PR #218 hardening and cache invalidation (2026-12-08): +57 across
+    //   runtime/server.ts (+3) and streaming.ts (+5) for bounded file streams
+    //   and 0-byte responses, build-cache.ts (+28) for tsconfig/lockfile meta
+    //   and project file-tree fingerprinting plus atomic cache restore,
+    //   match.ts (+13) for RFC 9112 absolute-form and OPTIONS * targets,
+    //   precompress.ts (+7) for atomic sibling temp-file rename, and
+    //   enqueue.ts (+1) / runtime/tasks.ts for VURA_TASK_SECRET fallback.
+    //   Measured: 12834. Ceiling 12845 (11 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12845);
 
   });
 });

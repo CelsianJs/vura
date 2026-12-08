@@ -1,5 +1,6 @@
 export {
   buildManifest,
+  routingOptions,
   extractApiExports,
   extractPageConfig,
   fileToUrlPattern,
@@ -25,9 +26,14 @@ export type {
 
 export {
   defineConfig,
+  checkBodyLimit,
+  checkCacheMaxEntries,
+  checkPublicCacheControl,
 } from './config.js';
 
 export type {
+  VuraConfig,
+  VuraAdapter,
   ThenConfig,
   ThenAdapter,
   AdapterBuildContext,
@@ -41,11 +47,15 @@ export {
   // Adapters emit per-route artifacts into their own output directory and hit
   // the same accretion problem core's build() does, so they share the sweep.
   pruneStaleOutputs,
+  GLOBAL_HOOKS_FILENAMES,
+  findGlobalHooksFile,
 } from './build.js';
 
 export type {
   BuildResult,
 } from './build.js';
+
+export { precompressStaticAssets } from './precompress.js';
 
 // The shared `@celsian/vura-core` runtime-shim allowlist. Adapters bundle a
 // project's server modules the same way core does and must resolve a bare
@@ -73,14 +83,23 @@ export {
   bundlePagesModule,
   collectPageAssets,
   copyPageAssets,
+  writeAssetSecurityHeaders,
+  adapterCorePackageDir,
+  serverlessRuntimeShimPlugin,
+  bundleScheduledTaskRunner,
 } from './adapter-pages.js';
 
 export type { PageAsset } from './adapter-pages.js';
 
 export {
   renderStaticPages,
+  clientLayoutPayload,
+  layoutExportsLoader,
   wrapDocument,
   escapeHtml,
+  formatDevErrorHtml,
+  DEFAULT_PAGE_TITLE,
+  CLIENT_PAGE_SHELL,
   generateClientPageEntry,
 } from './static-render.js';
 
@@ -92,6 +111,7 @@ export type {
 
 export {
   parseNodeBody,
+  PARSE_BODY_SOURCE,
 } from './body-parser.js';
 
 export type {
@@ -103,6 +123,9 @@ export {
   matchApiPath,
   compilePageRoutes,
   matchPageRoute,
+  queryFromUrl,
+  QUERY_FROM_URL_SOURCE,
+  ROUTE_PARAMS_SOURCE,
 } from './match.js';
 
 export type {
@@ -112,25 +135,14 @@ export type {
   PageRouteMatch,
 } from './match.js';
 
-/**
- * Canonical list of filenames (relative to project root) that Vura treats as
- * global hook files. Exported here so vite-plugin and cli stay in sync without
- * duplicating the list.
- */
-export const GLOBAL_HOOKS_FILENAMES: readonly string[] = [
-  'src/api/_hooks.ts',
-  'src/api/_hooks.js',
-  'src/api/_hooks.mjs',
-  'src/hooks.ts',
-  'src/hooks.js',
-  'src/hooks.mjs',
-] as const;
-
 export {
   finalizeNodeHandlerResult,
 } from './handler.js';
 
 export type {
+  VuraRequest,
+  VuraReply,
+  VuraHandler,
   ThenRequest,
   ThenReply,
   ThenHandler,
@@ -161,6 +173,7 @@ export {
   withValidation,
   validateRequest,
   validateTaskInput,
+  VALIDATE_REQUEST_SOURCE,
 } from './validation.js';
 
 export type {
@@ -169,6 +182,7 @@ export type {
   ValidatedData,
   ValidationError,
   ValidationResult,
+  ValidatableRequest,
   TaskInputSchema,
   TaskInputValidation,
 } from './validation.js';
@@ -186,6 +200,9 @@ export {
   getHookRegistry,
   setDefaultHookRegistry,
   executeWithHooks,
+  HOOK_HELPERS_SOURCE,
+  HEADER_ACCESSORS_SOURCE,
+  RUN_API_REQUEST_SOURCE,
 } from './hooks.js';
 
 export type {
@@ -283,13 +300,31 @@ export type {
 export {
   applyThenCompat,
 } from './compat.js';
-// Note: ThenRequest/ThenReply/ThenHandler are exported via handler.js above
-// (handler.js re-exports them from compat.js — no duplication needed here).
 
 export {
   startVuraServer,
   serveStaticIfFound,
+  parseIncomingUrl,
+  HASHED_CLIENT_BUNDLE,
+  IMMUTABLE_CACHE_CONTROL,
+  REVALIDATE_CACHE_CONTROL,
 } from './runtime/server.js';
+
+export {
+  DEFAULT_SECURITY_HEADERS,
+  checkSecurityConfig,
+  resolveSecurityHeaders,
+  setSecurityHeaders,
+  isSecurityHeader,
+  withSecurityHeaders,
+  securityHeadersSource,
+} from './security-headers.js';
+
+export type {
+  SecurityConfig,
+  SecurityHeadersConfig,
+  SecurityHeaderList,
+} from './security-headers.js';
 
 export type {
   VuraServerOptions,
@@ -298,12 +333,18 @@ export type {
 
 export {
   runTaskOnce,
+  createLocalChildDispatch,
   createTaskResultStore,
   isTaskAdminAuthorized,
+  isTaskAdminRequestAuthorized,
+  timingSafeStringEqual,
   registerTaskCrons,
   readOptionalJsonBody,
   buildTaskEnvelope,
 } from './runtime/tasks.js';
+
+export { taskNameFromPattern, taskRunConfig, taskRetryDelay, readTaskDispatch } from './task-route.js';
+export type { TaskDispatch } from './task-route.js';
 
 export type {
   TaskRunResult,
@@ -315,7 +356,7 @@ export type {
   TaskRunEnvelope,
 } from './runtime/tasks.js';
 
-// Vura Tasks Phase 2 — durable-execution step API.
+// Durable-execution step API for tasks.
 export {
   createTaskStep,
   SuspendSignal,
@@ -357,12 +398,13 @@ export type {
 // can import them without taking a direct @celsian/core dep.
 export { nodeToWebRequest, writeWebResponse } from '@celsian/core';
 
-// Canonical request/reply types for API route handlers (the non-deprecated
-// names behind the ThenRequest/ThenReply compat aliases).
+// Celsian's request/reply types. VuraRequest adds the parsed `body` alias the
+// API app installs; VuraReply is CelsianReply.
 export type { CelsianRequest, CelsianReply } from '@celsian/core';
 
 export {
   cookieSession,
+  readSession,
 } from './auth.js';
 
 // Separate module, same public path: see ./auth-jwt.ts for why these two
@@ -374,7 +416,11 @@ export {
 
 export type {
   CookieSessionOpts,
+  ReadSessionOpts,
+  SessionRequest,
+  SessionReply,
 } from './auth.js';
+export type { SessionData } from './signed-cookie.js';
 
 // ─── Server-side data fetching (RFC 0001) ───
 
@@ -391,7 +437,7 @@ export {
   LOADER_PAYLOAD_ID,
 } from './runtime/loader.js';
 
-export { createVuraStreamRoute, isStreamingPage } from './runtime/pages.js';
+export { createVuraStreamRoute, isStreamingPage, NOT_FOUND_HTML } from './runtime/pages.js';
 export type { RenderRouteOptions } from './runtime/pages.js';
 
 export type {

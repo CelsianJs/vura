@@ -1,45 +1,34 @@
-//! JSX Transformer
+//! JSX import prepender.
 //!
-//! Transforms JSX elements into What Framework function calls:
-//! - Development: `h(tag, props, ...children)`
-//! - Production: `template()`/`insert()` calls matching compiled output
-//!
-//! This is a placeholder implementation that currently transforms to h() calls.
-//! Full template/insert transform will match what-fw/packages/compiler/src/babel-plugin.js.
+//! Prepends the What Framework runtime import line before source is handed to
+//! esbuild or another JSX bundler. Full AST JSX lowering is delegated to the
+//! downstream bundler rather than performed here.
 
 use crate::TransformResult;
 
-/// Transform JSX source to What Framework h() calls.
-///
-/// Currently returns the source unchanged with an auto-import prepended,
-/// since the actual JSX transform requires a full AST rewrite pass.
-/// The napi-rs build will use swc's built-in JSX transform with the
-/// configured jsxImportSource.
+fn escape_single_quoted_specifier(specifier: &str) -> String {
+    specifier
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'")
+        .replace(['\r', '\n', '\u{2028}', '\u{2029}'], "")
+}
+
+/// Prepend the configured JSX runtime import to `source`.
 pub fn transform(
     source: &str,
     jsx_import_source: &str,
     production: bool,
 ) -> anyhow::Result<TransformResult> {
-    // For now, delegate to swc's built-in JSX transform by prepending the pragma.
-    // A full custom transform (template/insert) will be implemented in a follow-up.
-    //
-    // The actual transform happens via:
-    // 1. swc_ecma_parser (parse JSX)
-    // 2. swc_ecma_transforms_react (JSX → h() calls)
-    // 3. swc_ecma_codegen (emit JS)
-    //
-    // This placeholder just adds the import and returns the source,
-    // suitable for being piped through esbuild's JSX transform.
-
+    let safe_source = escape_single_quoted_specifier(jsx_import_source);
     let import_line = if production {
         format!(
             "import {{ template, insert, createComponent }} from '{}/server';\n",
-            jsx_import_source
+            safe_source
         )
     } else {
         format!(
             "import {{ jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment }} from '{}/jsx-runtime';\n",
-            jsx_import_source
+            safe_source
         )
     };
 
@@ -47,4 +36,45 @@ pub fn transform(
         code: format!("{}{}", import_line, source),
         map: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepends_dev_jsx_runtime_import() {
+        let res = transform("export default () => <div/>;", "what-framework", false);
+        assert!(res.is_ok());
+        if let Ok(out) = res {
+            assert!(out.code.starts_with(
+                "import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from 'what-framework/jsx-runtime';\n"
+            ));
+            assert!(out.code.ends_with("export default () => <div/>;"));
+            assert!(out.map.is_none());
+        }
+    }
+
+    #[test]
+    fn prepends_production_server_import() {
+        let res = transform("export default () => <div/>;", "@celsian/vura-core", true);
+        assert!(res.is_ok());
+        if let Ok(out) = res {
+            assert!(out.code.starts_with(
+                "import { template, insert, createComponent } from '@celsian/vura-core/server';\n"
+            ));
+        }
+    }
+
+    #[test]
+    fn escapes_quotes_backslashes_and_newlines_in_import_source() {
+        let res = transform("<div/>", "pkg';\nalert(1)//\\", false);
+        assert!(res.is_ok());
+        if let Ok(out) = res {
+            assert!(out
+                .code
+                .contains("from 'pkg\\';alert(1)//\\\\/jsx-runtime';\n"));
+            assert!(!out.code.contains("\nalert(1)"));
+        }
+    }
 }

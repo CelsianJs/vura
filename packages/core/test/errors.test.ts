@@ -19,14 +19,14 @@ import {
   reportError,
   isHttpError,
 } from '../src/errors.js';
-import type { ThenReply } from '../src/handler.js';
+import type { VuraReply } from '../src/handler.js';
 import { createLogger } from '../src/logger.js';
 
 // ─── Test Helpers ───
 
-function createReply(): ThenReply & { _status: number; _data: unknown } {
+function createReply(): VuraReply & { _status: number; _data: unknown } {
   const state = { _status: 200, _data: null as unknown };
-  const reply: ThenReply & typeof state = {
+  const reply: VuraReply & typeof state = {
     ...state,
     status(code: number) { state._status = code; reply._status = code; return reply; },
     header(_name: string, _value: string) { return reply; },
@@ -343,10 +343,10 @@ describe('global error handler', () => {
     const err = new Error('test');
     reportError(err, { method: 'GET', path: '/api/test' });
 
-    expect(handler).toHaveBeenCalledWith(err, {
+    expect(handler.mock.calls).toEqual([[err, {
       method: 'GET',
       path: '/api/test',
-    });
+    }]]);
   });
 
   it('reportError logs with logger', () => {
@@ -367,17 +367,17 @@ describe('global error handler', () => {
   });
 
   it('reportError is safe with no handler', () => {
-    // Should not throw
-    reportError(new Error('no handler'));
+    expect(() => reportError(new Error('no handler'))).not.toThrow();
   });
 
   it('reportError absorbs handler errors', () => {
-    setGlobalErrorHandler(() => {
+    const handler = vi.fn(() => {
       throw new Error('handler itself broke');
     });
+    setGlobalErrorHandler(handler);
 
-    // Should not throw
-    reportError(new Error('original'));
+    expect(() => reportError(new Error('original'))).not.toThrow();
+    expect(handler).toHaveBeenCalledOnce();
   });
 });
 
@@ -511,6 +511,6 @@ describe('the global error handler survives the bundle split', () => {
     const err = new Error('from a route bundle');
     routeCopy.reportError(err, { path: '/api/report' });
 
-    expect(handler).toHaveBeenCalledWith(err, { path: '/api/report' });
+    expect(handler.mock.calls).toEqual([[err, { path: '/api/report' }]]);
   });
 });

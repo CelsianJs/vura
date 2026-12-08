@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20, 22]
+        node-version: [20, 22, 24, 26]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -43,9 +43,12 @@ jobs:
       # now, and nothing went red until release time, by which point the growth was
       # spread across several merged PRs and nobody could say which one spent it.
       # Run it here so the PR that adds the bytes is the PR that raises the number.
-      # One Node version is enough: the tarballs are byte-identical on 20 and 22.
+      # One Node version is enough: the tarballs are byte-identical on every Node version.
       - run: pnpm package:size
         if: matrix.node-version == 22
+      - name: Verify versioned docs alignment and builds
+        if: matrix.node-version == 22
+        run: npm --prefix docs-site ci && pnpm run check:docs-versions
       # The npm registry retired the legacy audit endpoint used by pnpm 10.
       # audit:all intentionally uses pnpm 11, whose runtime floor is Node 22.
       - run: pnpm audit:all

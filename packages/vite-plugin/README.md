@@ -26,18 +26,20 @@ npm install -D vite @celsian/vura-vite-plugin
 
 ```ts
 import { defineConfig } from 'vite';
-import { thenPlugin } from '@celsian/vura-vite-plugin';
+import { vuraPlugin } from '@celsian/vura-vite-plugin';
 
 export default defineConfig({
-  plugins: [thenPlugin()],
+  plugins: [vuraPlugin()],
 });
 ```
 
 Pass a `root` option to override the project root if it differs from `process.cwd()`:
 
 ```ts
-thenPlugin({ root: '/path/to/project' })
+vuraPlugin({ root: '/path/to/project' })
 ```
+
+If your Vura config changes route directories or defaults, pass its `pages` and `api` options to `vuraPlugin()` when running Vite directly. `vura dev` passes them through automatically.
 
 ## Documentation
 

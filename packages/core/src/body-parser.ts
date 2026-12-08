@@ -1,9 +1,7 @@
 /**
- * Shared Body Parser — single source of truth for request body parsing.
- *
- * Used by the dev server (dev.ts) and vite-plugin.
- * The generated production server in build.ts inlines its own version
- * since the output must be self-contained with no @celsian/vura-core dependency.
+ * Request body parsing: `parseNodeBody` for the dev servers (dev.ts and the
+ * Vite plugin), and `PARSE_BODY_SOURCE`, the same rules over a Web `Request`
+ * as source text for the generated entries that cannot import core.
  */
 
 import type { IncomingMessage } from 'node:http';
@@ -68,3 +66,12 @@ export function parseNodeBody(
     });
   });
 }
+
+/** JSON (null when malformed), a form as an object, other bodies as text, null without a body. */
+export const PARSE_BODY_SOURCE: string = `function parseBody(request) {
+  const ct = request.headers.get('content-type') || '';
+  if (!request.body) return Promise.resolve(null);
+  if (ct.includes('application/json')) return request.json().catch(() => null);
+  if (ct.includes('application/x-www-form-urlencoded')) return request.text().then(t => Object.fromEntries(new URLSearchParams(t)));
+  return request.text();
+}`;

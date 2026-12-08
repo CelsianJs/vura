@@ -35,10 +35,17 @@
  * export name, so they are stable across builds and readable in a network tab.
  */
 
+import { parseCookieHeader } from '../cookie-header.js';
 import { formatErrorResponse, getErrorMode } from '../errors.js';
 
 // ─── Types ───
 
+/**
+ * Any server action. The parameters are `any[]` on purpose: this one type has
+ * to accept every action, which `unknown[]` would refuse for an action with
+ * typed parameters, and to call one with its JSON-decoded arguments, which
+ * `never[]` would refuse.
+ */
 export type ActionFn = (...args: any[]) => unknown;
 
 export interface ActionRegistry {
@@ -144,7 +151,10 @@ export function isSecureRequest(req: ActionRequestLike): boolean {
   }
 }
 
-export function issueCsrfToken(): string {
+/** The shape issueCsrfToken produces: 32 random bytes as hex. */
+const CSRF_TOKEN = /^[0-9a-f]{64}$/;
+
+function issueCsrfToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
@@ -159,23 +169,6 @@ export function csrfSetCookie(token: string, secure: boolean): string {
   ];
   if (secure) parts.push('Secure');
   return parts.join('; ');
-}
-
-function readCookie(header: string | undefined, name: string): string | null {
-  if (!header) return null;
-  for (const part of header.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq === -1) continue;
-    if (part.slice(0, eq).trim() !== name) continue;
-    try {
-      return decodeURIComponent(part.slice(eq + 1).trim());
-    } catch {
-      // Cookie bytes are untrusted. Invalid encoding is an invalid credential,
-      // not an exception that should escape the action dispatch boundary.
-      return null;
-    }
-  }
-  return null;
 }
 
 /** Length-checked, constant-time string comparison. */
@@ -254,9 +247,12 @@ export async function dispatchAction(
   }
 
   const secure = isSecureRequest(req);
-  const cookieToken = readCookie(req.headers['cookie'], csrfCookieName(secure));
+  // Only a token issueCsrfToken could have minted counts. A cookie whose
+  // percent-escapes do not decode keeps its raw text in the shared parser, and
+  // must not match a header that repeats that text.
+  const cookieToken = parseCookieHeader(req.headers['cookie'])[csrfCookieName(secure)];
   const headerToken = req.headers['x-vura-csrf'];
-  if (!cookieToken || !headerToken || !timingSafeEqual(headerToken, cookieToken)) {
+  if (!cookieToken || !CSRF_TOKEN.test(cookieToken) || !headerToken || !timingSafeEqual(headerToken, cookieToken)) {
     return { status: 403, body: { error: 'Invalid or missing CSRF token' } };
   }
 

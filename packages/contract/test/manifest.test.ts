@@ -127,6 +127,16 @@ describe('manifest contract', () => {
     expect(deriveRequiredFeatures(fixture)).toEqual([...MANIFEST_FEATURES]);
   });
 
+  it.each([true, false, undefined])('derives API streaming for streaming=%s', streaming => {
+    const fixture = empty();
+    fixture.api = [{
+      filePath: 'src/api/events.ts', urlPattern: '/api/events', methods: ['GET'],
+      kind: 'serverless', config: streaming === undefined ? {} : { streaming },
+    }];
+
+    expect(deriveRequiredFeatures(fixture).includes('streaming')).toBe(streaming === true);
+  });
+
   it('keeps task semantics separate from canonical compute placement', () => {
     const fixture = realistic();
     fixture.api = [{ ...fixture.api[1]!, config: { kind: 'task', hot: true, compute: { class: 'dedicated' } } }];

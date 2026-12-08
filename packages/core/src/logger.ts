@@ -213,7 +213,7 @@ export class Logger {
   }
 
   private formatJson(entry: LogEntry): string {
-    return JSON.stringify(entry) + '\n';
+    return JSON.stringify(entry, redactCredential) + '\n';
   }
 
   private formatPretty(entry: LogEntry): string {
@@ -223,11 +223,29 @@ export class Logger {
 
     const { level: _level, msg, timestamp: _ts, ...rest } = entry;
     const extra = Object.keys(rest).length > 0
-      ? ` ${DIM}${JSON.stringify(rest)}${RESET}`
+      ? ` ${DIM}${JSON.stringify(rest, redactCredential)}${RESET}`
       : '';
 
     return `${time} ${levelTag} ${msg}${extra}\n`;
   }
+}
+
+// ─── Redaction ───
+
+/**
+ * Field names whose values never reach a log line, at any depth. The match is
+ * on the whole name, so diagnostic fields such as `tokenCount` or `cookieName`
+ * survive. The list matches Celsian's logger so both halves of the stack mask
+ * the same fields.
+ */
+const CREDENTIAL_FIELD =
+  /^(?:(?:proxy-)?authorization|cookie|set-cookie|(?:x[-_])?api[-_]?key|password|passwd|secret|client[-_]?secret|jwt[-_]?secret|session[-_]?secret|token|(?:access|refresh|id|session|csrf)[-_]?token|private[-_]?key)$/i;
+
+const REDACTED = '[REDACTED]';
+
+/** JSON.stringify replacer that masks credential fields. */
+function redactCredential(key: string, value: unknown): unknown {
+  return key !== '' && CREDENTIAL_FIELD.test(key) ? REDACTED : value;
 }
 
 // ─── Child Logger (scoped to a request) ───

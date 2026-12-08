@@ -18,19 +18,21 @@
  *   --token <t>       API token (else VURA_TOKEN, else ~/.vura/credentials)
  *   --api-url <url>   API base URL (else VURA_API_URL, else https://api.vura.io)
  *   --team <id|slug>  Team to operate in (else the caller's only team)
+ *   --json            (list only) Print the team and its projects as JSON alone
  */
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatApiError, readProjectLink, resolveApiUrl, resolveToken, vuraApiRequest, writeProjectLink } from '../vura-client.js';
+import { announceAuth, formatApiError, readProjectLink, resolveApiUrl, resolveToken, vuraApiRequest, writeProjectLink } from '../vura-client.js';
 import { resolveTeam, TeamResolutionError } from './team-resolution.js';
-
-const CONFIG_FILES = ['vura.config.ts', 'vura.config.js', 'vura.config.mjs'];
+import { commandError } from '../command-error.js';
+import { CONFIG_FILES } from '../config-files.js';
 
 interface ProjectsFlags {
   token?: string;
   apiUrl?: string;
   team?: string;
+  json?: boolean;
 }
 
 interface ProjectSummary {
@@ -55,6 +57,9 @@ function parseFlags(args: string[]): { flags: ProjectsFlags; positionals: string
         break;
       case '--team':
         flags.team = args[++i];
+        break;
+      case '--json':
+        flags.json = true;
         break;
       default:
         if (!arg.startsWith('--')) positionals.push(arg);
@@ -82,12 +87,15 @@ function printProjectsTable(projects: ProjectSummary[]): void {
   console.log();
 }
 
-async function listCommand(apiUrl: string, token: string, teamFlag: string | undefined): Promise<void> {
+async function listCommand(apiUrl: string, token: string, teamFlag: string | undefined, json: boolean): Promise<void> {
   const team = await resolveTeam(apiUrl, token, teamFlag);
   const body = (await vuraApiRequest(apiUrl, `/v1/projects?teamId=${encodeURIComponent(team.id)}`, { token })) as {
     data?: ProjectSummary[];
   };
-  printProjectsTable(body?.data ?? []);
+  const projects = body?.data ?? [];
+  // `--json` prints the list and nothing else on stdout, so it can be piped.
+  if (json) console.log(JSON.stringify({ team, projects }, null, 2));
+  else printProjectsTable(projects);
 }
 
 async function createCommand(
@@ -125,18 +133,20 @@ async function createCommand(
 export async function projectsCommand(args: string[], projectRoot: string = process.cwd()): Promise<void> {
   const subcommand = args[0];
   const { flags, positionals } = parseFlags(args.slice(1));
+  const json = flags.json === true;
 
-  const token = await resolveToken(flags.token);
-  if (!token) {
-    console.error('  Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>.');
-    process.exitCode = 1;
+  const auth = await resolveToken(flags.token);
+  if (!auth) {
+    commandError('Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>.', json);
     return;
   }
+  const { token } = auth;
   const apiUrl = resolveApiUrl(flags.apiUrl);
+  announceAuth(auth.source, apiUrl);
 
   try {
     if (subcommand === 'list') {
-      await listCommand(apiUrl, token, flags.team);
+      await listCommand(apiUrl, token, flags.team, json);
       return;
     }
 
@@ -151,18 +161,17 @@ export async function projectsCommand(args: string[], projectRoot: string = proc
       return;
     }
   } catch (err) {
-    if (err instanceof TeamResolutionError) {
-      console.error(`  ${err.message}`);
-    } else {
-      console.error(`  ${formatApiError(err)}`);
-    }
-    process.exitCode = 1;
+    commandError(err instanceof TeamResolutionError ? err.message : formatApiError(err), json);
     return;
   }
 
-  console.error(`  Unknown subcommand: vura projects ${subcommand ?? ''}`);
-  console.error('  Usage:');
-  console.error('    vura projects list [--team <id-or-slug>]');
-  console.error('    vura projects create <name> [--team <id-or-slug>]');
-  process.exitCode = 1;
+  commandError(
+    [
+      `Unknown subcommand: vura projects ${subcommand ?? ''}`,
+      'Usage:',
+      '  vura projects list [--team <id-or-slug>] [--json]',
+      '  vura projects create <name> [--team <id-or-slug>]',
+    ],
+    json,
+  );
 }

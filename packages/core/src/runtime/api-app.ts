@@ -1,8 +1,8 @@
 /**
- * Vura runtime — CelsianApp-backed API application factory (A1.3).
+ * Vura runtime — CelsianApp-backed API application factory.
  *
  * Creates a CelsianApp from a Vura route manifest, wiring up:
- *   - Per-method handlers with the ThenRequest compat shim
+ *   - Per-method handlers with the VuraRequest compat shim
  *   - Global lifecycle hooks (onRequest / onError / onResponse)
  *   - The /__vura/revalidate webhook for ISR cache invalidation
  *
@@ -14,7 +14,8 @@ import { createApp, HttpError as CelsianHttpError, ValidationError as CelsianVal
 import { dispatchAction, issueActionToken, type ActionRequestLike } from './actions.js';
 import { applyThenCompat } from '../compat.js';
 import { getErrorMode, isHttpError } from '../errors.js';
-import type { ApiRoute, HttpMethod } from '../manifest.js';
+import type { ApiRoute } from '../manifest.js';
+import { checkBodyLimit } from '../config.js';
 
 export interface RuntimeApiRoute extends ApiRoute {
   /** Loaded module exports: GET/POST/... handlers, optional schema/hooks exports */
@@ -36,19 +37,25 @@ export interface ApiAppOptions {
    * representation of the request (headers record + parsed body) so it
    * doesn't need to deal with Web Request APIs.
    *
-   * Both `headers` and `body` are marked optional here so that what-isr's
-   * `WebhookRequest`-typed handler (`headers?: …; body?: …`) is directly
-   * assignable without a cast. The call site always passes both fields, so
-   * the looser parameter contract is safe — TypeScript's contravariance rule
-   * requires the *option* type to be no stricter than the callee's param type.
+   * Both `headers` and `body` are optional so that what-isr's
+   * `WebhookRequest`-typed handler (`headers?: …; body?: …`) is assignable
+   * without a cast. It is a method signature, whose parameters TypeScript
+   * checks both ways, so a handler that types `body` more narrowly than
+   * `unknown` is accepted too. The call site always passes both fields.
    */
-  revalidateWebhook?: (reqLike: { headers?: Record<string, string>; body?: any }) => Promise<{ status: number; body?: unknown }>;
+  revalidateWebhook?(reqLike: { headers?: Record<string, string>; body?: unknown }): Promise<{ status: number; body?: unknown }>;
   /**
    * Mount `GET/POST /__vura/action` when the project has server actions.
    * Off by default: a project with no `src/actions/` should not expose the
    * endpoint at all, so a probe for it gets a 404 rather than a 403.
    */
   enableActions?: boolean;
+  /**
+   * Celsian's `bodyLimit`: the largest request body in bytes, answered with a
+   * 413 when exceeded. Unset keeps Celsian's default (1 MiB); `0` disables it.
+   * Server action arguments keep their own 1 MiB cap.
+   */
+  bodyLimit?: number;
 }
 
 /** Flatten a Web `Headers` into the lower-cased record the action layer reads. */
@@ -89,16 +96,6 @@ function celsianDefaultStatus(error: unknown): number {
 /** Per-request marker so the onResponse hooks fire at most once. */
 const RESPONSE_HOOKS_RAN = '__vuraResponseHooksRan';
 
-// Map Vura HttpMethod → CelsianApp method registrar name
-const METHOD_REGISTRARS: Record<HttpMethod, 'get' | 'post' | 'put' | 'delete' | 'patch' | 'head' | 'options'> = {
-  GET: 'get',
-  POST: 'post',
-  PUT: 'put',
-  DELETE: 'delete',
-  PATCH: 'patch',
-  HEAD: 'head',
-  OPTIONS: 'options',
-};
 
 /**
  * Build a CelsianApp from a Vura route manifest.
@@ -112,13 +109,13 @@ const METHOD_REGISTRARS: Record<HttpMethod, 'get' | 'post' | 'put' | 'delete' | 
 export function createApiApp(opts: ApiAppOptions): CelsianApp {
   // logger: false — silent no-op logger; serverless runtimes handle their own
   // logging and we don't want console noise in unit tests.
-  const app = createApp({ logger: false });
+  const bodyLimit = checkBodyLimit(opts.bodyLimit, 'createApiApp bodyLimit');
+  const app = createApp(bodyLimit === undefined ? { logger: false } : { logger: false, bodyLimit });
 
 
   // ─── Global hooks ───
-  // addHook lifecycle names verified against celsian/packages/core/src/types.ts
-  // lines 26-34: onRequest, preParsing, preValidation, preHandler,
-  // preSerialization, onSend, onResponse, onError — all valid.
+  // Celsian's addHook lifecycle names: onRequest, preParsing, preValidation,
+  // preHandler, preSerialization, onSend, onResponse, onError.
 
   const onResponseHooks = (opts.globalHooks?.onResponse ?? []) as Array<
     (
@@ -132,7 +129,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
   // in the onResponse shim is as accurate as possible.
   if (onResponseHooks.length > 0) {
     app.addHook('onRequest', (req: CelsianRequest) => {
-      (req as any).__vuraStart = Date.now();
+      req.__vuraStart = Date.now();
     });
   }
 
@@ -229,8 +226,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
   // The success path. Celsian's own onResponse stage supplies the completed
   // lifecycle; the third argument is synthesized because Celsian's hooks take
   // only (req, reply). reply.statusCode is the value set by the last
-  // reply.status() call before the response was built (verified in
-  // celsian/packages/core/src/reply.ts lines 41-46).
+  // reply.status() call before the response was built.
   if (onResponseHooks.length > 0) {
     app.addHook('onResponse', (req: CelsianRequest, reply: CelsianReply) =>
       runResponseHooks(req, reply, reply.statusCode ?? 0, false));
@@ -238,7 +234,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
 
   // ─── Route registration ───
   for (const route of opts.routes) {
-    // 'task' routes are not HTTP routes — handled by the task worker (Task 11)
+    // 'task' routes are not HTTP routes — handled by the task worker
     if (route.kind === 'task') continue;
 
     // Optional schema export: `export const schema = { body: ..., querystring: ... }`
@@ -248,24 +244,19 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
       const handler = route.module[method];
       if (typeof handler !== 'function') continue;
 
-      // Wrap handler: apply ThenRequest compat shim so req.body aliases parsedBody
+      // Wrap handler: apply the VuraRequest compat shim so req.body aliases parsedBody
       const wrapped = (req: CelsianRequest, reply: CelsianReply) =>
         (handler as (r: unknown, rp: unknown) => unknown)(applyThenCompat(req), reply);
 
-      const registrar = METHOD_REGISTRARS[method];
-
-      if (schema) {
+      // app.route takes every method (Celsian has no app.head or app.options)
+      // and is what app.get(url, { schema, handler }) calls underneath.
+      app.route({
+        method,
+        url: route.urlPattern,
+        handler: wrapped,
         // Map vura's 'query' key to celsian's 'querystring'
-        const celsianSchema = schema.query !== undefined
-          ? { ...schema, querystring: schema.query }
-          : schema;
-        // Options-object signature: app.post(url, { schema, handler })
-        // Verified at celsian/packages/core/src/app.ts line 280:
-        //   _routeWithSchema resolves handler from opts.handler when no trailing arg.
-        (app as any)[registrar](route.urlPattern, { schema: celsianSchema, handler: wrapped });
-      } else {
-        (app as any)[registrar](route.urlPattern, wrapped);
-      }
+        ...(schema ? { schema: schema.query !== undefined ? { ...schema, querystring: schema.query } : schema } : {}),
+      });
     }
   }
 
@@ -274,8 +265,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
     const webhook = opts.revalidateWebhook;
     app.post('/__vura/revalidate', async (req: CelsianRequest, reply: CelsianReply) => {
       // Guard: require a parsed JSON body — reject plain or missing bodies early.
-      // reply.status(n).json(obj) is the correct celsian chaining API
-      // (verified at celsian/packages/core/src/reply.ts lines 59-61 + json method).
+      // reply.status(n).json(obj) is Celsian's chaining API.
       if (req.parsedBody === undefined) {
         return reply.status(400).json({ error: 'JSON body required' });
       }

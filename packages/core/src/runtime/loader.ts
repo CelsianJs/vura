@@ -17,7 +17,7 @@
  * work through `renderToString`, not assumed.
  */
 
-import { createContext, useContext } from 'what-framework';
+import { createContext, useContext, type Component, type VNodeChild } from 'what-framework';
 
 // ─── Control flow ───
 
@@ -147,10 +147,7 @@ const LoaderDataContext: ReturnType<typeof createContext<unknown>> =
   (globalStore[LOADER_CONTEXT_KEY] = createContext<unknown>(LOADER_DATA_MISSING));
 
 /** @internal The provider component the page runtime wraps each segment in. */
-export const LoaderDataProvider = LoaderDataContext.Provider as (props: {
-  value: unknown;
-  children: unknown;
-}) => unknown;
+export const LoaderDataProvider: Component<{ value: unknown; children?: VNodeChild }> = LoaderDataContext.Provider;
 
 /**
  * Read the nearest segment's loader data.
@@ -367,9 +364,8 @@ export function serializeLoaderPayload(byId: Record<string, unknown>): string {
   try {
     json = JSON.stringify(byId);
   } catch (err) {
-    // The walk above names everything this catch used to be the only guard
-    // for. It stays as a backstop for what a walk cannot see, such as a
-    // property getter or a `toJSON` that throws on its own.
+    // The walk above names most values JSON cannot hold. This catches what a
+    // walk cannot see, such as a property getter or a `toJSON` that throws.
     throw new Error(
       `[vura] loader data is not JSON-serializable (${(err as Error).message}). ` +
         'Loaders must return plain data: no functions, class instances, or circular references.',

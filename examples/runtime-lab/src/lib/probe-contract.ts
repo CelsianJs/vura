@@ -1,4 +1,4 @@
-import type { ThenRequest } from '@celsian/vura-core';
+import type { VuraRequest } from '@celsian/vura-core';
 
 export type ProbeRuntimeIntent = 'function' | 'hot' | 'portable';
 
@@ -26,7 +26,7 @@ function createId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-export function handleProbe(req: ThenRequest, runtimeIntent: ProbeRuntimeIntent): Response {
+export function handleProbe(req: VuraRequest, runtimeIntent: ProbeRuntimeIntent): Response {
   const handlerStartedAt = Date.now();
   const url = new URL(req.url);
   const correlationId = req.headers.get('x-lab-correlation-id') || createId();

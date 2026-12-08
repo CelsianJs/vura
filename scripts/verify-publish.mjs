@@ -1,16 +1,17 @@
 #!/usr/bin/env node
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, unlink } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { createServer } from 'node:net';
+import { once } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
 import { publishPackages } from './package-list.mjs';
 
 const root = process.cwd();
 
 function run(cmd, args, opts = {}) {
-  const res = spawnSync(cmd, args, { cwd: opts.cwd ?? root, encoding: 'utf8', stdio: opts.stdio ?? 'pipe' });
+  const res = spawnSync(cmd, args, { cwd: opts.cwd ?? root, env: opts.env, encoding: 'utf8', stdio: opts.stdio ?? 'pipe' });
   if (res.status !== 0) {
     const details = [res.stdout, res.stderr].filter(Boolean).join('\n');
     throw new Error(`${cmd} ${args.join(' ')} failed with ${res.status}\n${details}`);
@@ -53,6 +54,10 @@ function runInstalledBinHelp(cwd, bin) {
 function assertHelpCommands(cwd) {
   for (const bin of smokeCliCommands) {
     assertHelpOutput(bin, runInstalledBinHelp(cwd, bin));
+    const ver = run(process.execPath, [realpathSync(installedBinPath(cwd, bin)), '--version'], { cwd });
+    if (!/\bv\d+\.\d+\.\d+/.test(ver.stdout)) {
+      throw new Error(`${bin} --version did not print a semantic version; stdout=${JSON.stringify(ver.stdout)}`);
+    }
   }
 }
 
@@ -82,7 +87,7 @@ async function waitForText(url, text, timeoutMs = 15000) {
     try {
       const res = await fetch(url);
       const body = await res.text();
-      if (res.ok && body.includes(text)) return;
+      if (res.ok && body.includes(text)) return { headers: res.headers, body };
       lastError = new Error(`${url} returned ${res.status} without ${text}`);
     } catch (err) {
       lastError = err;
@@ -136,38 +141,84 @@ async function rewriteScaffoldDeps(scaffoldDir, tarballsByName) {
 
 async function assertScaffoldBuildAndBoot(scaffoldDir) {
   run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: scaffoldDir, stdio: 'pipe' });
+  const vura = realpathSync(installedBinPath(scaffoldDir, 'vura'));
+  const config = join(scaffoldDir, 'vura.config.ts');
+  await unlink(join(scaffoldDir, 'vura.config.js'));
+  await writeFile(config, 'const limit: number = -1; export default { api: { bodyLimit: limit } };\n');
+  for (const command of ['build', 'dev', 'admin', 'manifest']) {
+    const result = spawnSync(process.execPath, [vura, command], {
+      cwd: scaffoldDir, encoding: 'utf8', timeout: 10_000,
+    });
+    if (result.status !== 1 || !result.stderr.includes('vura.config.ts api.bodyLimit')) {
+      throw new Error(`packed vura ${command} accepted an invalid TypeScript config: ${result.stdout}\n${result.stderr}`);
+    }
+  }
+
+  await writeFile(config, `
+import { defineConfig } from '@celsian/vura-core/config';
+
+const framePolicy: string = 'DENY';
+export default defineConfig({ security: { headers: { 'x-frame-options': framePolicy } } });
+`);
   run('npm', ['run', 'build'], { cwd: scaffoldDir, stdio: 'pipe' });
 
   const port = await findFreePort();
-  const child = spawn(process.execPath, ['dist/server/entry.js'], {
-    cwd: scaffoldDir,
-    env: { ...process.env, NODE_ENV: 'production', PORT: String(port) },
+  const base = `http://127.0.0.1:${port}`;
+  await withScaffoldServer(scaffoldDir, ['dist/server/entry.js'], { NODE_ENV: 'production', PORT: String(port) }, async () => {
+    await assertScaffoldHeader(base);
+    await waitForText(`${base}/about`, 'This project was scaffolded');
+    await waitForText(`${base}/api/hello`, 'Hello from Vura');
+    // Follow the content-fingerprinted bundle URL printed in the client
+    // page's shell and check it actually boots the page.
+    const bundleUrl = await waitForMatch(
+      `${base}/dashboard`,
+      /\/_then\/pages\/dashboard(?:\.[0-9a-f]+)?\.js/,
+    );
+    await waitForText(`${base}${bundleUrl}`, 'mount(');
+  });
+
+  await withScaffoldServer(scaffoldDir, [vura, 'dev', '--port', String(port)], {}, async () => {
+    await assertScaffoldHeader(base);
+  });
+
+  await writeFile(config, `
+const name: string = 'config-smoke';
+export default { adapter: { name, async buildEnd() {} } };
+`);
+  await withScaffoldServer(scaffoldDir, [vura, 'admin', '--port', String(port)], {}, async () => {
+    const page = await waitForText(`${base}/admin`, 'const ADMIN_TOKEN');
+    const token = /const ADMIN_TOKEN = '([^']+)'/.exec(page.body)?.[1];
+    const response = await fetch(`${base}/__admin/api/project`, { headers: { 'X-Then-Admin-Token': token ?? '' } });
+    if (!response.ok || (await response.json()).adapter !== 'config-smoke') {
+      throw new Error('vura admin did not report the adapter from vura.config.ts');
+    }
+  });
+}
+
+async function assertScaffoldHeader(base) {
+  const home = await waitForText(`${base}/`, 'Welcome to Vura');
+  if (home.headers.get('x-frame-options') !== 'DENY') {
+    throw new Error('response did not use the security header from vura.config.ts');
+  }
+}
+
+async function withScaffoldServer(cwd, args, env, check) {
+  const child = spawn(process.execPath, args, {
+    cwd,
+    env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  const exited = once(child, 'close');
   let output = '';
   child.stdout.on('data', (chunk) => { output += chunk.toString(); });
   child.stderr.on('data', (chunk) => { output += chunk.toString(); });
   try {
-    await waitForText(`http://127.0.0.1:${port}/`, 'Welcome to Vura');
-    await waitForText(`http://127.0.0.1:${port}/about`, 'This project was scaffolded');
-    await waitForText(`http://127.0.0.1:${port}/api/hello`, 'Hello from Vura');
-    // Client-mode page: the shell must reference the browser bundle, and the
-    // bundle must actually boot the page (mount call) — a raw page-module
-    // bundle leaves /dashboard at "Loading..." forever.
-    //
-    // Client bundles are content-fingerprinted (`dashboard.<hash>.js`), so the
-    // filename cannot be hard-coded. Read the URL the shell actually emits and
-    // follow it, which also proves the emitted URL resolves.
-    const bundleUrl = await waitForMatch(
-      `http://127.0.0.1:${port}/dashboard`,
-      /\/_then\/pages\/dashboard(?:\.[0-9a-f]+)?\.js/,
-    );
-    await waitForText(`http://127.0.0.1:${port}${bundleUrl}`, 'mount(');
+    await check();
   } catch (err) {
-    throw new Error(`scaffold boot smoke failed: ${err instanceof Error ? err.message : String(err)}\n${output}`);
+    throw new Error(`scaffold server smoke failed: ${err instanceof Error ? err.message : String(err)}\n${output}`);
   } finally {
     child.kill('SIGTERM');
-    await new Promise((resolve) => child.once('exit', resolve));
+    await exited;
   }
 }
 
@@ -220,12 +271,20 @@ try {
 
   assertInstalledBins(smoke);
   assertHelpCommands(smoke);
+  run(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--maxWorkers=1', 'packages/cli/test/config-loader.test.ts'], {
+    env: { ...process.env, VURA_TEST_CLI_BIN: realpathSync(installedBinPath(smoke, 'vura')) },
+    stdio: 'inherit',
+  });
 
   const check = `
-    import('@celsian/vura-contract').then(() => import('@celsian/vura-core')).then(() => import('@celsian/vura-compiler')).then(() => import('@celsian/vura-adapter-cloudflare')).then(() => import('@celsian/vura-adapter-lambda')).then(() => import('@celsian/vura-adapter-vura')).then(() => import('@celsian/vura-vite-plugin')).then(() => console.log('VURA_PUBLISH_VERIFY_OK'));
+    import('@celsian/vura-contract').then(() => import('@celsian/vura-core')).then(() => import('@celsian/vura-compiler')).then(() => import('@celsian/vura-cli')).then(() => import('@celsian/vura-adapter-cloudflare')).then(() => import('@celsian/vura-adapter-lambda')).then(() => import('@celsian/vura-adapter-vura')).then(() => import('@celsian/vura-vite-plugin')).then(() => console.log('VURA_PUBLISH_VERIFY_OK'));
   `;
   const node = run(process.execPath, ['--input-type=module', '-e', check], { cwd: smoke });
   if (!node.stdout.includes('VURA_PUBLISH_VERIFY_OK')) throw new Error('publish smoke import did not complete');
+  const cliPkg = JSON.parse(await readFile(join(smoke, 'node_modules/@celsian/vura-cli/package.json'), 'utf8'));
+  if (!cliPkg.types || !cliPkg.exports?.['.']?.types || !existsSync(join(smoke, 'node_modules/@celsian/vura-cli', cliPkg.types))) {
+    throw new Error('@celsian/vura-cli packed package is missing exported TypeScript declaration files');
+  }
 
   // create-vura scaffold smoke: validates the user-facing create command can run
   // from packed artifacts and emits package dependencies matching this release.
@@ -256,8 +315,10 @@ try {
     throw new Error(`create-vura scaffold dependency what-framework=${scaffoldPackage.dependencies['what-framework']} does not match root dependency ${expectedWhatFramework}`);
   }
 
-  run(process.execPath, [createThenBin, 'smoke-app', '--no-install'], { cwd: smoke });
-  const scaffoldDir = join(smoke, 'smoke-app');
+  // Isolate the generated app from the import-smoke install. In dev the
+  // resolver may otherwise load a second copy of What from the parent.
+  run(process.execPath, [createThenBin, 'smoke-app', '--no-install'], { cwd: tmp });
+  const scaffoldDir = join(tmp, 'smoke-app');
   await rewriteScaffoldDeps(scaffoldDir, tarballsByName);
   await assertScaffoldBuildAndBoot(scaffoldDir);
   assertManagedDeployAdapterLoads(scaffoldDir);
@@ -266,7 +327,7 @@ try {
     const nativeJson = JSON.parse(await readFile(join(root, 'packages/compiler-native/package.json'), 'utf8'));
     if (!nativeJson.private) throw new Error('@celsian/vura-compiler-native must remain private until native artifacts exist');
   }
-  console.log(`OK: verified ${tarballs.length} tarball(s); no workspace refs; installed CLI bins/direct help; clean npm install/import, real create-vura scaffold build/run, and packed vura deploy adapter-load smoke passed`);
+  console.log(`OK: verified ${tarballs.length} tarball(s); no workspace refs; installed CLI bins/direct help; clean npm install/import, generated app TypeScript config, production/dev/admin, and local deploy adapter smoke passed`);
 } finally {
   await rm(tmp, { recursive: true, force: true });
 }

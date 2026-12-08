@@ -1,5 +1,5 @@
 /**
- * Vura Tasks Phase 2 — durable-execution `step` API (Inngest-shaped).
+ * The durable-execution `step` API for tasks.
  *
  * A task handler receives a `step` object on its context. Each `step.*` call is
  * keyed and memoized: on the first invocation the work runs and its output is
@@ -236,7 +236,9 @@ export function createTaskStep(ctx: StepFactoryContext): TaskStep {
           out = await ctx.localChildDispatch(task, payload);
         } else {
           // No in-process resolver: fire the child best-effort and continue.
-          await ctx.enqueueFn(task, payload, opts).catch(() => undefined);
+          await ctx.enqueueFn(task, payload, opts).catch((err) => {
+            console.warn(`[vura] step.waitForTask could not start child task ${task}:`, err);
+          });
           out = { ok: true };
         }
         record(key, out);

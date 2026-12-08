@@ -155,6 +155,11 @@ describe('A4: the origin gate fails closed', () => {
     expect(isSameOrigin(other)).toBe(false);
   });
 
+  it('counts the port as part of the origin', () => {
+    const otherPort = req({ headers: { 'sec-fetch-site': undefined, origin: 'http://localhost:4000' } });
+    expect(isSameOrigin(otherPort)).toBe(false);
+  });
+
   it('rejects a request carrying neither header', () => {
     expect(isSameOrigin(req({ headers: { 'sec-fetch-site': undefined, origin: undefined } }))).toBe(false);
   });
@@ -183,6 +188,9 @@ describe('A5: the token cookie is scoped as tightly as the scheme allows', () =>
     expect(timingSafeEqual('abc', 'abc')).toBe(true);
     expect(timingSafeEqual('abc', 'abd')).toBe(false);
     expect(timingSafeEqual('abc', 'ab')).toBe(false);
+    // A prefix of the expected value, from either side, is not a match.
+    expect(timingSafeEqual('ab', 'abc')).toBe(false);
+    expect(timingSafeEqual('', 'abc')).toBe(false);
   });
 });
 
@@ -223,6 +231,23 @@ describe('A7: every gate runs before the action does', () => {
     expect(calls).toBe(0);
   });
 
+  it.each(['%ZZ'.repeat(22), 'g'.repeat(64), 'A'.repeat(64)])(
+    'rejects a cookie that is not a minted token even when the header repeats it: %s',
+    async (token) => {
+      let calls = 0;
+      registerActionModules({ todos: { add: () => { calls++; return null; } } });
+      const outcome = await dispatchAction(req({ headers: { cookie: `vura-csrf=${token}`, 'x-vura-csrf': token } }));
+      expect(outcome.status).toBe(403);
+      expect(calls).toBe(0);
+    },
+  );
+
+  it('reads the CSRF cookie with the shared parser: the last of two same-named cookies wins', async () => {
+    const stale = 'b'.repeat(64);
+    const outcome = await dispatchAction(req({ headers: { cookie: `vura-csrf=${stale}; vura-csrf=${TOKEN}` } }));
+    expect(outcome.status).toBe(200);
+  });
+
   it('still accepts a valid percent-encoded token cookie', async () => {
     const outcome = await dispatchAction(req({ headers: { cookie: `vura-csrf=${'%61'.repeat(64)}` } }));
     expect(outcome.status).toBe(200);
@@ -251,6 +276,21 @@ describe('A7: every gate runs before the action does', () => {
     expect(outcome.status).toBe(403);
   });
 
+  it('rejects a header that is only a prefix of the cookie token', async () => {
+    for (const header of [TOKEN.slice(0, 1), TOKEN.slice(0, 63)]) {
+      expect((await dispatchAction(req({ headers: { 'x-vura-csrf': header } }))).status, header).toBe(403);
+    }
+  });
+
+  it('rejects a token with anything after its 64 hex digits, even when the header repeats it', async () => {
+    let calls = 0;
+    registerActionModules({ todos: { add: () => { calls++; return null; } } });
+    const token = `${TOKEN}0`;
+    const outcome = await dispatchAction(req({ headers: { cookie: `vura-csrf=${token}`, 'x-vura-csrf': token } }));
+    expect(outcome.status).toBe(403);
+    expect(calls).toBe(0);
+  });
+
   it('rejects a token that does not match the cookie', async () => {
     const outcome = await dispatchAction(req({ headers: { 'x-vura-csrf': 'b'.repeat(64) } }));
     expect(outcome.status).toBe(403);
@@ -272,6 +312,12 @@ describe('A7: every gate runs before the action does', () => {
       { maxBodyBytes: 100 },
     );
     expect(outcome.status).toBe(413);
+  });
+
+  it('accepts an argument list exactly at maxBodyBytes and refuses one byte more', async () => {
+    const args = ['abc']; // JSON '["abc"]' is 7 bytes
+    expect((await dispatchAction(req({ body: { args } }), { maxBodyBytes: 7 })).status).toBe(200);
+    expect((await dispatchAction(req({ body: { args } }), { maxBodyBytes: 6 })).status).toBe(413);
   });
 
   it('returns 404 for an unknown action without echoing the id', async () => {

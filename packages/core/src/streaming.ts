@@ -221,7 +221,7 @@ export function createSSEChannel(
       keepaliveTimer = null;
     }
     for (const cb of closeCallbacks) {
-      try { cb(); } catch { /* absorb */ }
+      try { cb(); } catch (err) { console.error('[vura] SSE onClose callback threw:', err); }
     }
   });
 
@@ -233,9 +233,7 @@ export function createSSEChannel(
       }
     }, keepaliveMs);
     // Don't hold the process open for keepalive
-    if (keepaliveTimer && typeof (keepaliveTimer as any).unref === 'function') {
-      (keepaliveTimer as any).unref();
-    }
+    keepaliveTimer.unref();
   }
 
   const channel: SSEChannel = {
@@ -297,6 +295,10 @@ export function createSSEChannel(
 
 // ─── File Streaming ───
 
+function isMissingFile(err: unknown): boolean {
+  return err instanceof Error && 'code' in err && err.code === 'ENOENT';
+}
+
 /**
  * Stream a file to the response with range request support.
  *
@@ -327,8 +329,8 @@ export async function streamFile(
     let realFilePath: string;
     try {
       realFilePath = await realpath(resolvedPath);
-    } catch (err: any) {
-      if (err.code === 'ENOENT') {
+    } catch (err) {
+      if (isMissingFile(err)) {
         res.writeHead(404, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: 'File not found' }));
         return;
@@ -348,8 +350,8 @@ export async function streamFile(
   let fileStats;
   try {
     fileStats = await stat(filePath);
-  } catch (err: any) {
-    if (err.code === 'ENOENT') {
+  } catch (err) {
+    if (isMissingFile(err)) {
       res.writeHead(404, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: 'File not found' }));
       return;
@@ -424,7 +426,12 @@ export async function streamFile(
 
   // Full file response
   headers['content-length'] = fileSize;
-  const fileStream = createReadStream(filePath);
+  if (fileSize === 0) {
+    res.writeHead(200, headers);
+    res.end();
+    return;
+  }
+  const fileStream = createReadStream(filePath, { start: 0, end: fileSize - 1 });
 
   await streamResponse(res, fileStream, {
     statusCode: 200,

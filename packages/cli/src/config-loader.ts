@@ -1,52 +1,69 @@
-/**
- * Load vura.config.js from the project root.
- *
- * Supports:
- *   - vura.config.js (JavaScript)
- *   - vura.config.mjs (ESM)
- *   - vura.config.ts (TypeScript, only when the current runtime can import it)
- *
- * Falls back to default config if no file exists.
- */
-
-import { existsSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
+import * as nodeModule from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ThenConfig } from '@celsian/vura-core';
+import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, checkSecurityConfig, routingOptions, type VuraConfig } from '@celsian/vura-core/build';
+import { CONFIG_FILES, startupLoaderReady } from './config-files.js';
 
-const CONFIG_FILES = ['vura.config.js', 'vura.config.mjs', 'vura.config.ts'];
+let configHooksReady: Promise<void> | undefined;
 
-export async function loadConfig(projectRoot: string): Promise<ThenConfig> {
+async function importTypeScriptConfig(url: string): Promise<Record<string, unknown>> {
+  // One loader per process handles every selected config, including imports
+  // deferred until an adapter runs. Node 20.0–20.5 install it at CLI startup.
+  if (typeof nodeModule.registerHooks === 'function') {
+    configHooksReady ??= import('./config-hooks.js').then(({ registerConfigHooks }) => registerConfigHooks());
+    await configHooksReady;
+  } else if (typeof nodeModule.register === 'function' && !configHooksReady) {
+    nodeModule.register('./config-hooks.js', import.meta.url);
+    configHooksReady = Promise.resolve();
+  }
+
+  try {
+    return await import(url);
+  } catch (error) {
+    if (!configHooksReady && !startupLoaderReady() &&
+        error instanceof Error && 'code' in error && error.code === 'ERR_UNKNOWN_FILE_EXTENSION') {
+      throw new Error(`${error.message}. Initialize the Vura loader at startup. See the vura.config reference.`, { cause: error });
+    }
+    throw error;
+  }
+}
+
+export async function loadConfig(projectRoot: string): Promise<VuraConfig & { root: string }> {
   const root = resolve(projectRoot);
 
   for (const filename of CONFIG_FILES) {
     const configPath = join(root, filename);
-    if (!existsSync(configPath)) continue;
+    let mod: Record<string, unknown>;
+    try {
+      const entry = lstatSync(configPath, { throwIfNoEntry: false });
+      if (!entry) continue;
+      if (!entry.isFile() && !entry.isSymbolicLink()) throw new Error('expected a file');
 
-    // For .ts files, we need to use a loader or compile first.
-    // For now, support .js and .mjs directly. TypeScript support
-    // will come via the Vite plugin or tsx loader.
-    if (filename.endsWith('.ts')) {
-      // Try dynamic import with tsx if available
-      try {
-        const mod = await import(pathToFileURL(configPath).href);
-        return { root, ...normalizeConfig(mod.default ?? mod) };
-      } catch {
-        console.warn(`  ⚠ Found ${filename} but could not import it. Using defaults.`);
-        console.warn(`    Install tsx globally for TypeScript config support.`);
-        continue;
-      }
+      const url = pathToFileURL(configPath).href;
+      mod = filename.endsWith('.ts') && !process.features.typescript ? await importTypeScriptConfig(url) : await import(url);
+    } catch (error) {
+      throw new Error(`[vura] Could not load ${filename}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     }
-
-    const mod = await import(pathToFileURL(configPath).href);
-    return { root, ...normalizeConfig(mod.default ?? mod) };
+    const config = normalizeConfig(Object.hasOwn(mod, 'default') ? mod.default : mod, filename);
+    const projectRoot = resolve(root, config.root ?? '.');
+    routingOptions(projectRoot, config, filename);
+    return { ...config, root: projectRoot };
   }
 
-  // No config file found — return defaults
   return { root };
 }
 
-function normalizeConfig(raw: unknown): Partial<ThenConfig> {
-  if (!raw || typeof raw !== 'object') return {};
-  return raw as Partial<ThenConfig>;
+function normalizeConfig(raw: unknown, filename: string): Partial<VuraConfig> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`[vura] ${filename} must export a config object.`);
+  }
+  const config = raw as Partial<VuraConfig>;
+  checkBodyLimit(config.api?.bodyLimit, `${filename} api.bodyLimit`);
+  if (config.cache?.store === undefined || config.cache.store === 'memory') {
+    checkCacheMaxEntries(config.cache?.maxEntries, `${filename} cache.maxEntries`);
+  }
+  checkSecurityConfig(config.security, `${filename} security`);
+  checkPublicCacheControl(config.static?.publicCacheControl, `${filename} static.publicCacheControl`);
+  return config;
 }

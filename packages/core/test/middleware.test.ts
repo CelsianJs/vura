@@ -63,6 +63,17 @@ describe('parseCookies', () => {
   it('treats no header as no cookies', () => {
     expect(parseCookies(null).get('anything')).toBeUndefined();
   });
+
+  it('reads cookies the way cookieSession and Celsian do', () => {
+    // One parser for the whole framework: the last same-named cookie wins and
+    // prototype keys are never cookies, here as in readSession and the CSRF check.
+    const jar = parseCookies('a=1; a=2; __proto__=x; constructor=y; toString=z');
+    expect(jar.get('a')).toBe('2');
+    expect(jar.has('__proto__')).toBe(false);
+    expect(jar.get('constructor')).toBeUndefined();
+    expect(jar.get('toString')).toBe('z');
+    expect(parseCookies('a=1').has('toString')).toBe(false);
+  });
 });
 
 describe('createMiddlewareRunner', () => {

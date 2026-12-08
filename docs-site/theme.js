@@ -27,6 +27,21 @@
         apply(current === 'dark' ? 'light' : 'dark');
       });
     });
+
+    // Progressive enhancement: close open version switcher on outside click or Escape.
+    document.addEventListener('click', function (e) {
+      document.querySelectorAll('details.version-switcher[open]').forEach(function (el) {
+        if (!el.contains(e.target)) el.removeAttribute('open');
+      });
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      document.querySelectorAll('details.version-switcher[open]').forEach(function (el) {
+        el.removeAttribute('open');
+        var summary = el.querySelector('summary');
+        if (summary) summary.focus();
+      });
+    });
   }
 
   if (document.readyState === 'loading') {

@@ -7,8 +7,14 @@ import { pathToFileURL } from 'node:url';
 import { Buffer } from 'node:buffer';
 import { tmpdir } from 'node:os';
 import { build, generateFunctionEntry } from '../src/build.js';
-import { reservePort } from './reserve-port.js';
+import { listeningPort } from './listening-port.js';
 import type { RouteManifest } from '../src/manifest.js';
+
+// Each test bundles a server entry with esbuild and boots it in a child
+// process. 10s was exceeded with the full suite running on a loaded 32-thread
+// machine (load average 85), so every test here gets the time the slowest of
+// them already had.
+const BUILD_AND_BOOT_TIMEOUT = 30_000;
 
 const childProcesses = new Set<ChildProcess>();
 const tempRoots = new Set<string>();
@@ -45,7 +51,6 @@ async function bootBuiltEntry(
   root: string,
   env: Record<string, string> = {},
 ): Promise<{ process: ChildProcess; port: number }> {
-  const port = await reservePort();
   const child = fork(entryPath, [], {
     cwd: join(root, 'dist', 'server'),
     stdio: 'pipe',
@@ -53,42 +58,12 @@ async function bootBuiltEntry(
       ...process.env,
       NODE_ENV: 'test',
       THEN_LOG_LEVEL: 'error',
-      PORT: String(port),
+      PORT: '0',
       ...env,
     },
   });
   childProcesses.add(child);
-
-  await new Promise<void>((resolve, reject) => {
-    let stderr = '';
-    const timeout = setTimeout(() => {
-      reject(new Error('Generated server did not start within 5 seconds' + (stderr ? `\n${stderr}` : '')));
-    }, 5000);
-
-    child.stdout?.on('data', (data: Buffer) => {
-      if (data.toString().includes('listening')) {
-        clearTimeout(timeout);
-        resolve();
-      }
-    });
-
-    child.stderr?.on('data', (data: Buffer) => {
-      stderr += data.toString();
-    });
-
-    child.on('error', (err) => {
-      clearTimeout(timeout);
-      reject(err);
-    });
-
-    child.on('exit', (code) => {
-      if (code !== 0 && code !== null) {
-        clearTimeout(timeout);
-        reject(new Error(`Generated server exited with code ${code}`));
-      }
-    });
-  });
-
+  const port = await listeningPort(child);
   return { process: child, port };
 }
 
@@ -251,7 +226,7 @@ export function DELETE(_req, reply) {
         expect(hot.body).toEqual(serverlessBody);
       }
     }
-  }, 10000);
+  }, BUILD_AND_BOOT_TIMEOUT);
 
   it('lets only Vura errors choose their own status in a serverless function', async () => {
     // The serverless entry used to take any `error.statusCode` at face value.
@@ -305,7 +280,7 @@ export function POST() {
     expect(accidental.status).toBe(500);
     expect(body).not.toContain('hunter2');
     expect(body).not.toContain('db.internal');
-  }, 30000);
+  }, BUILD_AND_BOOT_TIMEOUT);
 
   it('commits a cookie session from a plain-object return in a serverless function', async () => {
     // The generated function entry hands a hook a hand-rolled reply, and that
@@ -360,7 +335,7 @@ export function GET(req) {
       headers: { cookie: setCookie!.split(';')[0]! },
     }));
     expect(await second.json()).toEqual({ count: 2 });
-  }, 30000);
+  }, BUILD_AND_BOOT_TIMEOUT);
 
   it('serves server pages marked stream as chunked full HTML responses', async () => {
     const root = createTempProject();
@@ -399,7 +374,7 @@ export default function StreamPage() {
     expect(res.body).toContain('<title>Chunked Runtime</title>');
     expect(res.body).toContain('<h1>Chunked HTML</h1>');
     expect(res.body).toContain('<p>full body</p>');
-  }, 10000);
+  }, BUILD_AND_BOOT_TIMEOUT);
 
   it('authorizes task management from the true socket-local address without a task secret', async () => {
     const root = createTempProject();
@@ -432,7 +407,7 @@ export async function POST() { return { done: true }; }
     const body = JSON.parse(res.body);
     expect(body.tasks).toBeDefined();
     expect(Array.isArray(body.tasks)).toBe(true);
-  }, 10000);
+  }, BUILD_AND_BOOT_TIMEOUT);
 
   it('does not trust X-Forwarded-For for generated task admin localhost authorization', async () => {
     const root = createTempProject();
@@ -470,7 +445,7 @@ export async function POST() { return { done: true }; }
       authorization: 'Bearer secret123',
     });
     expect(resWithAuth.statusCode).toBe(200);
-  }, 10000);
+  }, BUILD_AND_BOOT_TIMEOUT);
 
   it('renders nested layouts from outermost to innermost around the page', async () => {
     const root = createTempProject();
@@ -529,7 +504,7 @@ export default function Post({ params }: any) {
     expect(res.body.indexOf('blog-before-hardening')).toBeLessThan(res.body.indexOf('post-hardening'));
     expect(res.body.indexOf('post-hardening')).toBeLessThan(res.body.indexOf('blog-after'));
     expect(res.body.indexOf('blog-after')).toBeLessThan(res.body.indexOf('root-after'));
-  }, 10000);
+  }, BUILD_AND_BOOT_TIMEOUT);
 
   it('keeps the server alive and returns 500 when a layout throws during rendering', async () => {
     const root = createTempProject();
@@ -572,7 +547,7 @@ export default function BrokenPage() {
     expect(res.body).not.toContain('layout explosion');
     expect(health.statusCode).toBe(200);
     expect(health.body).toContain('Vura');
-  }, 10000);
+  }, BUILD_AND_BOOT_TIMEOUT);
 
   it('lets an in-flight request complete before SIGTERM exits the process', async () => {
     const root = createTempProject();
@@ -615,7 +590,7 @@ export async function GET(_req: any, reply: any) {
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body)).toEqual({ done: true });
     expect(exit.code).toBe(0);
-  }, 10000);
+  }, BUILD_AND_BOOT_TIMEOUT);
 
   it('wires a filesystem cache store from vura.config that persists ISR entries across restarts', async () => {
     const root = createTempProject();
@@ -681,5 +656,5 @@ export default function CachedPage() {
     // Same body as boot 1 — the render (and its boot token) came from disk,
     // not from a re-render in the new process.
     expect(r3.body).toBe(r1.body);
-  }, 30000);
+  }, BUILD_AND_BOOT_TIMEOUT);
 });

@@ -245,11 +245,14 @@ anything from `public/`, and turns an unknown path into the 404 page instead of
 API Gateway's `403 Missing Authentication Token`.
 
 **Prerendered assets are served from the function, not from S3.** They are
-copied into `dist/lambda/__pages/assets/` and read from `/var/task`. That is a
+copied into `dist/lambda/__pages/assets/` and read from `/var/task` with
+`realpath` symlink containment so symlinks cannot escape `assets/`. That is a
 deliberate trade: `sam deploy` uploads code, not site content, so an
 S3 + CloudFront story needs a bucket, a distribution and an `aws s3 sync` you
 run yourself. Serving from the bundle keeps `sam deploy` as the whole deploy,
 and costs you every asset byte as function time.
+
+**Request and response parity:** Lambda API handlers preserve raw `new Response(...)` headers and `Set-Cookie` values merged from `reply.header()` and `cookieSession` without overwriting the response's own `Content-Type` or cookies. Repeated query parameters (`?tag=a&tag=b`) arrive as `['a', 'b']` via `queryFromUrl`. Binary and content-encoded responses are automatically base64-encoded for API Gateway, and scheduled EventBridge tasks run with retries, per-attempt timeouts, `ctx.step`, and the configured cron expression in `input._schedule`. Generated `samconfig.toml` values are serialized with `JSON.stringify`.
 
 `vura build` tells you when that trade stops being the right one:
 

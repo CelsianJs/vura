@@ -172,7 +172,7 @@ describe('generateWorkerEntry', () => {
       const filePath = 'src/api/v1.0/[id]/[...rest].ts';
       const route = makeRoute({ filePath, urlPattern: fileToUrlPattern('v1.0/[id]/[...rest].ts', '/api') });
       const entry = generateWorkerEntry([route], root, root);
-      const modulePath = entry.match(/from '\.\/routes\/([^']+)'/)![1];
+      const modulePath = entry.match(/from "\.\/routes\/([^"]+)"/)![1];
       writeFileSync(join(root, 'routes', modulePath), 'export function GET(req) { return req.params; }');
       const entryPath = join(root, 'entry.js');
       writeFileSync(entryPath, entry);
@@ -187,7 +187,7 @@ console.log(JSON.stringify(results));`);
         { status: 200, body: { id: '42', rest: 'a/b' } },
         { status: 200, body: { id: '42', rest: 'a/brest' } },
         { status: 200, body: { id: 'hello world', rest: 'a/b' } },
-        { status: 200, body: { id: '42', rest: '%ZZ' } },
+        { status: 400, body: { error: 'Malformed URI in path', statusCode: 400, code: 'MALFORMED_URI' } },
         { status: 404, body: { error: 'Not Found', path: '/api/v1X0/42/a/b' } },
       ]);
     } finally {
@@ -206,10 +206,10 @@ console.log(JSON.stringify(results));`);
     // Self-contained — no @celsian/core dependency
     expect(entry).not.toContain('@celsian/core');
     // Route table with patterns
-    expect(entry).toContain("pattern: '/api/hello'");
-    expect(entry).toContain("pattern: '/api/users'");
-    expect(entry).toContain("'GET'");
-    expect(entry).toContain("'POST'");
+    expect(entry).toContain('pattern: "/api/hello"');
+    expect(entry).toContain('pattern: "/api/users"');
+    expect(entry).toContain('"GET"');
+    expect(entry).toContain('"POST"');
     // Inline route matching and body parsing
     expect(entry).toContain('function matchRoute');
     expect(entry).toContain('function parseBody');
@@ -239,7 +239,7 @@ console.log(JSON.stringify(results));`);
     const entry = generateWorkerEntry(routes, '/project', '/project/dist/cloudflare');
 
     expect(entry).toContain('import * as route_api_hello');
-    expect(entry).toContain("from './routes/src_api_hello.js'");
+    expect(entry).toContain('from "./routes/src_api_hello.js"');
   });
 
   it('exposes both body and parsedBody to generated route handlers', () => {
@@ -271,7 +271,7 @@ console.log(JSON.stringify(results));`);
         tempRoot,
         workerDir,
       );
-      expect(entry).toContain("from './routes/src_api_echo.js'");
+      expect(entry).toContain('from "./routes/src_api_echo.js"');
       expect(entry).not.toMatch(/from ['\"].*\.tsx?['\"]/);
       const entryPath = join(workerDir, 'entry.mjs');
       writeFileSync(entryPath, entry);
@@ -386,7 +386,7 @@ describe('cloudflareAdapter', () => {
     vi.clearAllMocks();
   });
 
-  it('returns a ThenAdapter with name "cloudflare"', () => {
+  it('returns a VuraAdapter with name "cloudflare"', () => {
     const adapter = cloudflareAdapter({ name: 'my-api' });
     expect(adapter.name).toBe('cloudflare');
     expect(typeof adapter.buildEnd).toBe('function');
@@ -463,7 +463,7 @@ describe('cloudflareAdapter', () => {
       const ctx = makeRealAdapterContext(manifest);
       await adapter.buildEnd(ctx);
 
-      expect(warnSpy).not.toHaveBeenCalled();
+      expect(warnSpy.mock.calls).toEqual([]);
     } finally {
       warnSpy.mockRestore();
     }

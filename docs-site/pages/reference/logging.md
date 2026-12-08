@@ -61,6 +61,23 @@ const log = createLogger({
 
 ---
 
+## Redaction
+
+The logger masks credential fields before a line is written. A field whose whole name is one of these, at any depth and in either format, prints as `"[REDACTED]"`:
+
+`password`, `passwd`, `secret`, `token`, `authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `apiKey` and `x-api-key`, `clientSecret`, `jwtSecret`, `sessionSecret`, `privateKey`, and `accessToken`, `refreshToken`, `idToken`, `sessionToken`, `csrfToken`.
+
+Matching ignores case and accepts `-` or `_` between the words, so `api_key` and `Access-Token` are masked too. A name that only contains one of these words is kept, so `tokenCount` and `cookieName` print as they are.
+
+```ts
+log.info('login', { email: 'a@example.com', password: 'hunter2', headers: { authorization: 'Bearer abc' } });
+// {"level":"info","msg":"login",...,"email":"a@example.com","password":"[REDACTED]","headers":{"authorization":"[REDACTED]"}}
+```
+
+Redaction works on field names, not on values. A secret inside a message string or under another field name is written as it is, so pass secrets as named fields or leave them out.
+
+---
+
 ## Request tracing
 
 Attach a request ID to a group of related log lines with a **child logger**. Everything logged through it carries the same `requestId`:
@@ -83,6 +100,27 @@ log.requestEnd(ctx, 200);                            // logs "request end" with 
 ```
 
 `requestEnd` picks the level from the status code: `info` for `< 400`, `warn` for `4xx`, `error` for `5xx`.
+
+---
+
+## Access log
+
+The Node server (`node dist/server/entry.js`) writes no line per request unless you ask for one. Set `VURA_ACCESS_LOG=1` to get one `request end` line per request through `getLogger()`:
+
+```bash
+VURA_ACCESS_LOG=1 NODE_ENV=production node dist/server/entry.js
+```
+
+```json
+{"level":"info","msg":"request end","timestamp":"2026-12-06T23:55:12.031Z","requestId":"9b1d4c2e-6f0a-4e8b-9d3c-1a2b3c4d5e6f","method":"GET","path":"/api/orders","status":200,"durationMs":1.42}
+```
+
+- The path is logged without its query string, which can carry tokens.
+- `requestId` is the client's `x-request-id` header when it is short and plain (letters, digits, `_ . : -`, at most 128 characters), otherwise a new UUID.
+- The level follows the status, as with `requestEnd`: `info`, `warn` for `4xx`, `error` for `5xx`. A client that disconnects before the reply is finished is logged as `499`.
+- `THEN_LOG_FORMAT` and `THEN_LOG_LEVEL` apply. `THEN_LOG_LEVEL=warn` keeps only the failures.
+
+`startVuraServer({ accessLog: true })` turns it on in code; `accessLog: false` keeps it off whatever the environment says. Serverless targets (Lambda, Cloudflare, `dist/functions/`) leave request logging to the platform.
 
 ---
 

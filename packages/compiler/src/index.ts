@@ -62,6 +62,11 @@ export class StaticConfigParseError extends SyntaxError {
 }
 
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'] as const;
+const HTTP_METHOD_PATTERNS = HTTP_METHODS.map((method) => [
+  method,
+  new RegExp(`export\\s+(?:async\\s+)?(?:function\\s+${method}|const\\s+${method}\\s*=)`),
+] as const);
+const WEBSOCKET_EXPORT_RE = /export\s+(?:async\s+)?(?:function\s+websocket\b|const\s+websocket\s*=)/;
 const FUNCTION_MEMORY = new Set<FunctionMemory>(['1gb', '4gb', '6gb', '8gb', '12gb']);
 const DEDICATED_SIZES: Record<DedicatedSize, { memory: string; cpu: number }> = {
   nano: { memory: '256mb', cpu: 1 },
@@ -434,10 +439,11 @@ class StaticLiteralParser {
   }
 }
 
-function exportAssignmentIndex(source: string, exportName: string): number | null {
-  const masked = maskNonCode(source);
+function exportAssignmentIndex(source: string, exportName: string, masked?: string): number | null {
+  if (!source.includes(exportName)) return null;
+  const code = masked ?? maskNonCode(source);
   const pattern = new RegExp(`\\bexport\\s+const\\s+${exportName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=`);
-  const match = pattern.exec(masked);
+  const match = pattern.exec(code);
   return match ? match.index + match[0].length : null;
 }
 
@@ -446,8 +452,9 @@ function parseStaticExport(
   exportName: string,
   context: string,
   omitIdentifierReferences = false,
+  masked?: string,
 ): { found: boolean; value?: ParsedConfigValue } {
-  const index = exportAssignmentIndex(source, exportName);
+  const index = exportAssignmentIndex(source, exportName, masked);
   if (index === null) return { found: false };
   const parser = new StaticLiteralParser(source, index, context, omitIdentifierReferences);
   return { found: true, value: parser.parseValue() };
@@ -457,11 +464,12 @@ export function parseStaticObjectExport(
   source: string,
   exportName: string,
   context = exportName,
+  masked?: string,
 ): StaticConfigObject | null {
-  const parsed = parseStaticExport(source, exportName, context);
+  const parsed = parseStaticExport(source, exportName, context, false, masked);
   if (!parsed.found) return null;
   if (!isStaticObject(parsed.value)) {
-    const index = exportAssignmentIndex(source, exportName) ?? 0;
+    const index = exportAssignmentIndex(source, exportName, masked) ?? 0;
     throw new StaticConfigParseError(source, index, context, 'expected a plain object literal');
   }
   return parsed.value;
@@ -612,22 +620,25 @@ export function normalizeRouteConfig(
   return { kind: effectiveKind, config };
 }
 
-export function readRouteConfig(source: string): { kind: LegacyRouteKind; config: StaticConfigObject } {
-  const route = parseStaticObjectExport(source, 'route', 'route');
+export function readRouteConfig(source: string, defaultKind: LegacyRouteKind = 'serverless', code?: string): { kind: LegacyRouteKind; config: StaticConfigObject } {
+  const masked = code ?? (source.includes('route') || source.includes('kind') || source.includes('schedule') ? maskNonCode(source) : undefined);
+  const route = parseStaticObjectExport(source, 'route', 'route', masked);
   const config: StaticConfigObject = route ? { ...route } : {};
 
   if (!route) {
-    const shorthand = parseStaticExport(source, 'kind', 'route kind');
+    const shorthand = parseStaticExport(source, 'kind', 'route kind', false, masked);
     if (shorthand.found) {
       if (typeof shorthand.value !== 'string') {
         validationError(source, 'kind', 'exported route kind must be a string literal');
       }
       config.kind = shorthand.value;
+    } else if (defaultKind !== 'serverless') {
+      config.kind = defaultKind;
     }
   }
 
   if (config.schedule === undefined) {
-    const schedule = parseStaticExport(source, 'schedule', 'route schedule');
+    const schedule = parseStaticExport(source, 'schedule', 'route schedule', false, masked);
     if (schedule.found) {
       if (typeof schedule.value !== 'string') {
         validationError(source, 'schedule', 'exported task schedule must be a string literal');
@@ -639,37 +650,45 @@ export function readRouteConfig(source: string): { kind: LegacyRouteKind; config
   return normalizeRouteConfig(config, source);
 }
 
-export function readPageConfig(source: string): StaticConfigObject {
+export function readPageConfig(source: string, code?: string): StaticConfigObject {
   // Page modules may reference presentation values such as `styles:
   // [baseStyles]`. Those values are evaluated only when the renderer imports
   // the page; the manifest scanner omits them while keeping deployment-relevant
   // literals (mode, revalidate, tags, title) static and deterministic.
-  const parsed = parseStaticExport(source, 'page', 'page');
+  const parsed = parseStaticExport(source, 'page', 'page', false, code);
   if (!parsed.found) return {};
   if (!isStaticObject(parsed.value)) {
-    const index = exportAssignmentIndex(source, 'page') ?? 0;
+    const index = exportAssignmentIndex(source, 'page', code) ?? 0;
     throw new StaticConfigParseError(source, index, 'page', 'expected a plain object literal');
   }
   return parsed.value;
 }
 
-export function scanRoute(source: string, _fileType: string): ScanResult {
-  const code = maskNonCode(source);
-  const methods: string[] = [];
-  for (const method of HTTP_METHODS) {
-    const pattern = new RegExp(
-      `export\\s+(?:async\\s+)?(?:function\\s+${method}|const\\s+${method}\\s*=)`,
-    );
+export type RouteMethod = (typeof HTTP_METHODS)[number];
+
+/** The HTTP method and `websocket` handlers a route exports; `code` is `source` through maskNonCode. */
+export function readRouteExports(
+  source: string,
+  code = maskNonCode(source),
+): { methods: RouteMethod[]; hasWebsocket: boolean } {
+  const methods: RouteMethod[] = [];
+  for (const [method, pattern] of HTTP_METHOD_PATTERNS) {
     if (pattern.test(code)) methods.push(method);
   }
+  // `\b`: a `websocketHelper` export is not a handler.
+  const hasWebsocket = WEBSOCKET_EXPORT_RE.test(code);
+  return { methods, hasWebsocket };
+}
 
-  const hasWebsocket = /export\s+(?:async\s+)?(?:function\s+websocket\b|const\s+websocket\s*=)/.test(code);
-  const hasRouteConfig = exportAssignmentIndex(source, 'route') !== null || exportAssignmentIndex(source, 'kind') !== null;
+export function scanRoute(source: string, _fileType: string): ScanResult {
+  const code = maskNonCode(source);
+  const { methods, hasWebsocket } = readRouteExports(source, code);
+  const hasRouteConfig = exportAssignmentIndex(source, 'route', code) !== null || exportAssignmentIndex(source, 'kind', code) !== null;
   const route = methods.length > 0 || hasWebsocket || hasRouteConfig
-    ? readRouteConfig(source)
+    ? readRouteConfig(source, 'serverless', code)
     : { kind: 'serverless' as const, config: {} };
 
-  const pageConfig = readPageConfig(source);
+  const pageConfig = readPageConfig(source, code);
   const config: StaticConfigObject = { ...route.config, ...pageConfig };
   let pageMode = optionalString(pageConfig.mode) ?? null;
 
@@ -709,7 +728,10 @@ export function transformJsx(
   source: string,
   options: { jsxImportSource?: string; production?: boolean } = {},
 ): TransformResult {
-  const importSource = options.jsxImportSource ?? 'what-framework';
+  const importSource = (options.jsxImportSource ?? 'what-framework')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/[\r\n\u2028\u2029]/g, '');
   const importLine = options.production
     ? `import { template, insert, createComponent } from '${importSource}/server';\n`
     : `import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from '${importSource}/jsx-runtime';\n`;

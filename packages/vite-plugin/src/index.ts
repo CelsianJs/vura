@@ -2,7 +2,7 @@
  * @celsian/vura-vite-plugin
  *
  * Vite plugin for Vura that:
- * 1. Adds dev middleware for API routes via CelsianApp.handle (A1.3)
+ * 1. Adds dev middleware for API routes via CelsianApp.handle
  * 2. Adds dev middleware for ALL four page modes (static, server, hybrid, client),
  *    matching the production build and the standalone dev server:
  *      - static — SSR'd fresh per request (live reload; zero client JS)
@@ -19,21 +19,31 @@
 
 import {
   buildManifest,
+  routingOptions,
   matchPageRoute as coreMatchPageRoute,
   matchApiPath,
+  queryFromUrl,
   compileRoutes,
   wrapDocument,
-  escapeHtml,
+  DEFAULT_PAGE_TITLE,
+  CLIENT_PAGE_SHELL,
+  clientLayoutPayload,
+  layoutExportsLoader,
+  formatDevErrorHtml,
   parseNodeBody,
   reportError,
   getLogger,
   runTaskOnce,
+  createLocalChildDispatch,
   buildTaskEnvelope,
   createApiApp,
   createWsUpgradeHandler,
   createNoServerWebSocketServer,
-  GLOBAL_HOOKS_FILENAMES,
+  findGlobalHooksFile,
+  isTaskAdminRequestAuthorized,
   nodeToWebRequest,
+  parseIncomingUrl,
+  serveStaticIfFound,
   writeWebResponse,
   generateClientPageEntry,
   vuraBrowserResolvePlugin,
@@ -44,6 +54,12 @@ import {
   createVuraRenderRoute,
   createVuraStreamRoute,
   isStreamingPage,
+  resolveSecurityHeaders,
+  setSecurityHeaders,
+  isSecurityHeader,
+  taskNameFromPattern,
+  taskRunConfig,
+  readTaskDispatch,
 } from '@celsian/vura-core';
 import type {
   RouteManifest,
@@ -52,51 +68,31 @@ import type {
   GlobalHooks,
   MiddlewareModule,
   RuntimePage,
+  SecurityConfig,
+  VuraConfig,
 } from '@celsian/vura-core';
 
 // CelsianApp type derived from createApiApp return — avoids needing @celsian/core as a direct dep
 type CelsianApp = ReturnType<typeof createApiApp>;
 import type { Plugin, ViteDevServer } from 'vite';
-import { existsSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-export interface ThenPluginOptions {
+export interface VuraPluginOptions extends Pick<VuraConfig, 'pages' | 'api'> {
   /** Project root (default: process.cwd()) */
   root?: string;
+  /** Largest API request body in bytes (vura.config `api.bodyLimit`). */
+  bodyLimit?: number;
+  /** Default response security headers (vura.config `security`). */
+  security?: SecurityConfig;
 }
 
-type TaskAdminHeaders = {
-  authorization?: string | string[];
-};
+/** @deprecated Use `VuraPluginOptions`, the same type. */
+export type ThenPluginOptions = VuraPluginOptions;
 
-function normalizeSocketRemoteAddress(remoteAddress: string | undefined): string {
-  const addr = remoteAddress || '';
-  return addr.startsWith('::ffff:') ? addr.slice(7) : addr;
-}
-
-export function isTaskAdminRequestAuthorized(
-  headers: TaskAdminHeaders,
-  remoteAddress: string | undefined,
-  env: { THEN_TASK_SECRET?: string; NODE_ENV?: string } = process.env,
-): boolean {
-  const taskSecret = (env.THEN_TASK_SECRET || '').trim();
-  const authHeader = headers.authorization;
-  const authorization = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-  if (taskSecret && authorization === `Bearer ${taskSecret}`) return true;
-
-  const nodeEnv = (env.NODE_ENV || '').toLowerCase();
-  const isExplicitNonProduction = nodeEnv === 'development' || nodeEnv === 'dev' || nodeEnv === 'test';
-  const normalizedRemoteAddr = normalizeSocketRemoteAddress(remoteAddress);
-  const isLocal = normalizedRemoteAddr === '127.0.0.1' || normalizedRemoteAddr === '::1';
-  return !taskSecret && isExplicitNonProduction && isLocal;
-}
-
-function findGlobalHooksFile(projectRoot: string): string | null {
-  for (const filename of GLOBAL_HOOKS_FILENAMES) {
-    if (existsSync(join(projectRoot, filename))) return filename;
-  }
-  return null;
-}
+/** The task admin check, from core so every server answers the same way. */
+export { isTaskAdminRequestAuthorized };
 
 /**
  * Build a CelsianApp from the current manifest by loading each non-task route
@@ -109,7 +105,8 @@ async function buildApiApp(
   projectRoot: string,
   server: ViteDevServer,
   actionNamespace: string,
-): Promise<{ app: CelsianApp; actionModules: Record<string, Record<string, unknown>> }> {
+  bodyLimit?: number,
+) {
   // Load each non-task route module
   const routes: RuntimeApiRoute[] = [];
   for (const route of manifest.api) {
@@ -136,12 +133,12 @@ async function buildApiApp(
   // Inject a dev-only onError hook (appended after any user hooks) that prints
   // handler errors to the terminal so they aren't silently swallowed by celsian's
   // logger:false + 500 JSON response. Uses server.config.logger (same as Vite plugins).
-  const devErrorHook = (err: unknown, req: any, _reply: any) => {
+  const devErrorHook = (err: unknown, req: { url?: string; raw?: { url?: string } } | undefined) => {
     const path: string = req?.url ?? req?.raw?.url ?? '(unknown path)';
     const message = err instanceof Error ? err.message : String(err);
     // Use Vite's logger so the output matches other Vite plugin messages.
     // server is captured by closure; logger is available after configureServer.
-    server.config.logger.error(`  [then] Handler error on ${path}: ${message}`, {
+    server.config.logger.error(`  [vura] Handler error on ${path}: ${message}`, {
       error: err instanceof Error ? err : new Error(message),
     });
   };
@@ -167,17 +164,20 @@ async function buildApiApp(
   // keeps stable public ids; only this app's current allowlist can map them to
   // callable ids. Deleted exports cannot reach an older global registration,
   // and this server never clears or overwrites another app's action registry.
-  mergedHooks.onRequest!.push((req: any) => {
+  mergedHooks.onRequest!.push((req) => {
     if (req.method !== 'POST' || new URL(req.url, 'http://localhost').pathname !== ACTION_ENDPOINT) return;
     const id = req.headers.get('x-vura-action');
     if (!id) return;
     req.headers.set('x-vura-action', actionIds.has(id) ? `${actionNamespace}/${id}` : `${actionNamespace}/unregistered`);
   });
-  return { app: createApiApp({ routes, globalHooks: mergedHooks, enableActions }), actionModules };
+  const app = createApiApp({ routes, globalHooks: mergedHooks, enableActions, bodyLimit });
+  const registered = new Set(app.getRoutes().map(route => route.url));
+  const compiledRoutes = compileRoutes(routes.filter(route => registered.has(route.urlPattern)));
+  return { app, actionModules, compiledRoutes };
 }
 
 function realPath(path: string): string {
-  try { return realpathSync(path); } catch { return resolve(path); }
+  try { return realpathSync(path); } catch { return resolve(path); } // not on disk: compare the resolved path
 }
 
 function isInside(directory: string, path: string): boolean {
@@ -185,7 +185,25 @@ function isInside(directory: string, path: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
+function isDirectoryOrMissing(path: string): boolean {
+  try {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    return !entry || entry.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    return false;
+  }
+}
+
+export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
+  const bodyLimit = options.bodyLimit ?? options.api?.bodyLimit;
   let manifest: RouteManifest;
   let projectRoot: string;
   // The CelsianApp instance — rebuilt whenever the manifest is rescanned.
@@ -203,9 +221,17 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
     },
 
     async configureServer(server: ViteDevServer) {
+      // First middleware: the production server's default security headers,
+      // so dev and prod agree. Anything written later replaces them.
+      const securityHeaders = resolveSecurityHeaders(options.security);
+      server.middlewares.use((_req, res, next) => {
+        setSecurityHeaders(res, securityHeaders);
+        next();
+      });
+
       // Scan routes on startup
-      manifest = await buildManifest(projectRoot);
-      console.log(`  [then] Scanned ${manifest.api.length} API routes, ${manifest.pages.length} pages`);
+      manifest = await buildManifest(projectRoot, options);
+      console.log(`  [vura] Scanned ${manifest.api.length} API routes, ${manifest.pages.length} pages`);
 
       const logger = getLogger();
       let closed = false;
@@ -218,17 +244,21 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
         // The native registry is a Symbol.for Map (the cross-bundle contract).
         // It has no public remove API. Delete only ids this server registered,
         // never clear shared state or retain obsolete source generations.
-        const registry = (globalThis as any)[Symbol.for('vura.actions.registry')] as Map<string, unknown> | undefined;
+        const registry = (globalThis as Record<symbol, unknown>)[Symbol.for('vura.actions.registry')] as Map<string, unknown> | undefined;
         for (const id of previousIds) registry?.delete(id);
       }
       server.httpServer?.once('close', () => { closed = true; commitActions({}); });
 
       // Build the initial CelsianApp and compile route regexes for 404 pre-check
       const actionServerId = `vite:${crypto.randomUUID()}`;
-      const initialApp = await buildApiApp(manifest, projectRoot, server, `${actionServerId}:0`);
+      const initialApp = await buildApiApp(manifest, projectRoot, server, `${actionServerId}:0`, bodyLimit);
       commitActions(initialApp.actionModules);
       apiApp = initialApp.app;
-      compiledApiRoutes = compileRoutes(manifest.api.filter(r => r.kind !== 'task'));
+      compiledApiRoutes = initialApp.compiledRoutes;
+
+      function apiForPath(pathname: string): CelsianApp | null {
+        return matchApiPath(compiledApiRoutes, pathname) ? apiApp : null;
+      }
 
       // ── Browser page bundles (client/hybrid) — on-demand esbuild, dev cache ──
       // Mirrors the standalone dev server and `vura build`: each client/hybrid
@@ -248,12 +278,10 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
         const revision = sourceRevision;
 
         const { build: esbuild } = await import('esbuild');
-        const { dirname, basename, resolve } = await import('node:path');
         const absPath = resolve(projectRoot, page.filePath);
 
         let jsxImportSource = '@celsian/vura-core';
         try {
-          // @ts-ignore — optional peer dep
           await import('what-framework/jsx-runtime');
           jsxImportSource = 'what-framework';
         } catch { /* not installed — keep default */ }
@@ -289,8 +317,12 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
       }
 
       // Watch route, action, middleware and shared browser dependencies.
-      const srcDir = join(projectRoot, 'src');
-      server.watcher.add(srcDir);
+      const srcDir = resolve(projectRoot, 'src');
+      const { pagesDir, apiDir } = routingOptions(projectRoot, options);
+      const apiRoot = resolve(projectRoot, apiDir);
+      const sourceRoots = [...new Set([srcDir, resolve(projectRoot, pagesDir), apiRoot])];
+      const privateRoots = [join(srcDir, 'actions'), join(srcDir, 'api'), apiRoot];
+      server.watcher.add(sourceRoots);
 
       // Open ws connection count — used by the rescan notice below.
       let openWsConnections = 0;
@@ -304,28 +336,27 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
         do {
           revision = sourceRevision;
           try {
-            const nextManifest = await buildManifest(projectRoot);
-            const nextApp = await buildApiApp(nextManifest, projectRoot, server, `${actionServerId}:${revision}`);
-            const nextApiRoutes = compileRoutes(nextManifest.api.filter(r => r.kind !== 'task'));
+            const nextManifest = await buildManifest(projectRoot, options);
+            const nextApp = await buildApiApp(nextManifest, projectRoot, server, `${actionServerId}:${revision}`, bodyLimit);
             if (closed) return;
             if (revision !== sourceRevision) continue;
             commitActions(nextApp.actionModules);
             apiApp = nextApp.app;
             manifest = nextManifest;
-            compiledApiRoutes = nextApiRoutes;
+            compiledApiRoutes = nextApp.compiledRoutes;
             browserBundleCache.clear();
             // The rebuilt app has a NEW wsRegistry; peers connected before this
             // rescan stay in the old one, so broadcasts split until reconnect.
             if (openWsConnections > 0) {
-              console.log('  [then] routes re-scanned — open WebSocket clients keep their old room registry; reconnect to rejoin');
+              console.log('  [vura] routes re-scanned — open WebSocket clients keep their old room registry; reconnect to rejoin');
             }
           } catch (err) {
-            console.error(`  [then] route re-scan failed: ${err instanceof Error ? err.message : String(err)}`);
+            console.error(`  [vura] route re-scan failed: ${err instanceof Error ? err.message : String(err)}`);
           }
         } while (revision !== sourceRevision);
       };
       const rescanOnChange = (file: string) => {
-        if (!isInside(resolve(srcDir), resolve(file))) return;
+        if (!sourceRoots.some(dir => isInside(dir, resolve(file)))) return;
         sourceRevision++;
         browserBundleCache.clear();
         if (!rebuild) {
@@ -338,6 +369,22 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
       server.watcher.on('add', rescanOnChange);
       server.watcher.on('unlink', rescanOnChange);
 
+      function withoutBase(pathname: string): string {
+        const base = server.config.base;
+        return base !== '/' && pathname.startsWith(base) ? '/' + pathname.slice(base.length) : pathname;
+      }
+
+      function parseReqUrl(req: IncomingMessage, res: ServerResponse): URL | null {
+        const parsed = parseIncomingUrl(req.url, req.headers.host, req.method);
+        if (!parsed) {
+          res.statusCode = 400;
+          res.setHeader('Content-Type', 'application/json');
+          res.setHeader('Cache-Control', 'private, no-store');
+          res.end(JSON.stringify({ error: 'Bad Request' }));
+        }
+        return parsed;
+      }
+
       // Vite's default source server can serve private modules directly,
       // bypassing the browser bundle's action stubs. This HTTP-only boundary
       // blocks normal, ?raw, encoded and /@fs URLs; ssrLoadModule still loads
@@ -346,7 +393,10 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
         // Requests arriving during an edit observe one fully committed source
         // generation, including action deletions and shared dependency edits.
         if (rebuild) await rebuild;
-        let pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+        const parsed = parseReqUrl(req, res);
+        if (!parsed) return;
+        const requestPath = parsed.pathname;
+        let pathname = requestPath;
         try {
           // Nested escaping must never turn a private-source path into a
           // fallback to Vite's less restrictive URL decoding.
@@ -360,29 +410,38 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           res.end('Invalid source path');
           return;
         }
-        const base = server.config.base;
-        if (base !== '/' && pathname.startsWith(base)) pathname = '/' + pathname.slice(base.length);
+        pathname = withoutBase(pathname);
         const source = pathname.startsWith('/@fs/')
           ? pathname.slice('/@fs'.length)
           : resolve(projectRoot, '.' + pathname);
         const candidates = [realPath(source)];
         // Vite serves publicDir files at / rather than /public/. A public
         // symlink must not offer a second route to private server source.
+        let publicPath: string | undefined;
         if (!pathname.startsWith('/@fs/') && server.config.publicDir) {
-          candidates.push(realPath(resolve(server.config.publicDir, '.' + pathname)));
+          const publicName = decodeURIComponent(withoutBase(requestPath));
+          publicPath = realPath(resolve(server.config.publicDir, '.' + publicName));
+          candidates.push(publicPath);
+          if (publicName !== pathname) candidates.push(realPath(resolve(server.config.publicDir, '.' + pathname)));
         }
-        const privateDirectories = ['actions', 'api'].map(dir => realPath(join(srcDir, dir)));
+        const privateDirectories = privateRoots.map(realPath);
         const privateFiles = [manifest.middleware, findGlobalHooksFile(projectRoot), ...(manifest.actions ?? []).map(action => action.filePath), ...manifest.api.map(route => route.filePath)]
           .filter((file): file is string => typeof file === 'string')
           .map(file => realPath(resolve(projectRoot, file)));
-        if (candidates.some(candidate => privateDirectories.some(dir => isInside(dir, candidate)) || privateFiles.includes(candidate) ||
-          /^middleware\.(?:tsx?|jsx?|mts|mjs)$/.test(relative(realPath(srcDir), candidate))) ||
-          ['actions', 'api'].some(dir => isInside(resolve(srcDir, dir), resolve(source)))) {
-          res.statusCode = 403;
-          res.setHeader('Cache-Control', 'private, no-store');
-          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-          res.end('Server-only source');
-          return;
+        const privateCandidates = candidates.filter(candidate =>
+          privateDirectories.some(dir => isInside(dir, candidate)) || privateFiles.includes(candidate) ||
+          /^middleware\.(?:tsx?|jsx?|mts|mjs)$/.test(relative(realPath(srcDir), candidate)));
+        if (privateCandidates.length > 0 ||
+          privateRoots.some(dir => isInside(dir, resolve(source)))) {
+          const matched = apiForPath(requestPath);
+          // A public asset or API handler can share the API directory's URL.
+          // Handle it here so a miss never falls through to Vite's source server.
+          const publicRead = (req.method === 'GET' || req.method === 'HEAD') && publicPath && isFile(publicPath);
+          if ((matched || publicRead) && !pathname.startsWith('/@fs/') && isInside(apiRoot, source) &&
+              [source, ...privateCandidates].every(path => !privateFiles.includes(path) && isDirectoryOrMissing(path))) {
+            return runProjectMiddleware(req, res, () => servePublicOrApi(matched, req, res, parsed));
+          }
+          return denySource(res);
         }
         next();
       });
@@ -403,7 +462,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
         // has websocket hot routes that would silently not work.
         if (hasHotWsRoutes()) {
           console.warn(
-            '  [then] Hot routes export websocket() but the "ws" package is not installed. ' +
+            '  [vura] Hot routes export websocket() but the "ws" package is not installed. ' +
             'Install it with: pnpm add ws (or npm install ws). WebSocket upgrades are disabled in dev.',
           );
         }
@@ -444,12 +503,17 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
       // Middleware runs before Vura routes and Vite's static serving. Build a
       // headers-only Request: converting/reading a POST body here would consume
       // the stream before Celsian's API/action handler gets it.
-      server.middlewares.use(async (req, res, next) => {
+      async function runProjectMiddleware(
+        req: IncomingMessage,
+        res: ServerResponse,
+        next: () => void | Promise<void>,
+      ) {
         try {
           if (!manifest.middleware) return next();
           const mod = await server.ssrLoadModule(`/${manifest.middleware}`);
           const runner = createMiddlewareRunner(mod as MiddlewareModule);
-          const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+          const url = parseReqUrl(req, res);
+          if (!url) return;
           const headers = new Headers();
           for (const [name, value] of Object.entries(req.headers)) {
             if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
@@ -461,9 +525,9 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           }
           // Apply to the Node response, not a Celsian fast-response snapshot.
           for (const [name, value] of outcome.headers ?? []) {
-            if (!res.hasHeader(name)) res.setHeader(name, value);
+            if (!res.hasHeader(name) || isSecurityHeader(securityHeaders, name)) res.setHeader(name, value);
           }
-          next();
+          return next();
         } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method: req.method ?? 'GET', path: req.url ?? '/' }, logger);
@@ -475,15 +539,17 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
             res.end('Middleware failed');
           }
         }
-      });
+      }
+      server.middlewares.use(runProjectMiddleware);
 
       // ─── Task management middleware ───
       server.middlewares.use(async (req, res, next) => {
-        const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+        const url = parseReqUrl(req, res);
+        if (!url) return;
 
         const method = (req.method ?? 'GET').toUpperCase();
 
-        if (!url.pathname.startsWith('/__tasks')) {
+        if (url.pathname !== '/__tasks' && !url.pathname.startsWith('/__tasks/')) {
           return next();
         }
 
@@ -511,9 +577,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
 
         if (url.pathname.startsWith('/__tasks/') && method === 'POST') {
           const taskName = url.pathname.slice('/__tasks/'.length);
-          const taskRoute = taskRoutes.find(r =>
-            r.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.') === taskName
-          );
+          const taskRoute = taskRoutes.find(r => taskNameFromPattern(r.urlPattern) === taskName);
           if (!taskRoute) {
             res.statusCode = 404;
             res.setHeader('Content-Type', 'application/json');
@@ -532,26 +596,27 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
               return;
             }
 
-            const body = await parseNodeBody(req);
-            // Accept both `{ input: ... }` (legacy admin convention + the
-            // platform's `{ taskId, input, attempt }` wrapper) and a raw payload
-            // posted directly as the body (enqueue()'s local fallback).
-            const input = body && typeof body === 'object' && 'input' in body
-              ? (body as { input?: unknown }).input
-              : body;
-            // Platform cron/synthetic dispatches (X-Vura-Cron: true) skip input
-            // validation, mirroring the standalone server + in-process cron.
-            const isCronDispatch = String(req.headers['x-vura-cron'] ?? '').toLowerCase() === 'true';
+            const dispatch = readTaskDispatch(await parseNodeBody(req), req.headers);
+            // What the Node server hands the runner: the platform wrapper's runId
+            // and persisted steps for replay, and an in-process child dispatcher
+            // for step.waitForTask when no durable platform is present.
+            const localChildDispatch = createLocalChildDispatch(async (childName) => {
+              const childRoute = taskRoutes.find(r => taskNameFromPattern(r.urlPattern) === childName);
+              return childRoute && { config: childRoute.config, module: await server.ssrLoadModule(`/${childRoute.filePath}`) };
+            });
 
             const runResult = await runTaskOnce({
               name: taskName,
-              config: {
-                retries: typeof taskRoute.config.retries === 'number' ? taskRoute.config.retries : 0,
-                timeout: typeof taskRoute.config.timeout === 'number' ? taskRoute.config.timeout : 30_000,
-              },
+              config: taskRunConfig(taskRoute.config),
               handler: handlerFn as (ctx: { attempt: number; input: unknown }) => unknown,
-              inputSchema: isCronDispatch ? undefined : mod.input,
-            }, { input });
+              inputSchema: dispatch.cron ? undefined : mod.input,
+            }, {
+              input: dispatch.input,
+              runId: dispatch.runId,
+              steps: dispatch.steps,
+              hasPlatform: dispatch.platform ? true : undefined,
+              localChildDispatch,
+            });
 
             if (runResult.validationError) {
               res.statusCode = runResult.validationError.statusCode;
@@ -565,10 +630,10 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/json');
             res.end(JSON.stringify({ ...envelope, status: runResult.status, ...(runResult.error !== undefined ? { error: runResult.error } : {}) }));
-          } catch (err: any) {
+          } catch (err) {
             res.statusCode = 500;
             res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ error: err.message }));
+            res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
           }
           return;
         }
@@ -577,33 +642,25 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
       });
 
       // ─── API route middleware (served by CelsianApp.handle) ───
-      server.middlewares.use(async (req, res, next) => {
-        const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+      function denySource(res: ServerResponse) {
+        res.statusCode = 403;
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('Server-only source');
+      }
 
-        // Only handle /api/* routes (and /__vura/revalidate which createApiApp registers)
-        if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/__vura/')) {
-          return next();
-        }
-
-        if (!apiApp) return next();
-
-        // Route-existence pre-check (method-agnostic): if no manifest API route
-        // pattern matches this pathname, skip celsian entirely and let next()
-        // handle it. This avoids an unnecessary handle() call AND correctly
-        // distinguishes "no route" (next()) from a route handler intentionally
-        // returning 404 (pass the response through regardless of status).
-        const isActionEndpoint = url.pathname === ACTION_ENDPOINT && (manifest.actions?.length ?? 0) > 0;
-        if (!isActionEndpoint && !matchApiPath(compiledApiRoutes, url.pathname)) {
-          return next();
-        }
-
+      async function servePublicOrApi(app: CelsianApp | null, req: IncomingMessage, res: ServerResponse, url: URL) {
         try {
+          if (server.config.publicDir && await serveStaticIfFound(
+            [server.config.publicDir], withoutBase(url.pathname), req.method ?? 'GET', res, 0, !!manifest.middleware,
+            undefined, { requestHeaders: req.headers, publicPrecompression: false },
+          )) return;
+          if (!app) return denySource(res);
           const webReq = nodeToWebRequest(req, url);
-          const webRes = await apiApp.handle(webReq);
-          // A matched route's response is always delivered — including intentional
-          // 404s from the handler. The pre-check above guarantees the route exists.
+          const webRes = await app.handle(webReq);
+          // Once a route matches, its response is final, including 404 and 405.
           await writeWebResponse(res, webRes);
-        } catch (err: any) {
+        } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method: req.method ?? 'GET', path: url.pathname }, logger);
           if (!res.writableEnded) {
@@ -612,13 +669,22 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
             res.end(JSON.stringify({ error: error.message }));
           }
         }
+      }
+      server.middlewares.use((req, res, next) => {
+        const url = parseReqUrl(req, res);
+        if (!url) return;
+        const isAction = url.pathname === ACTION_ENDPOINT && (manifest.actions?.length ?? 0) > 0;
+        const matched = isAction ? apiApp : apiForPath(url.pathname);
+        if (!matched) return next();
+        return servePublicOrApi(matched, req, res, url);
       });
 
       // ─── Browser page bundle middleware (client/hybrid) ───
       // Serves the on-demand esbuild bundles at /_then/pages/*.js, mirroring the
       // production /_then/pages/*.js layout emitted by `vura build`.
       server.middlewares.use(async (req, res, next) => {
-        const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+        const url = parseReqUrl(req, res);
+        if (!url) return;
         const method = (req.method ?? 'GET').toUpperCase();
         if (method !== 'GET') return next();
         if (!url.pathname.startsWith('/_then/pages/') || !url.pathname.endsWith('.js')) {
@@ -634,7 +700,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
           res.setHeader('Cache-Control', 'no-store');
           res.end(code);
-        } catch (err: any) {
+        } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method: 'GET', path: url.pathname }, logger);
           if (!res.writableEnded) {
@@ -652,7 +718,8 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
       //   - static/server/hybrid — SSR the component fresh per request; hybrid
       //     also loads its browser bundle so hydrate() runs against the SSR'd DOM.
       server.middlewares.use(async (req, res, next) => {
-        const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+        const url = parseReqUrl(req, res);
+        if (!url) return;
         const method = (req.method ?? 'GET').toUpperCase();
 
         if (method !== 'GET' && method !== 'HEAD') return next();
@@ -663,7 +730,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
         if (server.config.publicDir) {
           try {
             const file = resolve(server.config.publicDir, '.' + decodeURIComponent(url.pathname));
-            if (isInside(server.config.publicDir, file) && statSync(file).isFile()) return next();
+            if (isInside(realPath(server.config.publicDir), realPath(file)) && isFile(file)) return next();
           } catch { /* Missing files remain routable. */ }
         }
         // Authored pages may contain dots, including catch-all parameters.
@@ -680,15 +747,22 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           // Client pages render entirely in the browser: serve the shell +
           // bundle. SSR'ing them here would call hooks (useSignal, useState)
           // outside a component context and 500.
+          // Its layouts' loaders run as `vura build` runs them.
           if (pageMode === 'client') {
-            const html = wrapDocument('<div id="loading">Loading...</div>', {
-              title: pageConfig.title ?? 'Vura App',
+            const layoutModules = await Promise.all(
+              (matched.page.layouts ?? []).map((layoutPath) =>
+                layoutExportsLoader(projectRoot, layoutPath) ? server.ssrLoadModule(`/${layoutPath}`) : undefined,
+              ),
+            );
+            const html = wrapDocument(CLIENT_PAGE_SHELL, {
+              title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
               meta: pageConfig.meta ?? [],
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(matched.page)],
               head: pageConfig.head ?? '',
               lang: pageConfig.lang,
               dir: pageConfig.dir,
+              bodyEnd: await clientLayoutPayload(matched.page, layoutModules),
             });
             res.statusCode = 200;
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -718,14 +792,9 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
             module: { ...mod, default: Component },
             layoutModules,
           };
-          const query: Record<string, string | string[]> = Object.create(null);
-          for (const key of new Set(url.searchParams.keys())) {
-            const values = url.searchParams.getAll(key);
-            query[key] = values.length > 1 ? values : values[0]!;
-          }
           const routeMatch = {
             path: url.pathname,
-            query,
+            query: queryFromUrl(url),
             config: { mode: 'server' as const },
             route: { path: url.pathname, page: { mode: 'server' as const }, vura: runtimePage },
             params: matched.params,
@@ -744,14 +813,14 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
           res.setHeader('Cache-Control', 'private, no-store');
           for (const [name, value] of Object.entries(result.headers ?? {})) res.setHeader(name, value);
           res.end(method === 'HEAD' ? undefined : result.html);
-        } catch (err: any) {
+        } catch (err) {
           const error = err instanceof Error ? err : new Error(String(err));
           reportError(error, { method: 'GET', path: url.pathname }, logger);
           if (!res.writableEnded) {
             res.statusCode = 500;
-            res.setHeader('Content-Type', 'text/html');
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
             res.setHeader('Cache-Control', 'private, no-store');
-            res.end(method === 'HEAD' ? undefined : `<h1>500 — Server Error</h1><pre>${escapeHtml(String(err.message))}</pre>`);
+            res.end(method === 'HEAD' ? undefined : formatDevErrorHtml(error));
           }
         }
       });
@@ -759,10 +828,7 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
   };
 }
 
-// All rendering, matching, parsing, and escaping utilities are now imported
-// from @celsian/vura-core — no local copies needed. See:
-//   wrapDocument, escapeHtml — from static-render.ts; render callbacks — from runtime/pages.ts
-//   coreMatchPageRoute (matchPageRoute) — from match.ts
-//   createApiApp, nodeToWebRequest, writeWebResponse — A1.3 celsian API path
+/** @deprecated Use `vuraPlugin`, the same function. */
+export const thenPlugin = vuraPlugin;
 
-export default thenPlugin;
+export default vuraPlugin;

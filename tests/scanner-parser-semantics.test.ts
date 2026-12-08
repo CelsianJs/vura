@@ -51,6 +51,6 @@ it('retains generated module basename edge trimming and interior underscores', (
     ['___x____y___.ts', 'x____y.js'], ['___.ts', '.js'], ['hello.ts', 'hello.js'],
   ]) {
     const entry = generateWorkerEntry([{ filePath, urlPattern: '/api/test', methods: ['GET'], kind: 'serverless', config: {} }], '/', '/');
-    expect(entry).toContain(`from './routes/${basename}'`);
+    expect(entry).toContain(`from "./routes/${basename}"`);
   }
 });

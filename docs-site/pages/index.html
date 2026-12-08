@@ -30,7 +30,7 @@ export async function POST(req, reply) {
     <div>
       <span class="code-label">Same project. Now it's a websocket server.</span>
       <pre><code>// src/api/live/room.ts
-export const kind = 'hot';   // ← the line
+export const route = { compute: { class: 'dedicated' } };   // ← the line
 
 const clients = new Set();
 export function websocket(peer, req) {
@@ -57,8 +57,8 @@ export function websocket(peer, req) {
     <li><a href="/ladder/0-create/"><strong>Create</strong> — <code>npm create vura@latest</code>, a running app</a></li>
     <li><a href="/ladder/1-static/"><strong>Static page</strong> — <code>page = { mode: 'static' }</code>, zero JS shipped</a></li>
     <li><a href="/ladder/2-cache/"><strong>Server + cache</strong> — <code>mode: 'server', revalidate: 60, tags: ['posts']</code>, then <code>revalidateTag('posts')</code> for tag invalidation; CDN purge requires a configured adapter</a></li>
-    <li><a href="/ladder/3-api/"><strong>API route</strong> — drop a handler in <code>src/api/</code>, serverless by default, typed client call</a></li>
-    <li><a href="/ladder/4-hot/"><strong>Hot route</strong> — <code>export const kind = 'hot'</code>: websockets, state, no timeout</a></li>
+    <li><a href="/ladder/3-api/"><strong>API route</strong> — drop a handler in <code>src/api/</code>, Function compute by default, typed client call</a></li>
+    <li><a href="/ladder/4-hot/"><strong>Hot route</strong> — <code>compute: { class: 'dedicated' }</code>: websockets, state, no timeout</a></li>
     <li><a href="/ladder/5-tasks/"><strong>Task</strong> — <code>route = { kind: 'task' }, schedule: '0 3 * * *'</code>: off the request path, retried</a></li>
     <li><a href="/ladder/6-deploy/"><strong>Deploy</strong> — <code>vura deploy</code> (platform) or <code>vura build</code> + a recipe (self-host)</a></li>
   </ol>
@@ -86,6 +86,59 @@ export function websocket(peer, req) {
     are in-process there; restart-durable task execution currently requires the
     managed broker. <a href="/self-host/">See target capabilities →</a></p>
   </div>
+</section>
+
+<section class="build-bench">
+  <h2>Measured build speed</h2>
+  <p>
+    <code>vura build</code> batches esbuild passes, precompresses static assets
+    with bounded Brotli/gzip concurrency, and caches unchanged build stages
+    under <code>.vura/cache/build</code> while always re-rendering dynamic
+    build-time HTML fresh.
+  </p>
+  <div class="table-scroll" role="region" aria-label="Scrollable table" tabindex="0"><table class="bench-table">
+      <thead>
+        <tr>
+          <th>Matrix cell</th>
+          <th>Workload</th>
+          <th>Cold build</th>
+          <th>Warm build</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>small-static</code></td>
+          <td>1 static page, 100 KB asset</td>
+          <td>204 ms</td>
+          <td>136 ms</td>
+        </tr>
+        <tr>
+          <td><code>small-hybrid</code></td>
+          <td>4 pages (all modes), 4 API/task routes</td>
+          <td>279 ms</td>
+          <td>145 ms</td>
+        </tr>
+        <tr>
+          <td><code>medium-hybrid</code></td>
+          <td>10 pages, 20 API/task routes, WS, 5 MB asset</td>
+          <td>314 ms</td>
+          <td>156 ms</td>
+        </tr>
+        <tr>
+          <td><code>large-hybrid</code></td>
+          <td>50 pages, 100 API/task routes, WS/SSE, 50 MB asset</td>
+          <td>460 ms</td>
+          <td>206 ms</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="bench-footnote">
+    Measured 2026-12-08 on Linux x64 (AMD Ryzen AI Max+ 395, Node v22.23.5)
+    against commit <code>a1f001e</code>. Warm times are median of 3 consecutive
+    runs with <code>.vura/cache/build</code> populated. Reproduce with
+    <code>node benchmarks/build-matrix/run.mjs --cells small-static,small-hybrid,medium-hybrid,large-hybrid --json</code>.
+  </p>
 </section>
 
 <section class="license-commitment">

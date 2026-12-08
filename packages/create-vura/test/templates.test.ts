@@ -1,6 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { getFiles } from '../src/index.js';
 import { buildManifest } from '../../core/src/manifest.js';
@@ -38,6 +40,9 @@ const vuraVersion = JSON.parse(
 const rootWhatFramework = JSON.parse(
   readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'),
 ).dependencies['what-framework'] as string;
+const rootTypeScript = JSON.parse(
+  readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'),
+).devDependencies.typescript as string;
 
 describe('create-vura templates', () => {
   it('pins generated dependencies instead of mixing latest ranges', () => {
@@ -51,6 +56,15 @@ describe('create-vura templates', () => {
       '@celsian/vura-adapter-vura': vuraVersion,
     });
     expect(JSON.stringify(packageJson.dependencies)).not.toContain('latest');
+  });
+
+  it('ships TypeScript and the Node types with a typecheck script', () => {
+    // Docs samples read `process.env`, which needs @types/node, and an agent
+    // in a new app needs one command that reports type errors.
+    const packageJson = JSON.parse(getFiles('demo-app')['package.json']);
+
+    expect(packageJson.devDependencies).toEqual({ '@types/node': '^22.0.0', typescript: rootTypeScript });
+    expect(packageJson.scripts.typecheck).toBe('tsc --noEmit');
   });
 
   it('scaffolds the same what-framework range the repo itself builds against', () => {
@@ -131,6 +145,12 @@ describe('create-vura templates', () => {
     expect(starterText).not.toContain('celsian.dev');
   });
 
+  it('imports defineConfig from the config subpath, so vura build does not load the server runtime', () => {
+    const config = getFiles('demo-app')['vura.config.js'];
+    expect(config).toContain("import { defineConfig } from '@celsian/vura-core/config';");
+    expect(config).not.toContain("from '@celsian/vura-core';");
+  });
+
   it('includes the hot-route chat example with --hot', () => {
     expect(getFiles('demo-app')).not.toHaveProperty('src/api/chat.ts');
     const files = getFiles('demo-app', { hot: true });
@@ -208,15 +228,35 @@ describe('create-vura templates', () => {
     expect(cleanupTs).toContain('vura tasks run cleanup');
   });
 
-  it('scaffold template files build without TypeScript errors', () => {
-    // Structural check: all template files with .ts/.tsx extension are present
-    // and contain parseable content (not empty, not placeholder-only).
+  it('typechecks with its own tsconfig against the workspace packages', () => {
+    // `npm run typecheck` on the full scaffold (--hot --tasks), plus a file
+    // that reads `process.env` the way the auth docs do. Only what the
+    // generated package.json declares is linked, so a missing @types/node or
+    // typescript fails here as it would in an installed app.
+    const root = mkdtempSync(join(tmpdir(), 'create-vura-tsc-'));
+    scaffoldRoots.push(root);
     const files = getFiles('demo-app', { hot: true, tasks: true });
-    const tsFiles = Object.entries(files).filter(([k]) => k.endsWith('.ts') || k.endsWith('.tsx'));
-
-    for (const [path, content] of tsFiles) {
-      expect(content.length, `${path} should have content`).toBeGreaterThan(0);
-      expect(content, `${path} should not be a bare placeholder`).not.toMatch(/^TODO$/m);
+    for (const [file, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), content);
     }
-  });
+    writeFileSync(join(root, 'src', 'session-secret.ts'), "export const secret: string = process.env.SESSION_SECRET ?? 'dev-only';\n");
+    const { dependencies, devDependencies, scripts } = JSON.parse(files['package.json']);
+    const repoNodeModules = new URL('../../../node_modules/', import.meta.url);
+    const linked: Record<string, URL> = {
+      'what-framework': new URL('what-framework', repoNodeModules),
+      '@celsian/vura-core': new URL('../../core', import.meta.url),
+      ...Object.fromEntries(Object.keys(devDependencies ?? {}).map((name) => [name, new URL(name, repoNodeModules)])),
+    };
+    for (const [name, target] of Object.entries(linked)) {
+      if (!(name in dependencies) && !(name in (devDependencies ?? {}))) continue;
+      mkdirSync(dirname(join(root, 'node_modules', name)), { recursive: true });
+      symlinkSync(fileURLToPath(target), join(root, 'node_modules', name), 'junction');
+    }
+    expect(scripts.typecheck).toBe('tsc --noEmit');
+    const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+    const result = spawnSync(process.execPath, [tsc, '--noEmit', '-p', root], { encoding: 'utf8' });
+    expect(result.stdout + result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  }, 60_000);
 });

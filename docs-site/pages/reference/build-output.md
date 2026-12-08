@@ -4,6 +4,18 @@
 `vura build` writes everything into `dist/`. This page describes what ends up
 where, and the one property of it that changes how you write code.
 
+Each CLI build prepares its artifacts in a staging directory. After the build
+and adapter finish, the CLI moves the previous `dist/` to a backup and renames
+the staged output into place. Readers can briefly see no `dist/` between the
+two renames. Start production processes from the completed build output.
+
+A failure before publication leaves the previous output in place. If the final
+rename fails, the CLI attempts to restore the backup. If that also fails or
+publication is interrupted, check `.vura-build-lock/`. After confirming no
+publisher is running, restore `.vura-build-lock/dist` to `dist/` if `dist/` is
+missing and the backup exists. Remove the lock directory once the desired
+output is in place, then retry the build.
+
 ```
 dist/
   server/
@@ -17,12 +29,53 @@ dist/
     index.html          prerendered static and hybrid pages
     <route>/index.html
     _then/pages/*.js    browser bundles for client and hybrid pages, content-hashed
+    _then/pages/_chunks/*.js  code those bundles share (only with build.splitting)
+  public/**             authored downloads and other public assets
+  precompressed-public/**  generated encodings of public assets for the Node server
   functions/**          per-route bundles for serverless targets
   package.json          { "type": "module" } + pinned runtime dependencies
 ```
 
 Run the server with `node dist/server/entry.js`; that is what a Dockerfile's
 `CMD` points at too. `dist/static/` is what a CDN serves.
+
+Each client or hybrid page gets one self-contained browser bundle, named after
+its content so it can be cached forever; the built-in server sends it as
+`immutable`.
+
+With `build.splitting: true`, a module that more than one page's entry imports
+goes into a shared chunk under `_then/pages/_chunks/`, and each page's HTML
+preloads the chunks its entry needs (`<link rel="modulepreload">`). A visit then
+downloads fewer bytes in total, since What Framework arrives once for the whole
+site, but the first page makes one request per chunk instead of one. Turn it
+on when your server or CDN speaks HTTP/2 or HTTP/3; the built-in Node server
+speaks HTTP/1.1.
+
+---
+
+## Incremental build cache and parallel precompression
+
+`vura build` keeps a content-addressed build cache under `.vura/cache/build` so
+warm rebuilds skip unchanged esbuild stages and compression work:
+
+- **Content-addressed stage cache:** each build stage is keyed by a SHA-256 hash
+  of its actual esbuild metafile inputs (project source files hashed by content,
+  `node_modules` inputs fingerprinted by size/mtime/inode stat metadata),
+  combined with `package.json`, `vura.config.*`, Node/esbuild/What versions, and
+  core build-module signatures.
+- **Reflink restores and overlapped writes:** unchanged stage outputs restore
+  with copy-on-write reflinks (`COPYFILE_FICLONE`) when the filesystem supports
+  them. Background cache writes overlap with subsequent build phases and flush
+  before atomic `dist/` publication.
+- **Fresh build-time rendering:** static and hybrid page HTML rendering always
+  executes fresh so dynamic build-time loaders stay current.
+- **Parallel precompression:** compressible assets of 1 KiB or larger are
+  precompressed to `.br` (Brotli quality 9 with adaptive `BROTLI_PARAM_LGWIN`
+  capped at 16 / 64 KiB to keep encoder memory bounded) and `.gz` (level 9),
+  cached by source content hash. Up to 16 workers restore cached variants in
+  parallel while a 4-slot semaphore caps concurrent native encoders.
+- **Bypass the cache:** set `VURA_NO_CACHE=1` to force a cold build without
+  reading or writing `.vura/cache/build`.
 
 ---
 
@@ -143,7 +196,7 @@ The one that carries dependencies is **`dist/package.json`**:
 ```json
 {
   "type": "module",
-  "dependencies": { "what-framework": "0.13.3" }
+  "dependencies": { "what-framework": "0.15.0" }
 }
 ```
 

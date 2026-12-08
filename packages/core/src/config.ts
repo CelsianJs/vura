@@ -6,7 +6,7 @@
 
 import type { RouteKind, PageMode } from './manifest.js';
 
-export interface ThenAdapter {
+export interface VuraAdapter {
   name: string;
   /** Generate deployment artifacts from the build output */
   buildEnd(ctx: AdapterBuildContext): Promise<void>;
@@ -21,11 +21,16 @@ export interface AdapterBuildContext {
   manifest: import('./manifest.js').RouteManifest;
   /** Project root */
   projectRoot: string;
-  /** Output directory */
+  /** Directory for generated artifacts. The CLI moves it to dist after a successful build. */
   outDir: string;
+  /** vura.config `security`, for the adapter's generated handlers. */
+  security?: import('./security-headers.js').SecurityConfig;
 }
 
-export interface ThenConfig {
+/** @deprecated Use `VuraAdapter`, the same type. */
+export type ThenAdapter = VuraAdapter;
+
+export interface VuraConfig {
   /** Project root directory (auto-detected) */
   root?: string;
 
@@ -43,16 +48,105 @@ export interface ThenConfig {
     dir?: string;
     /** Default deployment kind for API routes (default: serverless) */
     defaultKind?: RouteKind;
+    /**
+     * Largest request body, in bytes, that API routes accept on the Node
+     * server and in `vura dev` (default: Celsian's 1 MiB). A larger body gets
+     * a 413. `0` turns the limit off.
+     */
+    bodyLimit?: number;
+  };
+
+  /**
+   * Response security headers. Every response gets
+   * `X-Content-Type-Options: nosniff`, `Referrer-Policy:
+   * strict-origin-when-cross-origin` and `X-Frame-Options: SAMEORIGIN` unless
+   * the app sets that header itself. `{ headers: false }` turns them all off;
+   * `{ headers: { 'x-frame-options': 'DENY', 'referrer-policy': false } }`
+   * changes or removes single ones, and can add others such as
+   * `Strict-Transport-Security`.
+   */
+  security?: import('./security-headers.js').SecurityConfig;
+
+  /** Static file serving on the built-in Node server */
+  static?: {
+    /**
+     * Cache-Control for unhashed files from `public/` (default
+     * `public, max-age=0, must-revalidate`, so an edited file is picked up
+     * after a redeploy; ETag and Last-Modified make the revalidation a 304).
+     * Content-hashed `/_then/` bundles are always `immutable`.
+     */
+    publicCacheControl?: string;
   };
 
   /** Deployment adapter */
-  adapter?: ThenAdapter;
+  adapter?: VuraAdapter;
 
   /** Vite config overrides */
   vite?: Record<string, unknown>;
 
   /** ISR / on-demand revalidation cache configuration */
   cache?: import('./runtime/cache.js').VuraCacheConfig;
+
+  /** `vura build` output options */
+  build?: {
+    /** Minify browser bundles (default: true). `vura dev` never minifies. */
+    minify?: boolean;
+    /**
+     * Move modules that several pages' browser bundles share, What Framework
+     * among them, into content-hashed chunks that each page preloads
+     * (default: false, one self-contained bundle per client or hybrid page).
+     * Fewer bytes across a visit, more requests on the first page, so it pays
+     * off behind HTTP/2. `vura dev` never splits.
+     */
+    splitting?: boolean;
+    /**
+     * Write brotli and gzip copies of compressible static assets for the
+     * built-in Node server to send (default: true). Ignored with an adapter.
+     */
+    precompress?: boolean;
+  };
+}
+
+/** @deprecated Use `VuraConfig`, the same type. */
+export type ThenConfig = VuraConfig;
+
+/**
+ * Check a request body limit: a whole number of bytes, 0 or more. Returns it
+ * unchanged, or undefined when unset; throws naming `name` otherwise.
+ */
+export function checkBodyLimit(value: unknown, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(
+      `[vura] ${name} must be a whole number of bytes, 0 or more (0 turns the limit off); got ${typeof value === 'string' ? JSON.stringify(value) : String(value)}.`,
+    );
+  }
+  return value;
+}
+
+export function checkCacheMaxEntries(value: unknown, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`[vura] ${name} must be a whole number of entries, 0 or more (0 disables storage).`);
+  }
+  return value;
+}
+
+/** Default `static.publicCacheControl`: browsers revalidate, and get a 304. */
+export const DEFAULT_PUBLIC_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
+
+/**
+ * Check `static.publicCacheControl`: a non-empty single-line Cache-Control
+ * value. Returns it unchanged, or undefined when unset; throws naming `name`.
+ */
+export function checkPublicCacheControl(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim() === '' || /[\r\n\0]/.test(value)) {
+    throw new Error(
+      `[vura] ${name} must be a non-empty single-line Cache-Control value such as 'public, max-age=3600'; got ${typeof value === 'string' ? JSON.stringify(value) : String(value)}.`,
+    );
+  }
+  return value;
 }
 
 /**
@@ -70,6 +164,6 @@ export interface ThenConfig {
  * });
  * ```
  */
-export function defineConfig(config: ThenConfig): ThenConfig {
+export function defineConfig(config: VuraConfig): VuraConfig {
   return config;
 }

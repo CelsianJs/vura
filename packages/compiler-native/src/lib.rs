@@ -3,8 +3,8 @@
 //! Provides AST-based route scanning, JSX transformation, and native file watching.
 //! Exposed to Node.js via napi-rs.
 
-mod scanner;
 mod jsx;
+mod scanner;
 mod watcher;
 
 use napi::bindgen_prelude::*;

@@ -14,11 +14,11 @@ import type {
 } from '../src/hooks.js';
 import { createLogger } from '../src/logger.js';
 import { HttpError } from '../src/errors.js';
-import type { ThenRequest, ThenReply } from '../src/handler.js';
+import type { VuraRequest, VuraReply } from '../src/handler.js';
 
 // ─── Test Helpers ───
 
-function createRequest(overrides: Partial<ThenRequest> = {}): ThenRequest {
+function createRequest(overrides: Partial<VuraRequest> = {}): VuraRequest {
   return {
     method: 'GET',
     url: '/api/test',
@@ -30,9 +30,9 @@ function createRequest(overrides: Partial<ThenRequest> = {}): ThenRequest {
   };
 }
 
-function createReply(): ThenReply & { _status: number; _data: unknown } {
+function createReply(): VuraReply & { _status: number; _data: unknown } {
   const state = { _status: 200, _data: null as unknown };
-  const reply: ThenReply & typeof state = {
+  const reply: VuraReply & typeof state = {
     ...state,
     status(code: number) { state._status = code; reply._status = code; return reply; },
     header(_name: string, _value: string) { return reply; },
@@ -172,7 +172,7 @@ describe('HookRegistry', () => {
 
       await registry.runOnError(error, req, reply);
 
-      expect(capturedError).toHaveBeenCalledWith('Something broke', '/api/fail');
+      expect(capturedError.mock.calls).toEqual([['Something broke', '/api/fail']]);
     });
 
     it('marks error as handled when hook runs', async () => {
@@ -261,11 +261,11 @@ describe('HookRegistry', () => {
         hadError: false,
       });
 
-      expect(captured).toHaveBeenCalledWith({
+      expect(captured.mock.calls).toEqual([[{
         statusCode: 200,
         durationMs: 42.5,
         hadError: false,
-      });
+      }]]);
     });
 
     it('catches and logs errors in response hooks', async () => {
@@ -427,7 +427,7 @@ describe('executeWithHooks', () => {
     const reply = createReply();
 
     await executeWithHooks(registry, req, reply, handler);
-    expect(responseCalled).toHaveBeenCalledWith(true);
+    expect(responseCalled.mock.calls).toEqual([[true]]);
   });
 
   it('includes route-level hooks', async () => {
@@ -454,14 +454,18 @@ describe('executeWithHooks', () => {
       capturedDuration = info.durationMs;
     });
 
-    const handler = async () => {
-      await new Promise(resolve => setTimeout(resolve, 50));
-    };
+    // The clock reads 1000 when the request starts and 1050.256 when the
+    // handler is done: the hook gets the difference, to two decimals.
+    const now = vi.spyOn(performance, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1050.256);
     const req = createRequest();
     const reply = createReply();
 
-    await executeWithHooks(registry, req, reply, handler);
-    expect(capturedDuration).toBeGreaterThanOrEqual(40); // allow some jitter
+    try {
+      await executeWithHooks(registry, req, reply, () => ({ ok: true }));
+    } finally {
+      now.mockRestore();
+    }
+    expect(capturedDuration).toBe(50.26);
   });
 
   it('returns statusCode 500 when error is unhandled', async () => {

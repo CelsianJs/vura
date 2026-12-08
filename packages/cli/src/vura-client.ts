@@ -63,12 +63,24 @@ export async function writeCredentials(creds: VuraCredentials): Promise<void> {
   await chmod(path, 0o600);
 }
 
+/** Where a resolved token came from, named the way the user set it. */
+export type TokenSource = '--token' | 'VURA_TOKEN' | '~/.vura/credentials';
+
 /** Resolve the auth token: --token flag > VURA_TOKEN env > ~/.vura/credentials. */
-export async function resolveToken(flag?: string): Promise<string | null> {
-  if (flag) return flag;
-  if (process.env.VURA_TOKEN) return process.env.VURA_TOKEN;
+export async function resolveToken(flag?: string): Promise<{ token: string; source: TokenSource } | null> {
+  if (flag) return { token: flag, source: '--token' };
+  if (process.env.VURA_TOKEN) return { token: process.env.VURA_TOKEN, source: 'VURA_TOKEN' };
   const creds = await readCredentials();
-  return creds?.token ?? null;
+  return creds ? { token: creds.token, source: '~/.vura/credentials' } : null;
+}
+
+/**
+ * Say on stderr which credential a platform command is about to send, and
+ * where. A token picked up from the environment or an old login is otherwise
+ * invisible, and so is the API it goes to.
+ */
+export function announceAuth(source: TokenSource, apiUrl: string): void {
+  console.error(`  Using the token from ${source} with ${apiUrl}`);
 }
 
 /** Resolve the API base URL: --api-url flag > VURA_API_URL env > default. */

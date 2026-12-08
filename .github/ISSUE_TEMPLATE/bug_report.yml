@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a reproducible defect in Vura
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Commands, config, or a minimal repository/snippet to reproduce the issue.
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Deployment / runtime target
+      options:
+        - Standalone dev (`vura dev`)
+        - Vite dev (`@celsian/vura-vite-plugin`)
+        - Node production server (`dist/server/entry.js`)
+        - Cloudflare Workers (`@celsian/vura-adapter-cloudflare`)
+        - AWS Lambda / SAM (`@celsian/vura-adapter-lambda`)
+        - Vura Platform (`@celsian/vura-adapter-vura`)
+        - CLI / scaffold (`create-vura`, `vura`)
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions (Node, pnpm/npm, Vura, OS)
+      placeholder: "Node 22.x, pnpm 10.11.0, @celsian/vura-core 0.10.0, Linux"
+    validations:
+      required: true

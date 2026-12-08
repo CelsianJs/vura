@@ -1,4 +1,5 @@
 import type { ApiRoute, ComputeClass, PageRoute, RouteManifest } from '@celsian/vura-core';
+import { taskNameFromPattern } from '@celsian/vura-core';
 
 export type RuntimeProfile = 'static' | 'cold' | 'hot' | 'streaming-hot' | 'task-cold' | 'cron-cold' | 'task-hot' | 'cron-hot';
 
@@ -118,10 +119,6 @@ function prefersHotTask(config: Record<string, unknown>): boolean {
   return configObject(config, 'compute')?.class === 'dedicated'
     || ['runtime', 'placement', 'target'].some((key) => configString(config, key) === 'hot')
     || config.hot === true;
-}
-
-export function taskNameFromPattern(urlPattern: string): string {
-  return urlPattern.replace(/^\/api\//, '').replace(/\//g, '.');
 }
 
 export function profileForApiRoute(route: ApiRoute): RuntimeProfile {
@@ -263,7 +260,6 @@ export function adviseRuntime(manifest: RouteManifest): RuntimeAdviceResult {
     const currentProfile = profileForApiRoute(route);
     const schedule = configString(route.config, 'schedule');
     const timeout = configNumber(route.config, 'timeout');
-    const details = computeDetails(route);
 
     if (route.hasWebsocket) {
       advice.push({

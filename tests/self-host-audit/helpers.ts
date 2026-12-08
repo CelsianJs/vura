@@ -17,18 +17,51 @@
  *   "[vura] listening on port N" stdout line, returns { port, kill, stdout }.
  */
 
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import * as http from 'node:http';
 import * as net from 'node:net';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/**
+ * The content hash in a client bundle's name: 12 hex digits for a
+ * self-contained bundle (`build.splitting: false`), esbuild's 8 characters for
+ * the entries and chunks of a split build.
+ */
+export const BUNDLE_HASH = '(?:[a-f0-9]{12}|[A-Z2-7]{8})';
+
+/**
+ * The JavaScript a built page runs: each `/_then/` module script in its HTML
+ * and every module those import, read from `dist/static`, keyed by URL.
+ *
+ * A split build moves code that several pages share into chunks, so "the
+ * page's bundle" is this graph and not one file. An assertion about what a page
+ * ships has to read all of it.
+ */
+export function pageModules(appDir: string, pagePath: string): Map<string, string> {
+  const staticDir = join(appDir, 'dist', 'static');
+  const html = readFileSync(join(staticDir, pagePath === '/' ? '' : pagePath.slice(1), 'index.html'), 'utf8');
+  const modules = new Map<string, string>();
+  const queue = [...html.matchAll(/<script type="module" src="(\/_then\/[^"]+)"/g)].map((m) => m[1]!);
+  while (queue.length > 0) {
+    const url = queue.shift()!;
+    if (modules.has(url)) continue;
+    const source = readFileSync(join(staticDir, url.slice(1)), 'utf8');
+    modules.set(url, source);
+    for (const m of source.matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[\w$*{},\s]*?from\s*)?["'](\.{1,2}\/[^"']+)["']/g)) {
+      queue.push(new URL(m[1]!, `http://x${url}`).pathname);
+    }
+  }
+  return modules;
+}
 const LINK_LOCAL_SCRIPT = join(REPO_ROOT, 'scripts', 'link-local-packages.mjs');
 
 /** The what-framework range @celsian/vura-core itself declares. */
@@ -45,11 +78,12 @@ function whatFrameworkRange(): string {
 
 let _cached: Awaited<ReturnType<typeof _scaffoldAndBuild>> | null = null;
 
-export async function scaffoldAndBuild(): Promise<{
+export async function scaffoldAndBuild(extraDependencies?: Record<string, string>): Promise<{
   dir: string;
   cliBin: string;
   readManifest: () => any;
 }> {
+  if (extraDependencies) return _scaffoldAndBuild(extraDependencies);
   if (_cached) return _cached;
   _cached = await _scaffoldAndBuild();
   return _cached;
@@ -63,6 +97,7 @@ export async function scaffoldAndBuild(): Promise<{
  * Reads posts from a tmp JSON file (cross-bundle safe — no in-memory sharing).
  */
 const POSTS_PAGE = `import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export const page = {
@@ -71,7 +106,7 @@ export const page = {
   tags: ['posts'],
 };
 
-const DB_FILE = join(process.env.VURA_POSTS_DB || '/tmp/vura-audit-posts.json');
+const DB_FILE = join(process.env.VURA_POSTS_DB || join(tmpdir(), 'vura-audit-posts.json'));
 
 export async function getServerData() {
   let posts: { id: number; title: string }[] = [];
@@ -118,11 +153,12 @@ export default function Account() {
  * Returns 201 on success.
  */
 const POSTS_API = `import { readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
 import { revalidateTag } from '@celsian/vura-core';
 
-const DB_FILE = join(process.env.VURA_POSTS_DB || '/tmp/vura-audit-posts.json');
+const DB_FILE = join(process.env.VURA_POSTS_DB || join(tmpdir(), 'vura-audit-posts.json'));
 
 export const route = { kind: 'serverless' };
 
@@ -485,17 +521,86 @@ export default function PrebuiltPage() {
  * everything else alone. The matcher covers both a page path and an API path
  * so the audit can prove middleware reaches both.
  */
-const MIDDLEWARE = `import type { MiddlewareContext } from '@celsian/vura-core';
+const MIDDLEWARE = `import { readSession, type MiddlewareContext } from '@celsian/vura-core';
+import { session } from './session.js';
 
 export const config = {
-  matcher: ['/guarded/:path*', '/api/guarded'],
+  matcher: ['/guarded/:path*', '/api/guarded', '/members/:path*'],
 };
 
 export default function middleware(ctx: MiddlewareContext) {
+  if (ctx.pathname.startsWith('/members')) {
+    // The documented guard: a verified session, not a cookie that is present.
+    const user = readSession(ctx.request, session)?.user;
+    if (typeof user !== 'string') return ctx.redirect('/login', 302);
+    return;
+  }
   ctx.headers.set('x-vura-middleware', 'ran');
+  // Replaces the default Referrer-Policy: the app's own value wins.
+  ctx.headers.set('referrer-policy', 'no-referrer');
   if (ctx.cookies.get('session') !== 'letmein') {
     return ctx.redirect('/login', 302);
   }
+}
+`;
+
+/** src/session.ts — one options object for cookieSession and readSession. */
+const SESSION_OPTIONS = `export const session = {
+  secret: 'audit-session-secret-that-is-long-enough',
+  cookie: { secure: false },
+};
+`;
+
+/** src/api/session/login.ts — signs the visitor in as ?user=. */
+const SESSION_LOGIN_API = `import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
+
+export const route = { kind: 'serverless' };
+
+export function POST(req: CelsianRequest, reply: CelsianReply) {
+  const user = new URL(req.url).searchParams.get('user') ?? 'anonymous';
+  (req.session as Record<string, unknown>).user = user;
+  return reply.json({ ok: true });
+}
+`;
+
+/** src/api/session/logout.ts — clears the user from the session. */
+const SESSION_LOGOUT_API = `import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
+
+export const route = { kind: 'serverless' };
+
+export function POST(req: CelsianRequest, reply: CelsianReply) {
+  delete (req.session as Record<string, unknown>).user;
+  return reply.json({ ok: true });
+}
+`;
+
+/** src/pages/members/index.tsx — a server page whose loader reads the session. */
+const MEMBERS_PAGE = `import { readSession, useLoaderData, type LoaderContext } from '@celsian/vura-core';
+import { session } from '../../session.js';
+
+export const page = { mode: 'server', title: 'Members' };
+
+export function loader(ctx: LoaderContext) {
+  return { user: String(readSession(ctx.request, session)?.user ?? 'nobody') };
+}
+
+export default function MembersPage() {
+  const { user } = useLoaderData<typeof loader>();
+  return <h1 id="member">MEMBER:{user}</h1>;
+}
+`;
+
+/** src/pages/members/isr.tsx — the same, on a page that asks for ISR caching. */
+const MEMBERS_ISR_PAGE = MEMBERS_PAGE.replace("{ mode: 'server', title: 'Members' }", "{ mode: 'server', revalidate: 60, title: 'Members ISR' }");
+
+/** src/api/framed.ts — a route that sets its own X-Frame-Options. */
+const FRAMED_API = `import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
+
+export const route = { kind: 'serverless' };
+
+export function GET(_req: CelsianRequest, reply: CelsianReply) {
+  reply.header('x-frame-options', 'DENY');
+  return reply.json({ framed: false });
 }
 `;
 
@@ -618,8 +723,11 @@ export function GET(_req: CelsianRequest, _reply: CelsianReply) {
  * route-side `revalidateTag()` printed a "this is a no-op" warning over a purge
  * that worked.
  */
-const GLOBAL_HOOKS = `import { setGlobalErrorHandler, reportError } from '@celsian/vura-core';
+const GLOBAL_HOOKS = `import { setGlobalErrorHandler, reportError, cookieSession } from '@celsian/vura-core';
 import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
+import { session } from '../session.js';
+
+export const onRequest = [cookieSession(session)];
 
 setGlobalErrorHandler((error: Error) => {
   console.log('AUDIT-GLOBAL-HANDLER ' + error.message);
@@ -711,7 +819,7 @@ export default function HookHybrid() {
 
 // ─── Core scaffoldAndBuild impl ────────────────────────────────────────────────
 
-async function _scaffoldAndBuild(): Promise<{
+async function _scaffoldAndBuild(extraDependencies: Record<string, string> = {}): Promise<{
   dir: string;
   cliBin: string;
   readManifest: () => any;
@@ -735,6 +843,7 @@ async function _scaffoldAndBuild(): Promise<{
       // exists to catch exactly that.
       'what-framework': whatFrameworkRange(),
       'ws': '^8.23.1',
+      ...extraDependencies,
     },
   };
   await writeFile(join(dir, 'package.json'), JSON.stringify(packageJson, null, 2) + '\n');
@@ -789,9 +898,21 @@ async function _scaffoldAndBuild(): Promise<{
   // Project middleware, and the page and API route it guards.
   await mkdir(join(dir, 'src', 'pages', 'guarded'), { recursive: true });
   await writeFile(join(dir, 'src', 'middleware.ts'), MIDDLEWARE);
+  await writeFile(join(dir, 'src', 'session.ts'), SESSION_OPTIONS);
+  await mkdir(join(dir, 'src', 'api', 'session'), { recursive: true });
+  await writeFile(join(dir, 'src', 'api', 'session', 'login.ts'), SESSION_LOGIN_API);
+  await writeFile(join(dir, 'src', 'api', 'session', 'logout.ts'), SESSION_LOGOUT_API);
+  await mkdir(join(dir, 'src', 'pages', 'members'), { recursive: true });
+  await writeFile(join(dir, 'src', 'pages', 'members', 'index.tsx'), MEMBERS_PAGE);
+  await writeFile(join(dir, 'src', 'pages', 'members', 'isr.tsx'), MEMBERS_ISR_PAGE);
   await writeFile(join(dir, 'src', 'pages', 'guarded', 'index.tsx'), GUARDED_PAGE);
   await writeFile(join(dir, 'src', 'pages', 'guarded', 'static.tsx'), INDEX_PAGE);
   await writeFile(join(dir, 'src', 'api', 'guarded.ts'), GUARDED_API);
+  await writeFile(join(dir, 'src', 'api', 'framed.ts'), FRAMED_API);
+
+  // public/: copied to dist/public and served first.
+  await mkdir(join(dir, 'public'), { recursive: true });
+  await writeFile(join(dir, 'public', 'robots.txt'), 'User-agent: *\nAllow: /\n');
 
   // Server actions, and the hybrid page that imports them.
   await mkdir(join(dir, 'src', 'actions'), { recursive: true });
@@ -837,7 +958,7 @@ async function _scaffoldAndBuild(): Promise<{
   }
 
   // 7. vura build
-  const cliBin = join(dir, 'node_modules', '@celsian', 'vura-cli', 'bin.js');
+  const cliBin = join(dir, 'node_modules', '.bin', 'vura');
   if (!existsSync(cliBin)) {
     throw new Error(`CLI bin not found after install: ${cliBin}`);
   }
@@ -860,6 +981,31 @@ async function _scaffoldAndBuild(): Promise<{
   }
 
   return { dir, cliBin, readManifest };
+}
+
+/**
+ * The audit app built again in its own directory with a different
+ * `vura.config.js`: the same sources and the same installed tarballs (its
+ * `node_modules` is a link to the audit app's), so only the config differs.
+ */
+export async function buildVariant(
+  app: { dir: string; cliBin: string },
+  config: string,
+): Promise<{ dir: string }> {
+  const dir = await mkdtemp(join(tmpdir(), 'vura-selfhost-audit-variant-'));
+  for (const file of ['package.json', 'tsconfig.json']) await cp(join(app.dir, file), join(dir, file));
+  await cp(join(app.dir, 'src'), join(dir, 'src'), { recursive: true });
+  if (existsSync(join(app.dir, 'public'))) await cp(join(app.dir, 'public'), join(dir, 'public'), { recursive: true });
+  await symlink(join(app.dir, 'node_modules'), join(dir, 'node_modules'), 'junction');
+  await writeFile(join(dir, 'vura.config.js'), `import { defineConfig } from '@celsian/vura-core';\nexport default defineConfig(${config});\n`);
+  const result = spawnSync(process.execPath, [app.cliBin, 'build'], {
+    cwd: dir,
+    encoding: 'utf8',
+    stdio: 'pipe',
+    env: { ...process.env, NODE_ENV: 'production' },
+  });
+  if (result.status !== 0) throw new Error(`vura build failed in ${dir}:\n${result.stdout}\n${result.stderr}`);
+  return { dir };
 }
 
 function readFileSync_sync(p: string): string {
@@ -919,14 +1065,14 @@ export async function startSinkhole(): Promise<{
 
 // ─── Server boot ─────────────────────────────────────────────────────────────
 
-export async function bootServer(env: Record<string, string>): Promise<{
+export async function bootServer(env: Record<string, string>, appDir?: string): Promise<{
   port: number;
   url: string;
   wsUrl: string;
   kill: () => Promise<void>;
   stdout: () => string;
 }> {
-  const { dir } = await scaffoldAndBuild();
+  const dir = appDir ?? (await scaffoldAndBuild()).dir;
   const entryPath = join(dir, 'dist', 'server', 'entry.js');
 
   // Merge provided env over a clean base (no parent VURA_* unless explicitly passed)
@@ -953,7 +1099,10 @@ export async function bootServer(env: Record<string, string>): Promise<{
 
   // Wait for "[vura] listening on port N"
   const port = await new Promise<number>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('server did not start in 15s')), 15_000);
+    const t = setTimeout(() => {
+      proc.kill();
+      reject(new Error('server did not start in 15s'));
+    }, 15_000);
 
     proc.stdout.on('data', (chunk: string) => {
       const m = chunk.match(/\[vura\] listening on port (\d+)/);
@@ -992,14 +1141,17 @@ export async function bootServer(env: Record<string, string>): Promise<{
  * and putting it through the same assertions as production is the only check
  * that catches that class of divergence.
  */
-export async function bootDevServer(env: Record<string, string> = {}): Promise<{
+export async function bootDevServer(
+  env: Record<string, string> = {},
+  app?: { dir: string; cliBin: string },
+): Promise<{
   port: number;
   url: string;
   wsUrl: string;
   kill: () => Promise<void>;
   stdout: () => string;
 }> {
-  const { dir, cliBin } = await scaffoldAndBuild();
+  const { dir, cliBin } = app ?? await scaffoldAndBuild();
 
   const cleanEnv: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env as Record<string, string>)) {
@@ -1022,13 +1174,13 @@ export async function bootDevServer(env: Record<string, string> = {}): Promise<{
   proc.stderr.on('data', (d: string) => chunks.push(d));
 
   const port = await new Promise<number>((resolve, reject) => {
-    const t = setTimeout(
-      () => reject(new Error(`vura dev did not start in 60s. Output:\n${chunks.join('')}`)),
-      60_000,
-    );
-    const scan = (chunk: string) => {
-      // The dev banner is styled, so match the URL rather than a plain phrase.
-      const m = chunk.match(/http:\/\/[^\s:]+:(\d+)/);
+    const t = setTimeout(() => {
+      proc.kill();
+      reject(new Error(`vura dev did not start in 60s. Output:\n${chunks.join('')}`));
+    }, 60_000);
+    const scan = () => {
+      // The dev banner is styled, so strip ANSI codes and match across chunks.
+      const m = stripVTControlCharacters(chunks.join('')).match(/http:\/\/[^\s:]+:(\d+)/);
       if (m) {
         clearTimeout(t);
         resolve(Number(m[1]));

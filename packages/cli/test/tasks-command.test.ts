@@ -29,7 +29,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { tasksCommand, taskNameFromPattern } from '../src/commands/tasks.js';
+import { tasksCommand } from '../src/commands/tasks.js';
 
 // ─── Fixture setup ───────────────────────────────────────────────────────────
 
@@ -99,16 +99,6 @@ afterEach(() => {
   process.exitCode = previousExitCode;
 });
 
-// ─── taskNameFromPattern unit tests ──────────────────────────────────────────
-
-describe('taskNameFromPattern', () => {
-  it('strips /api/ prefix and converts slashes to dots', () => {
-    expect(taskNameFromPattern('/api/report')).toBe('report');
-    expect(taskNameFromPattern('/api/jobs/notify')).toBe('jobs.notify');
-    expect(taskNameFromPattern('/api/a/b/c')).toBe('a.b.c');
-  });
-});
-
 // ─── vura tasks list ─────────────────────────────────────────────────────────
 
 describe('vura tasks list', () => {
@@ -130,6 +120,17 @@ describe('vura tasks list', () => {
     const reportLine = out.split('\n').find((l) => l.includes('report') && !l.includes('digest'));
     expect(reportLine).toBeDefined();
     expect(reportLine).not.toContain('cron:');
+  }, 15000);
+
+  it('prints only JSON with --json: name, URL pattern, file and schedule', async () => {
+    const out = await captureStdout(() => tasksCommand(['list', '--json'], fixtureRoot));
+    const { tasks } = JSON.parse(out) as { tasks: Array<Record<string, unknown>> };
+    const byName = Object.fromEntries(tasks.map((task) => [task.name, task]));
+    expect(Object.keys(byName).sort()).toEqual(['digest', 'report']);
+    expect(byName.digest).toMatchObject({ urlPattern: '/api/digest', schedule: '0 * * * *' });
+    expect(byName.digest!.filePath).toMatch(/src[\\/]api[\\/]digest\.ts$/);
+    expect(byName.report).toMatchObject({ urlPattern: '/api/report', schedule: null });
+    expect(process.exitCode).toBeUndefined();
   }, 15000);
 });
 

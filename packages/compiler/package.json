@@ -1,7 +1,7 @@
 {
   "name": "@celsian/vura-compiler",
   "version": "0.10.0",
-  "description": "Pure JS compiler fallback for Vura \u2014 route scanning and JSX transforms",
+  "description": "Pure JS compiler fallback for Vura — route scanning and JSX transforms",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -13,7 +13,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.d.ts.map"
   ],
   "scripts": {
     "test": "vitest run",
@@ -26,7 +27,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CelsianJs/vura.git"
+    "url": "git+https://github.com/CelsianJs/vura.git",
+    "directory": "packages/compiler"
   },
   "homepage": "https://github.com/CelsianJs/vura#readme",
   "bugs": {
@@ -40,6 +42,6 @@
     "typescript"
   ],
   "engines": {
-    "node": ">=20 <23"
+    "node": ">=20"
   }
 }

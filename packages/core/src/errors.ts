@@ -1,19 +1,15 @@
 /**
- * Vura Error Handling — Structured error system with dev/prod modes.
+ * Vura error handling: `HttpError` and its factories, development and
+ * production response bodies and error pages, and the process-wide error
+ * reporter (`setGlobalErrorHandler`, `reportError`).
  *
- * Features:
- *   - Structured error codes (like CelsianJS)
- *   - Dev vs production error responses
- *   - Error boundary for page rendering
- *   - Global error handler registration
- *   - Integration with Logger and Hook system
- *
- * Error codes follow the pattern: CATEGORY_SPECIFIC
- *   VALIDATION_ERROR, AUTH_UNAUTHORIZED, ROUTE_NOT_FOUND, etc.
+ * Error codes are upper snake case strings. `ErrorCode` lists the built-in
+ * ones (VALIDATION_ERROR, NOT_FOUND, INTERNAL_ERROR, ...); any string works.
  */
 
-import type { ThenReply } from './handler.js';
+import type { VuraReply } from './handler.js';
 import type { Logger } from './logger.js';
+import { escapeHtml } from './document.js';
 
 // ─── Error Codes ───
 
@@ -232,10 +228,10 @@ export function formatErrorResponse(
 }
 
 /**
- * Send an error response through ThenReply.
+ * Send an error response through VuraReply.
  */
 export function sendErrorResponse(
-  reply: ThenReply,
+  reply: VuraReply,
   error: Error,
   mode?: ErrorMode,
 ): unknown {
@@ -346,8 +342,8 @@ export function renderErrorPage(
       if (html !== null) {
         return { html, statusCode };
       }
-    } catch {
-      // Custom handler threw — fall through to defaults
+    } catch (handlerError) {
+      console.error('[vura] custom error page handler threw; sending the default error page:', handlerError);
     }
   }
 
@@ -432,19 +428,9 @@ export function reportError(
   if (handler) {
     try {
       handler(error, context);
-    } catch {
-      // Global handler itself threw — absorb it
+    } catch (handlerError) {
+      // Reporting must not throw into the request that is already failing.
+      console.error('[vura] global error handler threw:', handlerError);
     }
   }
-}
-
-// ─── Internal ───
-
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }

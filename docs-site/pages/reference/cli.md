@@ -3,6 +3,20 @@
 
 Vura ships two executables: `vura` (the project CLI) and `create-vura` (the scaffolder).
 
+`vura <command> --help` (or `-h`) prints that command's usage and flags and exits without running it. `vura --help` lists every command, and `vura --version` (or `-v`) prints the installed CLI version. A flag the command does not take, or `--flag=value` instead of `--flag value`, exits 1 and names it before anything runs.
+
+Every command that takes `--json` keeps stdout parseable when it fails, too. It exits 1, prints the error on stderr as usual, and prints this on stdout:
+
+```json
+{
+  "error": {
+    "message": "Not authenticated. Run `vura login`, set VURA_TOKEN, or pass --token <token>."
+  }
+}
+```
+
+That covers an unknown flag or subcommand, a missing token, an API error and any error the command throws.
+
 ---
 
 ## `vura dev`
@@ -23,14 +37,27 @@ vura dev [--port <n>] [--host <addr>]
 ```
   vura dev
 
-  Root: /home/user/my-app
-  Scanning routes...
-  Found 3 API routes (2 serverless, 1 hot, 0 task)
-  Found 4 pages
-  Ready on http://localhost:3000
+  Found 2 API routes, 3 pages
+  Vite not found, starting standalone dev server...
+
+  Server listening on http://127.0.0.1:3000
+
+  API Routes:
+    λ GET                /api/health
+    λ GET                /api/hello
+  Pages:
+    ◆ static             /about
+    ◇ client             /dashboard
+    ◆ static             /
 ```
 
-File changes to `src/api/` and `src/pages/` are picked up without restart. Type changes to route config (e.g. changing `kind`) require a page reload.
+That is the default scaffold. With `vite` installed in the project, `vura dev` runs through the Vite plugin instead of the standalone server.
+
+File changes in the configured API and page directories are picked up without restart. Type changes to route config (e.g. changing `kind`) require a page reload.
+
+Without Vite, a save rebuilds only the bundles that import the changed file, and open pages reload once all of them build. Other modules keep their instance, and their module-level state, until a file they import changes. Adding, removing or reconfiguring a route rebuilds everything. While a save fails to build, the dev server keeps serving the last version that built and prints the error. When a page or loader throws at request time, both standalone `vura dev` and the Vite plugin render an escaped HTML error overlay showing the error name, message, source location, and stack trace (production responses remain masked).
+
+Request URLs are parsed with the same `parseIncomingUrl` guard used in production, rejecting malformed `Host` headers and protocol-relative targets (`//evil.com`) with `400 Bad Request`. Repeated query parameters (`?tag=a&tag=b`) are passed as arrays to pages, API routes, and middleware, matching production. Set `VURA_CORS_ORIGIN` (legacy `THEN_CORS_ORIGIN` is still accepted) to enable automatic CORS headers and preflight responses during standalone development.
 
 Hot routes that export a `websocket()` handler accept WebSocket upgrades in dev (requires the `ws` package; `create-vura --hot` adds it). Edits to a hot route file apply on the next connection, and per-route `origins` allowlists are enforced just like in production.
 
@@ -44,7 +71,7 @@ Build the project for production.
 vura build
 ```
 
-No flags. Reads `vura.config.ts` (or `.js`) from the current directory.
+No flags. Reads the first project config it finds in the current directory: `vura.config.js`, `vura.config.mjs`, then `vura.config.ts`. TypeScript config works on all supported Node lines. See the [config reference](/reference/config/).
 
 **Expected output:**
 
@@ -53,29 +80,38 @@ No flags. Reads `vura.config.ts` (or `.js`) from the current directory.
 
   Root: /home/user/my-app
   Scanning routes...
-  Found 3 API routes (2 serverless, 1 hot, 0 task)
+  Found 3 API routes (2 serverless, 0 hot, 1 task)
   Found 4 pages
-  Bundling server entry...
-  Bundling serverless functions...
-  Bundling browser entries...
-  Rendering static pages...
-  Running adapter buildEnd...
-  Writing manifest.json
-  Emitting hot deploy templates (Dockerfile, fly.toml)...
+  Using What Framework JSX runtime
+  Bundling 1 browser page entry...
+    ◇ /dashboard → dist/static/_then/pages/dashboard.3a69b88315a5.js
+  Rendering 3 build-time pages...
+    ◆ /about → dist/static/about/index.html
+    ◆ /dashboard → dist/static/dashboard/index.html
+    ◆ / → dist/static/index.html
+  Building...
+  Precompressed static assets (8 brotli and gzip files)
+  Server entry: /home/user/my-app/dist/server/entry.js
+  Functions: 2 serverless bundles
+  Tasks: 1 task entry
 
-  Route summary:
-  λ /api/hello                  serverless
-  λ /api/orders                 serverless
-  ● /api/live/room               hot
-  ◆ /                            static
-  ◆ /about                       static
-  ◈ /blog/:slug                  server
-  ◇ /dashboard                   client
+  Build complete in 181ms
 
-  built in 1.4s → dist/
+  Routes:
+    ⏳ POST               /api/cleanup                   task
+    λ GET                /api/health                    serverless
+    λ GET                /api/hello                     serverless
+    ◆ PAGE               /about                         static
+    ◈ PAGE               /blog/:slug                    server
+    ◇ PAGE               /dashboard                     client
+    ◆ PAGE               /                              static
 ```
 
+That is the default scaffold plus a task route and a `server` page. Function routes are counted as `serverless`, the manifest's name for them. The client page `/dashboard` is also rendered at build time: its HTML shell is static and its bundle hydrates it.
+
 `dist/Dockerfile` and `dist/fly.toml` are emitted only when hot routes are present in the project.
+
+Warm rebuilds reuse content-addressed stage artifacts and precompressed `.br`/`.gz` variants from `.vura/cache/build` (using `COPYFILE_FICLONE` reflinks when available) while still rendering build-time pages fresh. Set `VURA_NO_CACHE=1` to force a clean, uncached build. See [Build output](/reference/build-output/) for cache details.
 
 ---
 
@@ -84,7 +120,7 @@ No flags. Reads `vura.config.ts` (or `.js`) from the current directory.
 List all task routes in the project.
 
 ```sh
-vura tasks list
+vura tasks list [--json]
 ```
 
 **Expected output:**
@@ -94,6 +130,17 @@ vura tasks list
 
     cleanup  (cron: 0 3 * * *)
     notify
+```
+
+`--json` prints only JSON, so it can be piped:
+
+```json
+{
+  "tasks": [
+    { "name": "cleanup", "urlPattern": "/api/cleanup", "filePath": "src/api/cleanup.ts", "schedule": "0 3 * * *" },
+    { "name": "notify", "urlPattern": "/api/notify", "filePath": "src/api/notify.ts", "schedule": null }
+  ]
+}
 ```
 
 Runs against the source files; does not require a running server.
@@ -117,9 +164,19 @@ vura tasks run <name> [--input <json>]
 
 ```json
 {
-  "status": "completed",
-  "result": { "deletedCount": 42 },
-  "attempts": 1
+  "ok": true,
+  "taskName": "cleanup",
+  "attempts": [
+    {
+      "index": 1,
+      "startedAt": "2026-12-06T23:02:30.088Z",
+      "durationMs": 0
+    }
+  ],
+  "result": {
+    "deletedCount": 0
+  },
+  "status": "completed"
 }
 ```
 
@@ -127,7 +184,7 @@ vura tasks run <name> [--input <json>]
 
 ```
   Unknown task: "typo"
-  Available tasks: cleanup, jobs.notify
+  Available tasks: cleanup
 ```
 
 Exits with code `1` on failure (unknown task, handler throws, exhausted retries).
@@ -149,7 +206,7 @@ vura admin [--port <n>] [--host <addr>]
 
 The dashboard scans your project with `buildManifest`, shows API routes and pages, reports which build artifacts exist under `dist/`, and lets you **edit `.env` and `.env.local`** in the browser.
 
-**Loopback only, by design.** Because the dashboard reads and writes local secrets, `vura admin` refuses to bind to a non-loopback host and exits with an error. Its API is additionally guarded by a per-session token and same-origin checks.
+**Loopback only, by design.** Because the dashboard reads and writes local secrets, `vura admin` refuses to bind to a non-loopback host and exits with an error. Its API validates the per-session token in constant time via `X-Vura-Admin-Token` (legacy `X-Then-Admin-Token` is still accepted), enforces same-origin checks, and rejects malformed `Host` headers and protocol-relative targets with `400 Bad Request`.
 
 **Expected output:**
 
@@ -158,16 +215,52 @@ The dashboard scans your project with `buildManifest`, shows API routes and page
   │                                         │
   │   vura admin                            │
   │                                         │
-  │   Dashboard: http://localhost:4000      │
-  │   Token:     a1b2c3d4                    │
-  │   Project:   my-app                      │
+  │   Dashboard:  http://localhost:4000     │
+  │   Token:      WiaMVIcJ...               │
+  │   Project:    my-app                    │
   │                                         │
-  │   3 API routes · 4 pages                 │
+  │   3 API routes · 4 pages                │
   │                                         │
   └─────────────────────────────────────────┘
 ```
 
 The server runs until interrupted (`Ctrl-C`).
+
+---
+
+## `vura manifest`
+
+Print the API routes and pages a build would find, with each route's kind and methods and each page's mode.
+
+```sh
+vura manifest [--json]
+```
+
+| Flag | Effect |
+|---|---|
+| `--json` | Print the whole route manifest as JSON instead of the table, and nothing else, so it can be piped. |
+
+Reads the source files, like `vura routes inspect`; nothing is built.
+
+**Expected output:**
+
+```
+  Scanning routes...
+
+  API Routes:
+    task         POST                 /api/cleanup
+    serverless   GET                  /api/health
+    serverless   GET                  /api/hello
+
+  Pages:
+    static       /about
+    server       /blog/:slug
+    client       /dashboard
+    static       /
+
+  Total: 3 API routes, 4 pages
+  Timestamp: 2026-12-06T23:02:38.965Z
+```
 
 ---
 
@@ -216,6 +309,33 @@ The first advisor pass is manifest-only:
 
 ---
 
+## `vura mcp`
+
+Serves the project to a coding agent over the [Model Context Protocol](https://modelcontextprotocol.io), on stdin and stdout. Start it from the project root, or register it with your agent as a stdio server whose command is `npx vura mcp`:
+
+```json
+{
+  "mcpServers": {
+    "vura": { "command": "npx", "args": ["vura", "mcp"] }
+  }
+}
+```
+
+That is the `.mcp.json` format Claude Code and Cursor read. With the Claude Code CLI: `claude mcp add vura -- npx vura mcp`.
+
+| Tool | Runs | Returns |
+|---|---|---|
+| `vura_manifest` | `vura manifest --json` | Pages with their modes, API routes with methods and compute class, layouts, middleware, tasks |
+| `vura_routes_inspect` | `vura routes inspect --json` | Where each route runs and why |
+| `vura_runtime_advise` | `vura runtime advise --json` | Placement recommendations |
+| `vura_tasks_list` | `vura tasks list --json` | Task routes with their files and cron schedules |
+| `vura_build` | `vura build` | The build output, marked as an error when the build fails |
+| `vura_help` | `vura <command> --help` | Usage and flags for one command (`command` argument), or all commands |
+
+`vura_build` writes `dist/`. Every other tool only reads, and each says so in its MCP annotations. The JSON tools return the command's JSON both as text and as structured content. Each tool runs the CLI in a child process, so nothing a command logs reaches the protocol stream. The server stops when its input closes.
+
+---
+
 ## `vura login`
 
 Authenticate the CLI against the Vura Platform (see `vura deploy` below). Credentials are written to `~/.vura/credentials` at mode `0600`, the same file every other platform-aware command reads.
@@ -236,15 +356,23 @@ With no flags, `vura login` prompts interactively for an email and password (mas
 
 ## `vura teams` / `vura projects`
 
-Thin wrappers over the Vura Platform's team and project APIs. Every subcommand resolves the auth token the same way `vura deploy` does (`--token` > `VURA_TOKEN` > `~/.vura/credentials`) and prints `run vura login` on a `401`.
+Thin wrappers over the Vura Platform's team and project APIs. Every subcommand resolves the auth token the same way `vura deploy` does (`--token` > `VURA_TOKEN` > `~/.vura/credentials`), says on stderr which of those it used and which API it calls (`Using the token from VURA_TOKEN with https://api.vura.io`), and prints `run vura login` on a `401`.
 
 ```sh
-vura teams list
+vura teams list [--json]
 vura teams create <name> [--slug <slug>]
 
-vura projects list [--team <id-or-slug>]
+vura projects list [--team <id-or-slug>] [--json]
 vura projects create <name> [--team <id-or-slug>]
 ```
+
+| Flag | Effect |
+|---|---|
+| `--slug <slug>` | `teams create` only: URL slug for the new team. |
+| `--team <id-or-slug>` | `projects` only: the team to work in. |
+| `--json` | `list` only: print only JSON on stdout, `{ "teams": [...] }` or `{ "team": {...}, "projects": [...] }`. The token line stays on stderr. |
+| `--token <token>` | API token (else `VURA_TOKEN`, else the one `vura login` saved). |
+| `--api-url <url>` | API base URL (else `VURA_API_URL`, else `https://api.vura.io`). |
 
 - `--team` accepts either a team id or a team slug. If omitted, the CLI uses your only team — every account gets one automatically at signup. With multiple teams, `--team` is required and the error lists your team slugs to choose from.
 - `vura projects create` derives a slug from `<name>` automatically (mirroring how the API itself derives slugs) — an explicit slug flag isn't needed.
@@ -255,12 +383,19 @@ vura projects create <name> [--team <id-or-slug>]
 ## `vura deploy`
 
 ```sh
-vura deploy [--prod] [--token <t>] [--api-url <u>] [--project-id <id>]
+vura deploy [--prod] [--token <token>] [--api-url <url>] [--project-id <id>]
 ```
+
+| Flag | Effect |
+|---|---|
+| `--prod` (or `--production`) | Deploy to production instead of a preview. |
+| `--token <token>` | API token (else `VURA_TOKEN`, else the one `vura login` saved). |
+| `--api-url <url>` | API base URL (else `VURA_API_URL`, else `https://api.vura.io`). |
+| `--project-id <id>` | Project id (else `VURA_PROJECT_ID`, else `.vura/project.json`). |
 
 Deploys the `dist/` build output to the Vura Platform. The command ships in the open-source CLI and runs through these checks —
 
-1. Resolve an auth token (`--token` > `VURA_TOKEN` > `~/.vura/credentials`, i.e. whatever `vura login` wrote). Missing → `Not authenticated. Run vura login, set VURA_TOKEN, or pass --token <token>.`
+1. Resolve an auth token (`--token` > `VURA_TOKEN` > `~/.vura/credentials`, i.e. whatever `vura login` wrote). Missing → `Not authenticated. Run vura login, set VURA_TOKEN, or pass --token <token>.` Before anything is uploaded, stderr names the token's source and the API URL.
 2. Resolve a linked project (`--project-id` > `VURA_PROJECT_ID` > `.vura/project.json`, i.e. whatever `vura projects create` wrote). Missing → points you at `vura teams list` and `vura projects create`.
 3. Require a build at `dist/manifest.json` → run `vura build` first if missing.
 4. Upload via `@celsian/vura-adapter-vura`'s `deployToVura`. That adapter package is published to npm as an optional peer dependency of the CLI, so it isn't pulled in automatically — if it's missing, this step fails with:
@@ -290,9 +425,10 @@ npx create-vura [project-name] [--hot] [--tasks] [--no-install] [--dry-run]
 | `--tasks` | Add `src/api/cleanup.ts`, a scheduled task route. |
 | `--no-install` | Write files but skip dependency installation. Useful for CI or offline environments. |
 | `--dry-run` | Print what would be written without touching the filesystem. |
+| `--version` / `-v` | Print the installed `create-vura` version and exit. |
 | `--help` / `-h` | Print usage. |
 
-When `project-name` is omitted, the scaffolder prompts interactively.
+Unknown flags exit `1` and name the unsupported flag instead of being silently ignored. When `project-name` is omitted, the scaffolder prompts interactively.
 
 **Expected output:**
 
@@ -317,4 +453,4 @@ When `project-name` is omitted, the scaffolder prompts interactively.
     npm run dev
 ```
 
-The default scaffold has static pages, a client page, and serverless `/api/hello` and `/api/health` routes, so it deploys on Vura's free tier. The self-host CI jobs scaffold with `--hot --tasks` and smoke-test every route kind.
+The default scaffold has static pages, a client page, and serverless `/api/hello` and `/api/health` routes, so it deploys on Vura's free tier. It also writes `AGENTS.md`, which tells coding agents the project's commands, layout, page modes, loaders, actions and the rules that are easy to get wrong, and a `CLAUDE.md` that imports it. The self-host CI jobs scaffold with `--hot --tasks` and smoke-test every route kind.

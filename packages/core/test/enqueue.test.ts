@@ -48,6 +48,7 @@ beforeEach(() => {
   captured = [];
   delete process.env.VURA_TASK_ENQUEUE_URL;
   delete process.env.VURA_TASK_ENQUEUE_TOKEN;
+  delete process.env.VURA_TASK_SECRET;
   delete process.env.THEN_TASK_SECRET;
   delete process.env.VURA_LOCAL_TASK_URL;
   delete process.env.PORT;
@@ -137,6 +138,18 @@ describe('enqueue — local fallback', () => {
     expect(JSON.parse(captured[0].init.body as string)).toEqual({ a: 1 });
     // { id } is normalised to { runId } while preserving original fields.
     expect(result).toEqual({ id: 'job-9', status: 'running', runId: 'job-9' });
+  });
+
+  it('authorizes local fallback with VURA_TASK_SECRET alone and falls back when VURA_TASK_SECRET is empty', async () => {
+    process.env.VURA_TASK_SECRET = 'vura-secret';
+    stubFetch(() => jsonResponse({ id: 'job-v', status: 'running' }));
+    await enqueue('tasks.cleanup', { ok: true });
+    expect((captured[0].init.headers as Record<string, string>).authorization).toBe('Bearer vura-secret');
+
+    process.env.VURA_TASK_SECRET = '';
+    process.env.THEN_TASK_SECRET = 'legacy-secret';
+    await enqueue('tasks.cleanup', { ok: true });
+    expect((captured[1].init.headers as Record<string, string>).authorization).toBe('Bearer legacy-secret');
   });
 
   it('sends no auth header when THEN_TASK_SECRET is unset (loopback dev)', async () => {

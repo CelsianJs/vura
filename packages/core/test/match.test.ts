@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { compileRoutes, matchApiPath, compilePageRoutes, matchPageRoute } from '../src/match.js';
+import { matchRoute } from 'what-framework/router';
+import { compileRoutes, matchApiPath, compilePageRoutes, matchPageRoute, ROUTE_PARAMS_SOURCE } from '../src/match.js';
 import type { ApiRoute, PageRoute } from '../src/manifest.js';
 import { fileToUrlPattern } from '../src/manifest.js';
 
@@ -149,5 +150,78 @@ describe('matchPageRoute', () => {
     const result = matchPageRoute(compiled, '/blog/test-slug');
     expect(result).not.toBeNull();
     expect(result!.params.slug).toBe('test-slug');
+  });
+});
+
+describe('route ranking', () => {
+  // Listed least specific first, the way readdir lists `[...rest]`, `[id]`
+  // and then letters, so a first match in list order is wrong for most URLs.
+  const patterns = [
+    '/*all', '/:lang/*rest', '/docs/*rest', '/items/*rest', '/items/:id', '/items/item-03',
+    '/users/:id/*rest', '/users/:id/:tab', '/users/:id/edit', '/users/me/:tab', '/about', '/',
+  ];
+  const urls = [
+    '/', '/about', '/zzz', '/en/x/y', '/docs/a', '/items/item-03', '/items/x', '/items/a/b',
+    '/users/1/edit', '/users/1/settings', '/users/me/settings', '/users/1/a/b',
+  ];
+  const pages: PageRoute[] = patterns.map((urlPattern) => ({ filePath: urlPattern, urlPattern, mode: 'server', config: {} }));
+  // The production server's page routes, as buildWhatRoutes hands them to what-router.
+  const whatRoutes = patterns.map((urlPattern) => ({ path: urlPattern.replace(/\*([A-Za-z0-9_]+)/g, '*:$1'), urlPattern }));
+
+  it.each(urls)('picks the page what-router picks for %s', (url) => {
+    const production = (matchRoute(url, whatRoutes) as { route: { urlPattern: string } } | null)?.route.urlPattern;
+    expect(production).toBeDefined();
+    expect(matchPageRoute(compilePageRoutes(pages), url)?.page.urlPattern).toBe(production);
+  });
+
+  it('ranks a concrete page before its dynamic and catch-all siblings', () => {
+    expect(matchPageRoute(pages, '/items/item-03')?.page.urlPattern).toBe('/items/item-03');
+    expect(matchPageRoute(pages, '/items/item-04')?.params).toEqual({ id: 'item-04' });
+  });
+
+  it('compiles API routes most specific first', () => {
+    const routes: ApiRoute[] = ['/api/things/*rest', '/api/things/:id', '/api/things/special'].map(
+      (urlPattern) => ({ filePath: urlPattern, urlPattern, methods: ['GET'], kind: 'serverless', config: {} }),
+    );
+    expect(compileRoutes(routes).map((r) => r.route.urlPattern)).toEqual(['/api/things/special', '/api/things/:id', '/api/things/*rest']);
+  });
+});
+
+describe('ROUTE_PARAMS_SOURCE', () => {
+  const { compileRoutePattern, matchRoutePath, routeParamsFromMatch } = new Function(
+    `${ROUTE_PARAMS_SOURCE}\nreturn { compileRoutePattern, matchRoutePath, routeParamsFromMatch };`,
+  )() as {
+    compileRoutePattern: (pattern: string) => { regex: RegExp; paramNames: string[] };
+    matchRoutePath: (regex: RegExp, pathname: string) => RegExpExecArray | null;
+    routeParamsFromMatch: (names: string[], match: RegExpMatchArray) => Record<string, string> | null;
+  };
+
+  it('compiles every pattern to the regex compileRoutes builds', () => {
+    for (const urlPattern of ['/api/hello', '/api/users/:id', '/api/v1.0/:id/*rest', '/api/assets/*', '/docs/*path', '/api/a+b/(x)/$/:id', '/a/::b', '/a/:/b', 'x:id', '/a/:id:x', '/a/*rest/:id', '/{a}/[b]/^c|d?\\e']) {
+      const [typed] = compileRoutes([{ filePath: 'x', urlPattern, methods: ['GET'], kind: 'serverless', config: {} }]);
+      const generated = compileRoutePattern(urlPattern);
+      expect(generated.regex.source).toBe(typed.regex.source);
+      expect(generated.paramNames).toEqual(typed.paramNames);
+    }
+  });
+
+  it.each([
+    ['/', '/', {}],
+    ['/api/files/*rest', '/api/files/', { rest: '' }],
+    ['/api/files/*rest', '/api/files/a/b/', { rest: 'a/b' }],
+    ['/api/files/*rest', '/api/files/a/b//', { rest: 'a/b//' }],
+    ['/api/:id/', '/api/a%2Fb/', { id: 'a/b' }],
+  ] as const)('matches %s against %s with the same captures as the runtime', (pattern, pathname, expected) => {
+    const page = { ...pageRoutes[0], urlPattern: pattern };
+    const { regex, paramNames } = compileRoutePattern(pattern);
+    const match = matchRoutePath(regex, pathname);
+    expect(match && routeParamsFromMatch(paramNames, match)).toEqual(expected);
+    expect(matchPageRoute([page], pathname)?.params).toEqual(expected);
+  });
+
+  it('decodes params and gives null for a malformed escape', () => {
+    const { regex, paramNames } = compileRoutePattern('/api/:id/*rest');
+    expect(routeParamsFromMatch(paramNames, '/api/a%2Fb/x/caf%C3%A9'.match(regex)!)).toEqual({ id: 'a/b', rest: 'x/café' });
+    expect(routeParamsFromMatch(paramNames, '/api/a/x/%ZZ'.match(regex)!)).toBeNull();
   });
 });

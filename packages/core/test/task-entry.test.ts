@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { build } from '../src/build.js';
 import type { RouteManifest } from '../src/manifest.js';
-import type { ThenConfig } from '../src/config.js';
+import type { VuraConfig } from '../src/config.js';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -94,7 +94,7 @@ export async function POST(job: any) {
     timestamp: new Date().toISOString(),
   };
 
-  await build(manifest, {} as ThenConfig, projectRoot);
+  await build(manifest, {} as VuraConfig, projectRoot);
 
   const entryPath = join(projectRoot, 'dist', 'functions', 'task_api_tasks_flow', 'index.js');
   expect(existsSync(entryPath)).toBe(true);
@@ -207,6 +207,9 @@ describe('generated task entry — run engine v2', () => {
   it('rejects non-POST with 405 and oversized bodies with 413', async () => {
     const res405 = await entry.fetch(new Request('https://tasks.test/api/tasks/flow', { method: 'GET' }));
     expect(res405.status).toBe(405);
+    // The entry's own JSON replies carry the default security headers.
+    expect(res405.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res405.headers.get('x-frame-options')).toBe('SAMEORIGIN');
 
     const big = JSON.stringify({ input: { text: 'x'.repeat(70 * 1024) } });
     const res413 = await entry.fetch(
@@ -217,5 +220,6 @@ describe('generated task entry — run engine v2', () => {
       }),
     );
     expect(res413.status).toBe(413);
+    expect(res413.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
   });
 });

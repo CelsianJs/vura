@@ -71,6 +71,9 @@
  */
 
 import { hmac } from '@noble/hashes/hmac.js';
+// Re-exported: the parser is shared with middleware and actions, which must
+// not pull in the hash, and the parity test reads it from here.
+export { parseCookieHeader, readCookieFromHeaders, type HeadersLike } from './cookie-header.js';
 import { sha256 as nobleSha256 } from '@noble/hashes/sha2.js';
 
 // ─── SHA-256 ────────────────────────────────────────────────────────────────
@@ -111,7 +114,7 @@ const B64URL_LOOKUP = (() => {
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
 
-export function encodeUtf8(text: string): Uint8Array {
+function encodeUtf8(text: string): Uint8Array {
   return utf8Encoder.encode(text);
 }
 
@@ -197,10 +200,56 @@ export function decodePayload(text: string): string {
   return utf8Decoder.decode(fromBase64Url(text));
 }
 
-// ─── Cookies ────────────────────────────────────────────────────────────────
+// ─── Signed session values ─────────────────────────────────────────────────
 
-/** Keys a cookie jar must never carry onto an object. */
-const BLOCKED_COOKIE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+/** The data a signed session cookie carries. */
+export type SessionData = Record<string, unknown>;
+
+/**
+ * The largest cookie value a session is read from. Browsers cap a cookie's
+ * name and value at 4096 bytes, so anything longer did not come from one, and
+ * an attacker-sized value would otherwise be hashed in full on every request.
+ */
+export const MAX_SESSION_COOKIE_BYTES = 4096;
+
+/** Keys stripped from session data on read and on write. */
+const SESSION_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** A null-prototype copy of `source` without prototype-poisoning keys. */
+export function copySessionData(source: object): SessionData {
+  const data: SessionData = Object.create(null);
+  for (const [key, value] of Object.entries(source)) {
+    if (!SESSION_PROTO_KEYS.has(key)) data[key] = value;
+  }
+  return data;
+}
+
+/**
+ * Verify a signed session cookie value (`<base64url JSON>.<signature>`) and
+ * return its data, or `null` when it is missing, oversized, unsigned, signed
+ * under another secret, tampered with, or not a JSON object.
+ *
+ * This is the only place a session cookie is trusted. `cookieSession` reads
+ * the incoming cookie through it and `readSession` does too, so a page and an
+ * API route cannot disagree about whether a visitor is signed in.
+ */
+export function verifySessionCookie(secret: string, raw: string | undefined): SessionData | null {
+  if (!raw || raw.length > MAX_SESSION_COOKIE_BYTES) return null;
+  const dot = raw.lastIndexOf('.');
+  if (dot === -1) return null;
+  const payload = raw.slice(0, dot);
+  if (!verifyPayload(secret, payload, raw.slice(dot + 1))) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decodePayload(payload));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+  return copySessionData(parsed);
+}
+
+// ─── Cookies ────────────────────────────────────────────────────────────────
 
 /** RFC 6265 separators, which a cookie name may not contain. */
 const NAME_SEPARATORS = new Set([
@@ -224,31 +273,6 @@ export interface SessionCookieOptions {
   path?: string;
   sameSite?: 'strict' | 'lax' | 'none';
   secure?: boolean;
-}
-
-/**
- * Parse a `cookie` header into a null-prototype record.
- *
- * Stands in for `@celsian/core`'s `parseCookies`, and is held to it by
- * `test/signed-cookie.test.ts` rather than to a reading of it.
- */
-export function parseCookieHeader(header: string | null | undefined): Record<string, string> {
-  const cookies: Record<string, string> = Object.create(null);
-  if (!header) return cookies;
-  for (const pair of header.split(';')) {
-    const idx = pair.indexOf('=');
-    if (idx === -1) continue;
-    const key = pair.slice(0, idx).trim();
-    const value = pair.slice(idx + 1).trim();
-    if (!key || BLOCKED_COOKIE_KEYS.has(key)) continue;
-    try {
-      cookies[key] = decodeURIComponent(value);
-    } catch {
-      // A malformed percent-escape is one bad cookie, not a bad request.
-      cookies[key] = value;
-    }
-  }
-  return cookies;
 }
 
 /**

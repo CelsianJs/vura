@@ -50,7 +50,7 @@ omitted from the manifest and evaluated later by the renderer.
 ## Annotation
 
 ```ts
-// shorthand — kind only
+// shorthand: kind only (legacy; prefer compute.class)
 export const kind = 'hot';
 
 // route object — kind + config fields
@@ -121,7 +121,7 @@ Persistent process. The server holds a WebSocket open for each connection. In-me
 | `origins` | `string[]` | unset | Origin allowlist for the WebSocket handshake. When set, upgrade requests whose `Origin` header is not on the list are rejected with `403` before the handshake. Entries are compared as URL origins, case-insensitively (trailing slashes/paths/default ports are normalized away). Requests with **no** `Origin` header always pass — browsers always send one, and non-browser clients can forge any value anyway. **Default is open**: without `origins`, any site can open a WebSocket to this route — set it for any cookie-authenticated app. Entries must be inline string literals; unsafe dynamic forms fail the build instead of silently losing the allowlist. `origins: []` is preserved and denies all browser origins. |
 
 ```ts
-export const route = { kind: 'hot', origins: ['https://app.example.com'] };
+export const route = { compute: { class: 'dedicated' }, origins: ['https://app.example.com'] };
 ```
 
 **Known limitation — backpressure:** `peer.send()` is fire-and-forget with no bufferedAmount cap. A slow consumer can buffer unbounded data in the socket write queue. Implement your own flow-control in the message handler for high-throughput binary streams.

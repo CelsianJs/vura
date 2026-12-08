@@ -3,7 +3,7 @@
  *
  * Adapts Vura build output for deployment on Vura.io.
  *
- * This adapter runs after `then build` and:
+ * This adapter runs after `vura build` and:
  *   1. Packages the build output (plus runtime dependencies when required)
  *   2. Uploads it to the Vura API
  *   3. Streams deployment logs back to the terminal
@@ -32,14 +32,12 @@ import {
   rm,
   stat,
 } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
-import { exec, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { homedir, tmpdir } from 'node:os';
-import type { ThenAdapter, AdapterBuildContext } from '@celsian/vura-core';
+import type { VuraAdapter, AdapterBuildContext } from '@celsian/vura-core';
 
-const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 const VURA_API_URL = 'https://api.vura.io';
@@ -75,10 +73,10 @@ interface VuraProjectLink {
  * shared by this adapter's `buildEnd` hook and the `vura deploy` CLI command.
  */
 export interface DeployToVuraOptions {
-  /** Directory containing the built artifacts (the `dist/` output). */
+  /** Directory containing the built artifacts, usually `dist/`. */
   distDir: string;
   /**
-   * Project root containing dist/, package.json, and node_modules/. Required
+   * Project root containing the build directory, package.json, and node_modules/. Required
    * when the manifest includes Dedicated API routes or server/hybrid pages.
    */
   projectRoot?: string;
@@ -114,7 +112,7 @@ export interface DeployToVuraResult {
 /**
  * Create a Vura adapter for Vura.io deployment.
  */
-export function vuraAdapter(options: VuraAdapterOptions = {}): ThenAdapter {
+export function vuraAdapter(options: VuraAdapterOptions = {}): VuraAdapter {
   return {
     name: 'vura',
 
@@ -124,15 +122,13 @@ export function vuraAdapter(options: VuraAdapterOptions = {}): ThenAdapter {
       // 1. Resolve authentication
       const token = await resolveToken(options);
       if (!token) {
-        console.error('\x1b[31m[vura] Not authenticated. Run `then login` first.\x1b[0m');
-        process.exit(1);
+        throw new Error('[vura] Not authenticated. Run `vura login` first.');
       }
 
       // 2. Resolve project
       const projectId = await resolveProjectId(options, ctx.projectRoot);
       if (!projectId) {
-        console.error('\x1b[31m[vura] Project not linked. Run `then link` first.\x1b[0m');
-        process.exit(1);
+        throw new Error('[vura] Project not linked. Set VURA_PROJECT_ID, or run `vura projects create <name>` in this directory.');
       }
 
       // 3. Get git info
@@ -153,8 +149,7 @@ export function vuraAdapter(options: VuraAdapterOptions = {}): ThenAdapter {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        console.error(`\x1b[31m[vura] Deployment failed: ${message}\x1b[0m`);
-        process.exit(1);
+        throw new Error(`[vura] Deployment failed: ${message}`, { cause: err });
       }
 
       // 7. Print result
@@ -183,9 +178,16 @@ async function resolveToken(options: VuraAdapterOptions): Promise<string | null>
     const raw = await readFile(credPath, 'utf-8');
     const creds: VuraCredentials = JSON.parse(raw);
     return creds.token;
-  } catch {
+  } catch (err) {
+    warnUnreadable('~/.vura/credentials', err);
     return null;
   }
+}
+
+/** A missing file means "not set"; a file that is there but unreadable is worth a word. */
+function warnUnreadable(file: string, err: unknown): void {
+  if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return;
+  console.warn(`[vura] ignoring ${file}: ${err instanceof Error ? err.message : String(err)}`);
 }
 
 async function resolveProjectId(options: VuraAdapterOptions, projectRoot: string): Promise<string | null> {
@@ -200,7 +202,8 @@ async function resolveProjectId(options: VuraAdapterOptions, projectRoot: string
     const raw = await readFile(linkPath, 'utf-8');
     const link: VuraProjectLink = JSON.parse(raw);
     return link.projectId;
-  } catch {
+  } catch (err) {
+    warnUnreadable('.vura/project.json', err);
     return null;
   }
 }
@@ -208,9 +211,9 @@ async function resolveProjectId(options: VuraAdapterOptions, projectRoot: string
 async function getGitInfo(projectRoot: string): Promise<{ ref?: string; sha?: string; message?: string }> {
   try {
     const [refResult, shaResult, messageResult] = await Promise.all([
-      execAsync('git rev-parse --abbrev-ref HEAD', { cwd: projectRoot }),
-      execAsync('git rev-parse HEAD', { cwd: projectRoot }),
-      execAsync('git log -1 --pretty=%B', { cwd: projectRoot }),
+      execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: projectRoot }),
+      execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: projectRoot }),
+      execFileAsync('git', ['log', '-1', '--pretty=%B'], { cwd: projectRoot }),
     ]);
     return {
       ref: refResult.stdout.trim(),
@@ -218,7 +221,7 @@ async function getGitInfo(projectRoot: string): Promise<{ ref?: string; sha?: st
       message: messageResult.stdout.trim().slice(0, 200), // Truncate long messages
     };
   } catch {
-    return {};
+    return {}; // not a git checkout, or no git: the deploy carries no commit info
   }
 }
 
@@ -363,11 +366,12 @@ async function copyVisibleDependency(
   );
 }
 
-async function createProjectContextTarball(projectRoot: string, outputPath: string): Promise<void> {
+async function createProjectContextTarball(projectRoot: string, distDir: string, outputPath: string): Promise<void> {
   const root = await realpath(projectRoot);
-  const distRoot = await realpath(join(root, 'dist'));
+  const distRoot = await realpath(distDir);
   const modulesRoot = await realpath(join(root, 'node_modules'));
   assertInsideBoundary(root, distRoot, 'dist');
+  if (distRoot === root) throw new Error('Refusing to package the project root as build output.');
   assertInsideBoundary(root, modulesRoot, 'node_modules');
 
   const packageJsonPath = join(root, 'package.json');
@@ -392,8 +396,8 @@ async function createProjectContextTarball(projectRoot: string, outputPath: stri
         throw new Error('Refusing deploy dist/package.json unless it is an ordinary file.');
       }
       distMetadata = await readPackageMetadata(stagedDistPackageJson);
-    } catch (error: any) {
-      if (error?.code !== 'ENOENT') throw error;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
     }
 
     const runtimeDependencies = new Set([
@@ -548,9 +552,9 @@ async function readBuiltManifest(distDir: string): Promise<DeployManifest> {
 async function assertProjectContext(projectRoot: string, distDir: string): Promise<void> {
   const root = resolve(projectRoot);
   const built = resolve(distDir);
-  if (relative(root, built) !== 'dist') {
+  if (dirname(built) !== root) {
     throw new Error(
-      'Dedicated routes and server-rendered pages require dist/ directly under the project root. ' +
+      'Dedicated routes and server-rendered pages require build output directly under the project root. ' +
       `Received build output at ${distDir}.`,
     );
   }
@@ -619,7 +623,7 @@ export async function deployToVura(options: DeployToVuraOptions): Promise<Deploy
         );
       }
       await assertProjectContext(projectRoot, distDir);
-      await createProjectContextTarball(resolve(projectRoot), tarballPath);
+      await createProjectContextTarball(projectRoot, distDir, tarballPath);
     } else {
       await createTarball(distDir, tarballPath);
     }
@@ -647,8 +651,8 @@ export async function deployToVura(options: DeployToVuraOptions): Promise<Deploy
     });
 
     if (!createRes.ok) {
-      const err = await createRes.json().catch(() => ({ error: { message: 'Upload failed' } }));
-      const message = (err as any).error?.message || 'Upload failed';
+      const err: unknown = await createRes.json().catch(() => null);
+      const message = apiErrorMessage(err) || 'Upload failed';
       throw new Error(presentDeploymentLog(String(message)));
     }
 
@@ -770,4 +774,12 @@ async function pollDeployment(
     `Deployment is still running after about ${timeoutMinutes} minute(s) ` +
     `(${maxPolls} checks). Inspect it with vura deployments.`,
   );
+}
+
+/** `error.message` from a Vura API error body (`{ error: { message } }`), if it has one. */
+function apiErrorMessage(body: unknown): string | undefined {
+  if (typeof body !== 'object' || body === null || !('error' in body)) return undefined;
+  const { error } = body;
+  if (typeof error !== 'object' || error === null || !('message' in error)) return undefined;
+  return typeof error.message === 'string' ? error.message : undefined;
 }

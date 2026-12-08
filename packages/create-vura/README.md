@@ -6,7 +6,7 @@ Scaffold a new [Vura](https://vura.io) project.
 
 ## What it does
 
-`create-vura` writes a ready-to-run Vura scaffold and installs dependencies. Dependency installation is part of a successful scaffold — if `npm install` fails (e.g. the `@celsian/` scope is not yet accessible to you), the command exits non-zero so the problem is not silently swallowed. Pass `--no-install` to write the files without installing.
+`create-vura` writes a ready-to-run Vura scaffold and installs dependencies (exiting non-zero if installation fails). Pass `--no-install` to write files without installing.
 
 ## Usage
 
@@ -32,7 +32,10 @@ my-app/
 ├── tsconfig.json
 ├── .gitignore
 ├── README.md
+├── AGENTS.md
+├── CLAUDE.md
 └── src/
+    ├── styles.ts         # shared CSS tokens and styles
     ├── api/
     │   ├── hello.ts      # serverless GET route
     │   ├── health.ts     # health-check route
@@ -48,14 +51,15 @@ my-app/
 
 ```sh
 cd my-app
-npm run dev    # starts Vite + API middleware
-npm run build  # builds for production
+npm run dev        # starts the standalone Vura dev server (or Vite if installed)
+npm run build      # builds for production
+npm run typecheck  # runs tsc --noEmit
 ```
 
 ## Documentation
 
-- [Quick start — /ladder/0-create/](https://vura.io/ladder/0-create/)
+- [Quick start (/ladder/0-create/)](https://vura.io/ladder/0-create/)
 
 ## License
 
-MIT — and [it will stay MIT](https://github.com/CelsianJs/vura/blob/main/GOVERNANCE.md).
+MIT, and [it will stay MIT](https://github.com/CelsianJs/vura/blob/main/GOVERNANCE.md).

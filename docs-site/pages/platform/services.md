@@ -47,9 +47,20 @@ Your app must listen on `process.env.PORT` (3001) and host `process.env.HOST` (l
 
 On **Settings → Environment Variables**, choose **All services** or one service. A service gets the all-services values, overridden by its own. The build only sees all-services values. Names starting with `FLY_`, `R2_`, `CLOUDFLARE_`, `EDGE_`, `HOT_ORIGIN_`, `INTERNAL_EDGE_`, `VURA_ORIGIN_AUTH_`, `VURA_RUNTIME_` or `VURA_SERVICE_` are reserved at runtime. If you need one during the build, save it for **All services** with target "Build" instead.
 
-## Client IP
+## Client IP and proxy trust
 
-Read the caller's address from `x-vura-client-ip`. The Vura edge always overwrites it from Cloudflare's verified connecting IP before your request reaches your service, so it is the one header you can trust. `x-forwarded-for`, `x-real-ip` and `fly-client-ip` are also rewritten to the same address for compatibility with generic middleware, but `x-vura-client-ip` is the canonical, documented one to read.
+Read the caller's address from `x-vura-client-ip`. The Vura edge always overwrites it from Cloudflare's verified connecting IP before your request reaches your service, so it is the one header you can trust. `x-forwarded-for` and `x-real-ip` are also rewritten to the same address for compatibility with generic middleware, but `x-vura-client-ip` is the canonical, documented header to read.
+
+On the platform control plane, reverse-proxy trust for client IP extraction and unauthenticated rate limiting is configured explicitly through `TRUSTED_PROXY_IPS` (validated as strict IPv4/IPv6 addresses). Invalid entries are ignored and when `TRUSTED_PROXY_IPS` is unset, the API fails closed to the direct socket address rather than trusting arbitrary `X-Forwarded-For` headers.
+
+## Platform operational posture
+
+Vura Platform's control plane and dashboard follow four production invariants:
+
+- **Single unified dashboard (`dashboard-next`):** `app.vura.io` is served exclusively by `dashboard-next`; the legacy dashboard has been decommissioned and removed.
+- **Explicit build phase separation:** deployments track `git_source` builds (build-worker phases from a repository commit) separately from `cli_prebuilt` uploads (`vura deploy` `artifact_ingest`), reporting per-phase timings as a wall-clock envelope so concurrent control-plane lanes are never double-counted.
+- **Bounded retries, timeouts, and caches:** outbound provider requests (edge routing, object storage, custom hostnames, GitHub checks, transactional email) enforce explicit `AbortSignal.timeout` deadlines with bounded exponential retry/backoff. In-memory fallback rate-limit counters and derived-key caches use strict LRU caps.
+- **Kamal-managed API operations:** the platform API runs as a non-root container (`USER node`) orchestrated with Kamal alongside its Valkey store, using explicit `TRUSTED_PROXY_IPS` configuration, pre-flight database migration verification, and one-command container rollbacks.
 
 ## Deploys, promotion and rollback
 

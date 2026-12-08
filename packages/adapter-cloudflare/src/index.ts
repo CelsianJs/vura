@@ -13,66 +13,41 @@
 
 import { writeFile, mkdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  vuraCoreRuntimeShimContents,
-  serverlessRevalidateStubs,
   pruneStaleOutputs,
-  GLOBAL_HOOKS_FILENAMES,
+  findGlobalHooksFile,
   serverPagesOf,
   pageDegradations,
   generatePagesModuleSource,
   bundlePagesModule,
   collectPageAssets,
   copyPageAssets,
+  writeAssetSecurityHeaders,
+  resolveSecurityHeaders,
+  checkSecurityConfig,
+  withSecurityHeaders,
+  securityHeadersSource,
+  HOOK_HELPERS_SOURCE,
+  HEADER_ACCESSORS_SOURCE,
+  adapterCorePackageDir,
+  serverlessRuntimeShimPlugin,
+  bundleScheduledTaskRunner,
+  NOT_FOUND_HTML,
+  RUN_API_REQUEST_SOURCE,
+  QUERY_FROM_URL_SOURCE,
+  ROUTE_PARAMS_SOURCE,
+  VALIDATE_REQUEST_SOURCE,
+  PARSE_BODY_SOURCE,
+  taskNameFromPattern,
+  taskRunConfig,
 } from '@celsian/vura-core';
-import type { ThenAdapter, AdapterBuildContext } from '@celsian/vura-core';
-import type { RouteManifest, ApiRoute, PageRoute } from '@celsian/vura-core';
+import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
+import type { ApiRoute, PageRoute } from '@celsian/vura-core';
 
 
-const require = createRequire(import.meta.url);
-
-function resolveCorePackageDir(): string {
-  try {
-    return dirname(require.resolve('@celsian/vura-core'));
-  } catch {
-    const localCore = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', '@celsian', 'vura-core');
-    return join(localCore, existsSync(join(localCore, 'src')) ? 'src' : 'dist');
-  }
-}
-
-const CORE_PACKAGE_DIR = resolveCorePackageDir();
-
-function coreModuleExt(moduleName: string): string {
-  return existsSync(join(CORE_PACKAGE_DIR, `${moduleName}.ts`)) ? 'ts' : 'js';
-}
-
-function vuraCoreRuntimeShimPlugin() {
-  return {
-    name: 'vura-core-runtime-shim',
-    setup(build: any) {
-      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
-        path: join(CORE_PACKAGE_DIR, `jsx-runtime.${coreModuleExt('jsx-runtime')}`),
-      }));
-      build.onResolve({ filter: /^@celsian\/vura-core$/ }, () => ({
-        path: '@celsian/vura-core',
-        namespace: 'vura-core-runtime-shim',
-      }));
-      build.onLoad({ filter: /.*/, namespace: 'vura-core-runtime-shim' }, () => ({
-        loader: 'js',
-        resolveDir: CORE_PACKAGE_DIR,
-        contents: vuraCoreRuntimeShimContents({
-          packageDir: CORE_PACKAGE_DIR,
-          // Workers bundles carry no Node server runtime.
-          includeServerRuntime: false,
-          extra: serverlessRevalidateStubs('Workers'),
-        }),
-      }));
-    },
-  };
-}
+const CORE_PACKAGE_DIR = adapterCorePackageDir(import.meta.url);
 
 // ─── Types ───
 
@@ -139,10 +114,10 @@ export function generateWranglerToml(
 ): string {
   const lines: string[] = [];
 
-  lines.push(`name = "${options.name}"`);
+  lines.push(`name = ${JSON.stringify(options.name)}`);
   lines.push(`main = "entry.js"`);
   lines.push(
-    `compatibility_date = "${options.compatibilityDate ?? toDateString(new Date())}"`,
+    `compatibility_date = ${JSON.stringify(options.compatibilityDate ?? toDateString(new Date()))}`,
   );
   lines.push('');
 
@@ -168,7 +143,7 @@ export function generateWranglerToml(
   if (assetsDir) {
     lines.push('# Prerendered pages, client bundles and public/ files.');
     lines.push('[assets]');
-    lines.push(`directory = "${assetsDir}"`);
+    lines.push(`directory = ${JSON.stringify(assetsDir)}`);
     lines.push('binding = "ASSETS"');
     lines.push('html_handling = "drop-trailing-slash"');
     lines.push('not_found_handling = "none"');
@@ -180,9 +155,9 @@ export function generateWranglerToml(
     lines.push('# Routes');
     for (const route of options.routes) {
       lines.push('[[routes]]');
-      lines.push(`pattern = "${route.pattern}"`);
+      lines.push(`pattern = ${JSON.stringify(route.pattern)}`);
       if (route.zone_name) {
-        lines.push(`zone_name = "${route.zone_name}"`);
+        lines.push(`zone_name = ${JSON.stringify(route.zone_name)}`);
       }
       lines.push('');
     }
@@ -193,10 +168,10 @@ export function generateWranglerToml(
     lines.push('# KV Namespaces');
     for (const kv of options.kv) {
       lines.push('[[kv_namespaces]]');
-      lines.push(`binding = "${kv.binding}"`);
-      lines.push(`id = "${kv.id}"`);
+      lines.push(`binding = ${JSON.stringify(kv.binding)}`);
+      lines.push(`id = ${JSON.stringify(kv.id)}`);
       if (kv.preview_id) {
-        lines.push(`preview_id = "${kv.preview_id}"`);
+        lines.push(`preview_id = ${JSON.stringify(kv.preview_id)}`);
       }
       lines.push('');
     }
@@ -207,9 +182,9 @@ export function generateWranglerToml(
     lines.push('# D1 Databases');
     for (const d1 of options.d1) {
       lines.push('[[d1_databases]]');
-      lines.push(`binding = "${d1.binding}"`);
-      lines.push(`database_name = "${d1.database_name}"`);
-      lines.push(`database_id = "${d1.database_id}"`);
+      lines.push(`binding = ${JSON.stringify(d1.binding)}`);
+      lines.push(`database_name = ${JSON.stringify(d1.database_name)}`);
+      lines.push(`database_id = ${JSON.stringify(d1.database_id)}`);
       lines.push('');
     }
   }
@@ -219,8 +194,8 @@ export function generateWranglerToml(
     lines.push('# R2 Buckets');
     for (const r2 of options.r2) {
       lines.push('[[r2_buckets]]');
-      lines.push(`binding = "${r2.binding}"`);
-      lines.push(`bucket_name = "${r2.bucket_name}"`);
+      lines.push(`binding = ${JSON.stringify(r2.binding)}`);
+      lines.push(`bucket_name = ${JSON.stringify(r2.bucket_name)}`);
       lines.push('');
     }
   }
@@ -230,7 +205,7 @@ export function generateWranglerToml(
   if (cronTasks.length > 0) {
     lines.push('# Cron Triggers');
     lines.push('[triggers]');
-    lines.push(`crons = [${cronTasks.map(r => `"${r.config.schedule}"`).join(', ')}]`);
+    lines.push(`crons = [${cronTasks.map(r => JSON.stringify(String(r.config.schedule))).join(', ')}]`);
     lines.push('');
   }
 
@@ -269,6 +244,8 @@ export function generateWorkerEntry(
    * under dist/static or dist/public. It decides the 404 shape, not routing.
    */
   hasPages = false,
+  /** vura.config `security`: the default response headers. */
+  security?: SecurityConfig,
 ): string {
   const imports: string[] = [];
   const routeTable: string[] = [];
@@ -277,9 +254,9 @@ export function generateWorkerEntry(
   for (const [index, route] of routes.entries()) {
     const varName = `${routeToVarName(route)}_http_${index}`;
     const importPath = `./routes/${moduleNames.get(route)}`;
-    imports.push(`import * as ${varName} from '${importPath}';`);
+    imports.push(`import * as ${varName} from ${JSON.stringify(importPath)};`);
 
-    routeTable.push(`  { pattern: '${route.urlPattern}', methods: [${route.methods.map(m => `'${m}'`).join(', ')}], handlers: ${varName} },`);
+    routeTable.push(`  { pattern: ${JSON.stringify(route.urlPattern)}, methods: ${JSON.stringify(route.methods)}, handlers: ${varName} },`);
   }
 
   // Import task route handlers
@@ -288,12 +265,14 @@ export function generateWorkerEntry(
   for (const [index, route] of taskRoutes.entries()) {
     const varName = `${routeToVarName(route)}_task_${index}`;
     const importPath = `./routes/${moduleNames.get(route)}`;
-    taskImports.push(`import * as ${varName} from '${importPath}';`);
-    const taskName = route.urlPattern.replace(/^\/api\//, '').replace(/\//g, '.');
-    const schedule = route.config.schedule ? `'${route.config.schedule}'` : 'null';
-    taskTable.push(`  { name: '${taskName}', handler: ${varName}.POST, schedule: ${schedule} },`);
+    taskImports.push(`import * as ${varName} from ${JSON.stringify(importPath)};`);
+    const taskName = taskNameFromPattern(route.urlPattern);
+    const schedule = JSON.stringify(route.config.schedule ?? null);
+    const config = JSON.stringify(taskRunConfig(route.config));
+    taskTable.push(`  { name: ${JSON.stringify(taskName)}, handler: ${varName}.POST, schedule: ${schedule}, config: ${config} },`);
   }
 
+  if (taskTable.length > 0) imports.push("import { runTaskOnce } from './task-runner.js';");
   const allImports = [...imports, ...taskImports].join('\n');
   const hooksImport = globalHooksFile
     ? "import * as globalHooksMod from './hooks.js';"
@@ -317,146 +296,46 @@ export function generateWorkerEntry(
   return `${allImports}
 ${hooksImport}
 ${pagesImport}
+${securityHeadersSource(resolveSecurityHeaders(security))}
 
 const routes = [
 ${routeTable.join('\n')}
 ];
 
+${ROUTE_PARAMS_SOURCE}
+
+const compiledRoutes = routes.map(route => ({ route, ...compileRoutePattern(route.pattern) }));
+
+// params is null for a malformed escape in a matched segment, which the Node
+// server answers with a 400.
 function matchRoute(pathname, method) {
-  for (const route of routes) {
+  for (const { route, regex, paramNames } of compiledRoutes) {
     if (!route.methods.includes(method)) continue;
-    const paramNames = [];
-    let regexStr = '';
-    let i = 0;
-    while (i < route.pattern.length) {
-      if (route.pattern[i] === ':' && i > 0 && route.pattern[i-1] === '/') {
-        let name = ''; i++;
-        while (i < route.pattern.length && /[a-zA-Z0-9_]/.test(route.pattern[i])) { name += route.pattern[i]; i++; }
-        paramNames.push(name); regexStr += '([^/]+)';
-      } else if (route.pattern[i] === '*') {
-        let name = ''; i++;
-        while (i < route.pattern.length && /[a-zA-Z0-9_]/.test(route.pattern[i])) { name += route.pattern[i]; i++; }
-        paramNames.push(name || '*'); regexStr += '(.*)';
-      } else {
-        const ch = route.pattern[i];
-        if ('.+?^\${}()|[]\\\\'.includes(ch)) regexStr += '\\\\' + ch;
-        else regexStr += ch;
-        i++;
-      }
-    }
-    const match = pathname.match(new RegExp('^' + regexStr + '\$'));
-    if (match) {
-      const params = {};
-      paramNames.forEach((name, idx) => { try { params[name] = decodeURIComponent(match[idx + 1]); } catch { params[name] = match[idx + 1]; } });
-      return { route, params };
-    }
+    const match = matchRoutePath(regex, pathname);
+    if (match) return { route, params: routeParamsFromMatch(paramNames, match) };
   }
   return null;
 }
 
-// Byte-identical to what-fw's own unmatched-route 404, which is what the Node
-// server returns for a path that is not an API route and not a page.
-const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 \u2014 Not Found</h1></body></html>';
+// What the Node server returns for a path that is not an API route and not a page.
+const NOT_FOUND_HTML = ${JSON.stringify(NOT_FOUND_HTML)};
 
-function parseBody(request) {
-  const ct = request.headers.get('content-type') || '';
-  if (!request.body) return Promise.resolve(null);
-  if (ct.includes('application/json')) return request.json().catch(() => null);
-  if (ct.includes('application/x-www-form-urlencoded')) return request.text().then(t => Object.fromEntries(new URLSearchParams(t)));
-  return request.text();
-}
+${PARSE_BODY_SOURCE}
 
-// The hot server and core's dist/functions/ entry both hand a hook a request
-// whose headers answer .get(); these two adapters hand it a plain lowercased
-// object, so the auth snippet the hooks reference prints —
-// req.headers.get('authorization') — threw here. A hooks file is written once
-// and deployed to every target, so the accessor is added rather than the object
-// replaced: .get/.has are non-enumerable, so Object.keys, spread and
-// JSON.stringify over req.headers are unchanged and existing
-// req.headers['x-thing'] reads keep working.
-function withHeaderAccessors(headers) {
-  const read = (name) => {
-    const value = headers[String(name).toLowerCase()];
-    return value === undefined ? null : value;
-  };
-  Object.defineProperties(headers, {
-    get: { value: read, writable: true, configurable: true, enumerable: false },
-    has: { value: (name) => read(name) !== null, writable: true, configurable: true, enumerable: false },
-  });
-  return headers;
-}
+${HEADER_ACCESSORS_SOURCE}
 
-function normalizeHooks(hooks) {
-  if (!hooks) return undefined;
-  return {
-    onRequest: hooks.onRequest ? (Array.isArray(hooks.onRequest) ? hooks.onRequest : [hooks.onRequest]) : undefined,
-    onError: hooks.onError ? (Array.isArray(hooks.onError) ? hooks.onError : [hooks.onError]) : undefined,
-    onResponse: hooks.onResponse ? (Array.isArray(hooks.onResponse) ? hooks.onResponse : [hooks.onResponse]) : undefined,
-  };
-}
+${VALIDATE_REQUEST_SOURCE}
 
-function validationIssues(target, error) {
-  const issues = (error && Array.isArray(error.issues)) ? error.issues : [{ path: [], message: error?.message || 'Invalid value' }];
-  return { target, issues: issues.map(i => ({ path: Array.isArray(i.path) ? i.path.join('.') : String(i.path || ''), message: i.message || 'Invalid value', ...(i.code ? { code: i.code } : {}) })) };
-}
+${QUERY_FROM_URL_SOURCE}
 
-function validateRequest(req, schema) {
-  const errors = [];
-  if (schema.body) {
-    const r = schema.body.safeParse(req.parsedBody);
-    if (!r.success) errors.push(validationIssues('body', r.error));
-    else { req.parsedBody = r.data; req.body = r.data; }
-  }
-  if (schema.query) {
-    const r = schema.query.safeParse(req.query);
-    if (!r.success) errors.push(validationIssues('query', r.error));
-    // Match the celsian runtime: the validated+coerced output replaces
-    // req.query, so reading it never hands back input that skipped the schema.
-    // req.parsedQuery is the explicitly-typed alias.
-    else { req.parsedQuery = r.data; req.query = r.data; }
-  }
-  if (schema.params) {
-    const r = schema.params.safeParse(req.params);
-    if (!r.success) errors.push(validationIssues('params', r.error));
-    else req.params = r.data;
-  }
-  if (errors.length > 0) {
-    const issueCount = errors.reduce((acc, e) => acc + e.issues.length, 0);
-    const message = 'Validation failed: ' + issueCount + ' issue' + (issueCount > 1 ? 's' : '') + ' in ' + errors.map(e => e.target).join(', ');
-    return { statusCode: 400, body: { error: message, code: 'VALIDATION_ERROR', details: errors } };
-  }
-  req.validated = { body: req.parsedBody, query: schema.query ? req.parsedQuery : req.query, params: req.params };
-  return null;
-}
+${HOOK_HELPERS_SOURCE}
 
-// Global hooks run before the route's own, in each phase. Same merge the
-// generated dist/functions/ entry does: an app-wide auth or audit hook has to
-// see a request before anything a single route registered.
-function mergeHooks(globalHooks, routeHooks) {
-  const merged = (name) => [...(globalHooks?.[name] || []), ...(routeHooks?.[name] || [])];
-  return { onRequest: merged('onRequest'), onError: merged('onError'), onResponse: merged('onResponse') };
-}
-
-async function runHooks(hooks, ...args) {
-  if (!hooks) return;
-  for (const hook of hooks) await hook(...args);
-}
-
-async function runOnError(err, req, reply, lifecycleHooks) {
-  if (!lifecycleHooks?.onError?.length) return { handled: false, error: err };
-  let handled = false;
-  for (const hook of lifecycleHooks.onError) {
-    try { await hook(err, req, reply); handled = true; }
-    catch (hookErr) { err = hookErr; }
-  }
-  return { handled, error: err };
-}
+${RUN_API_REQUEST_SOURCE}
 
 const globalHooks = normalizeHooks(globalHooksMod);
 
 ${taskTable.length > 0 ? `const taskRoutes = [\n${taskTable.join('\n')}\n];\n` : ''}
-export default {
-  async fetch(request, env, ctx) {
+async function handleFetch(request, env, ctx) {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
 
@@ -487,97 +366,46 @@ export default {
       method,
       url: url.pathname,
       headers: withHeaderAccessors(Object.fromEntries(request.headers.entries())),
-      params: match.params,
-      query: Object.fromEntries(url.searchParams.entries()),
+      params: match.params || {},
+      query: queryFromUrl(url),
       body,
       parsedBody: body,
       __cf_env: env,
       __cf_ctx: ctx,
     };
 
-    let statusCode = 200;
-    const responseHeaders = { 'content-type': 'application/json' };
-    let responseBody = null;
-    // reply.headers is the header record itself, and the response below is
-    // built from reply.headers rather than from this variable, so a hook that
-    // replaces the property is read rather than ignored. cookieSession is why:
-    // it commits a session by putting a Proxy here whose ownKeys/get traps add
-    // set-cookie only when the session changed, which is the one seam that
-    // covers a handler returning a plain object — that path never calls
-    // reply.json. Without the property the hook crashed on a Proxy over undefined
-    // before any handler ran; with it but reading the local, every plain-object
-    // response silently lost its Set-Cookie. Measured in workerd: the Headers
-    // constructor drives ownKeys, getOwnPropertyDescriptor and get on the
-    // Proxy, so the injected header reaches the wire.
-    const reply = {
-      headers: responseHeaders,
-      status(code) { statusCode = code; return reply; },
-      header(name, value) { responseHeaders[name] = value; return reply; },
-      json(data) { responseBody = JSON.stringify(data); return null; },
-      send(data) { responseBody = data; return null; },
-      redirect(url, status) { statusCode = status || 302; responseHeaders.location = url; responseBody = 'Redirecting to ' + url; return null; },
-    };
-
-    const startedAt = performance.now();
-    let result;
-    let hadError = false;
-    try {
-      await runHooks(lifecycleHooks.onRequest, req, reply);
-      // Validation moved behind the onRequest hooks and inside the try, which
-      // is where the generated dist/functions/ entry has always had it. It was
-      // in front, and returning early: an unauthenticated caller got the
-      // route's 400 schema report instead of the hooks file's 401, and
-      // onResponse — documented as running once per request whatever the
-      // outcome — never saw a rejected request at all.
-      if (routeSchema && responseBody === null) {
-        const validationError = validateRequest(req, routeSchema);
-        if (validationError) {
-          statusCode = validationError.statusCode;
-          responseBody = JSON.stringify(validationError.body);
-        }
-      }
-      // A hook that answered (reply.json/send/redirect) short-circuits the
-      // handler. Without this the handler still ran behind a hook's 401: the
-      // caller saw the 401, and the handler had already charged the API call,
-      // written the row, or read the record it was being denied.
-      if (responseBody === null) result = await handlerFn(req, reply);
-    } catch (err) {
-      hadError = true;
-      // Only an error Vura constructed may choose its own status — see the
-      // note in core's generateFunctionEntry. Brand-keyed rather than an
-      // instanceof check because each bundle inlines its own copy of core.
-      statusCode = err && err[Symbol.for('vura.http-error')] === true && err.statusCode ? err.statusCode : 500;
-      const errorResult = await runOnError(err, req, reply, lifecycleHooks);
-      if (!errorResult.handled && responseBody === null) {
-        responseBody = JSON.stringify({ error: statusCode === 500 ? 'Internal Server Error' : (errorResult.error?.message || 'Request failed') });
-      }
-    } finally {
-      const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-      try { await runHooks(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError }); } catch {}
-    }
-
-    if (result instanceof Response) return result;
-    if (responseBody !== null) return new Response(responseBody, { status: statusCode, headers: reply.headers });
-    if (result && typeof result === 'object') return new Response(JSON.stringify(result), { status: statusCode, headers: reply.headers });
+    // A malformed escape in a matched segment: the Node server answers it from
+    // its router, before any hook.
+    const rejection = match.params === null ? { statusCode: 400, body: MALFORMED_URI_BODY } : null;
+    const outcome = await runApiRequest(req, handlerFn, lifecycleHooks, routeSchema, rejection);
+    if (outcome.result instanceof Response) return outcome.result;
+    if (outcome.body !== null) return new Response(outcome.body, { status: outcome.statusCode, headers: outcome.headers });
+    if (outcome.result && typeof outcome.result === 'object') return new Response(JSON.stringify(outcome.result), { status: outcome.statusCode, headers: outcome.headers });
     return new Response(null, { status: 204 });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    return withSecurityHeaders(await handleFetch(request, env, ctx));
   },
 ${taskTable.length > 0 ? `
   async scheduled(event, env, ctx) {
     // Execute all task routes that have schedules
     const results = [];
     for (const task of taskRoutes) {
-      if (task.schedule !== event.cron) continue;
-      if (typeof task.handler === 'function') {
-        try {
-          const result = await task.handler({
-            taskId: String(Date.now()),
-            input: { _cron: true, _schedule: task.schedule },
-            attempt: 1,
-          });
-          results.push({ task: task.name, status: 'completed', result });
-        } catch (err) {
-          results.push({ task: task.name, status: 'failed', error: err.message });
-        }
+      if (task.schedule !== event.cron || typeof task.handler !== 'function') continue;
+      try {
+        const taskId = String(Date.now());
+        const run = await runTaskOnce({
+          name: task.name,
+          config: task.config,
+          handler: (ctx) => task.handler({ ...ctx, taskId }),
+        }, { input: { _cron: true, _schedule: task.schedule }, keepAlive: true });
+        results.push(run.status === 'failed'
+          ? { task: task.name, status: run.status, error: run.error }
+          : { task: task.name, status: run.status, result: run.result });
+      } catch (err) {
+        results.push({ task: task.name, status: 'failed', error: err instanceof Error ? err.message : String(err) });
       }
     }
     return results;
@@ -605,8 +433,12 @@ ${taskTable.length > 0 ? `
  *
  * export default createWorkerHandler(app);
  * ```
+ *
+ * Responses get Vura's default security headers unless the app set its own;
+ * `options.security` takes the same value as vura.config `security`.
  */
-export function createWorkerHandler(app: CelsianApp): CloudflareWorkerHandler {
+export function createWorkerHandler(app: CelsianApp, options: { security?: SecurityConfig } = {}): CloudflareWorkerHandler {
+  const securityHeaders = resolveSecurityHeaders(checkSecurityConfig(options.security, 'createWorkerHandler security'));
   return {
     async fetch(
       request: Request,
@@ -616,7 +448,7 @@ export function createWorkerHandler(app: CelsianApp): CloudflareWorkerHandler {
       // Attach CF bindings to the request so handlers can access KV, D1, R2, etc.
       (request as CloudflareRequest).__cf_env = env;
       (request as CloudflareRequest).__cf_ctx = ctx;
-      return app.handle(request);
+      return withSecurityHeaders(await app.handle(request), securityHeaders);
     },
   };
 }
@@ -641,7 +473,7 @@ export function createWorkerHandler(app: CelsianApp): CloudflareWorkerHandler {
  * });
  * ```
  */
-export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapter {
+export function cloudflareAdapter(options: CloudflareAdapterOptions): VuraAdapter {
   return {
     name: 'cloudflare',
 
@@ -668,8 +500,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapte
 
       // Pages. Static, client and hybrid pages are already rendered into
       // dist/static by `vura build`; server-mode pages need a renderer inside
-      // the Worker. Both were dropped entirely until now — the build printed
-      // the page table and shipped an API-only Worker.
+      // the Worker.
       const serverPages = serverPagesOf(manifest);
       for (const warning of pageDegradations(manifest, 'Cloudflare Workers')) {
         console.warn(warning);
@@ -678,9 +509,8 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapte
       // Group routes by workerGroup config key (if specified in route config)
       const workerGroups = groupRoutesByWorker(serverlessRoutes, options.workerGroup);
       // Pages belong to the site, so they go to the default worker. A grouped
-      // build whose routes all carry a group has no default worker at all, and
-      // without this the pages would have nowhere to land and would be dropped
-      // in silence a second time.
+      // build whose routes all carry a group has no default worker otherwise,
+      // and its pages would be dropped.
       if (manifest.pages.length > 0 && !workerGroups.__default__) {
         workerGroups.__default__ = [];
       }
@@ -712,6 +542,10 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapte
         let assetsWritten = new Set<string>();
         if (assets.length > 0) {
           assetsWritten = await copyPageAssets(assets, assetsDir);
+          // Workers Static Assets answers these files before the Worker runs,
+          // so the default security headers reach them through _headers.
+          const headersFile = await writeAssetSecurityHeaders(assetsDir, resolveSecurityHeaders(ctx.security));
+          if (headersFile) assetsWritten.add(headersFile);
         }
 
         // Generate wrangler.toml
@@ -741,8 +575,15 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions): ThenAdapte
         const entry = generateWorkerEntry(
           routes, projectRoot, workerDir, taskRoutes, groupHooksFile,
           groupServerPages.length > 0, isDefault && (manifest.pages.length > 0 || assets.length > 0),
+          ctx.security,
         );
         await writeFile(join(workerDir, 'entry.js'), entry);
+        const taskRunnerOutfile = join(workerDir, 'task-runner.js');
+        if (taskRoutes.length > 0) {
+          await bundleScheduledTaskRunner(CORE_PACKAGE_DIR, taskRunnerOutfile);
+        } else {
+          await rm(taskRunnerOutfile, { force: true });
+        }
         const routesDir = join(workerDir, 'routes');
         const emitted = new Set<string>();
         const moduleNames = routeModuleFileNames([...routes, ...taskRoutes]);
@@ -884,22 +725,9 @@ async function bundleRouteModule(route: Pick<ApiRoute, 'filePath'>, projectRoot:
       join(process.cwd(), 'node_modules'),
       join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules'),
     ],
-    plugins: [vuraCoreRuntimeShimPlugin()],
+    plugins: [serverlessRuntimeShimPlugin(CORE_PACKAGE_DIR, 'Workers')],
     external: ['what-framework', 'what-framework/*'],
   });
-}
-
-/**
- * Find the project's conventional global hooks file, if it has one.
- *
- * Same list core, the CLI's dev server and the Vite plugin all read, so a file
- * the dev server picks up is the file the deployment artifact gets.
- */
-function findGlobalHooksFile(projectRoot: string): string | null {
-  for (const filename of GLOBAL_HOOKS_FILENAMES) {
-    if (existsSync(join(projectRoot, filename))) return filename;
-  }
-  return null;
 }
 
 /**
@@ -938,11 +766,9 @@ async function bundleGlobalHooksModule(
 /**
  * Bundle the generated pages module for the Worker.
  *
- * A page that cannot be bundled fails the build, by name, with the pages
- * listed. It is not skipped and not warned over, for the same reason the hooks
- * file is not: the whole defect being fixed here is a build that reported
- * success and served no pages. Degrading to "API-only Worker, quietly" would be
- * that defect with a new cause.
+ * A page that cannot be bundled fails the build, with the pages listed. It is
+ * not skipped, for the same reason the hooks file is not: a build that reports
+ * success and ships an API-only Worker serves 404 for every page.
  */
 async function bundleServerPagesModule(
   sourcePath: string,

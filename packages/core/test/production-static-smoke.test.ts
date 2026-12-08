@@ -5,7 +5,7 @@ import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { build } from '../src/build.js';
-import { reservePort } from './reserve-port.js';
+import { listeningPort } from './listening-port.js';
 import type { RouteManifest } from '../src/manifest.js';
 
 const childProcesses = new Set<ChildProcess>();
@@ -30,7 +30,6 @@ async function httpGet(port: number, path: string): Promise<{ statusCode: number
 }
 
 async function startServer(root: string, manifest: RouteManifest): Promise<{ port: number; child: ChildProcess }> {
-  const port = await reservePort();
   // Phase B: use build() to produce a bundled, self-contained entry.js
   const buildResult = await build(manifest, {}, root);
   const entryPath = buildResult.serverEntry;
@@ -39,28 +38,11 @@ async function startServer(root: string, manifest: RouteManifest): Promise<{ por
   const child = fork(entryPath, [], {
     cwd: serverDir,
     stdio: 'pipe',
-    env: { ...process.env, NODE_ENV: 'production', THEN_LOG_LEVEL: 'error', PORT: String(port) },
+    env: { ...process.env, NODE_ENV: 'production', THEN_LOG_LEVEL: 'error', PORT: '0' },
   });
   childProcesses.add(child);
 
-  await new Promise<void>((resolve, reject) => {
-    let stderr = '';
-    const timeout = setTimeout(() => reject(new Error('server did not start' + (stderr ? `\n${stderr}` : ''))), 5000);
-    child.stdout?.on('data', (data: Buffer) => {
-      if (data.toString().includes('listening')) {
-        clearTimeout(timeout);
-        resolve();
-      }
-    });
-    child.stderr?.on('data', (data: Buffer) => { stderr += data.toString(); });
-    child.on('error', (error) => { clearTimeout(timeout); reject(error); });
-    child.on('exit', (code) => {
-      if (code !== 0 && code !== null) {
-        clearTimeout(timeout);
-        reject(new Error(`server exited with code ${code}${stderr ? `\n${stderr}` : ''}`));
-      }
-    });
-  });
+  const port = await listeningPort(child);
 
   return { port, child };
 }

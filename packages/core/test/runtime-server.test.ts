@@ -7,6 +7,9 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { startVuraServer, type VuraServer } from '../src/runtime/server.js';
 import { h } from 'what-framework';
 
@@ -97,6 +100,45 @@ describe('startVuraServer', () => {
       else process.env.NODE_ENV = previousNodeEnv;
       if (previousHost === undefined) delete process.env.HOST;
       else process.env.HOST = previousHost;
+    }
+  }, 10000);
+
+  it('sends the security headers on every reply, lets middleware replace one, and keeps its static replies private', async () => {
+    const publicDir = mkdtempSync(join(tmpdir(), 'vura-server-headers-'));
+    mkdirSync(join(publicDir, 'account'));
+    writeFileSync(join(publicDir, 'robots.txt'), 'User-agent: *\n');
+    writeFileSync(join(publicDir, 'account', 'avatar.txt'), 'avatar');
+    try {
+      srv = await startVuraServer({
+        port: 0, host: '127.0.0.1', installSignalHandlers: false,
+        staticDirs: [publicDir],
+        apiRoutes: [{
+          urlPattern: '/api/ping', methods: ['GET'], kind: 'serverless', filePath: 'src/api/ping.ts', config: {},
+          module: { GET: async (_req: any, reply: any) => reply.json({ pong: true }) },
+        } as any],
+        pages: [],
+        middleware: {
+          config: { matcher: '/account/:path*' },
+          default: (ctx) => { ctx.headers.set('x-frame-options', 'DENY'); },
+        },
+      });
+      for (const path of ['/api/ping', '/robots.txt', '/missing', '/account/avatar.txt']) {
+        const res = await fetch(`${base()}${path}`);
+        await res.arrayBuffer();
+        expect(res.headers.get('x-content-type-options'), path).toBe('nosniff');
+        expect(res.headers.get('referrer-policy'), path).toBe('strict-origin-when-cross-origin');
+        expect(res.headers.get('x-frame-options'), path).toBe(path.startsWith('/account/') ? 'DENY' : 'SAMEORIGIN');
+      }
+      // A file under middleware it matched may depend on who asked, so no
+      // shared cache may keep it; one outside keeps the public/ policy.
+      const matched = await fetch(`${base()}/account/avatar.txt`);
+      expect(await matched.text()).toBe('avatar');
+      expect(matched.headers.get('cache-control')).toBe('private, no-store');
+      const open = await fetch(`${base()}/robots.txt`);
+      await open.arrayBuffer();
+      expect(open.headers.get('cache-control')).toBe('public, max-age=0, must-revalidate');
+    } finally {
+      rmSync(publicDir, { recursive: true, force: true });
     }
   }, 10000);
 

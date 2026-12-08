@@ -12,16 +12,31 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "!dist/**/*.d.ts.map",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc -b",
-    "prepack": "pnpm run build"
+    "prepack": "pnpm run build",
+    "test": "vitest run"
   },
   "sideEffects": false,
-  "publishConfig": { "access": "public" },
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/CelsianJs/vura.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CelsianJs/vura.git",
+    "directory": "packages/contract"
+  },
   "homepage": "https://github.com/CelsianJs/vura#readme",
-  "bugs": { "url": "https://github.com/CelsianJs/vura/issues" },
-  "engines": { "node": ">=20 <23" }
+  "bugs": {
+    "url": "https://github.com/CelsianJs/vura/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  }
 }

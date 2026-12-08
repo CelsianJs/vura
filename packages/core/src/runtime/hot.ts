@@ -1,5 +1,5 @@
 /**
- * Vura hot routes — WebSocket peer adapter (A2.5)
+ * Vura hot routes — WebSocket peer adapter
  *
  * This module bridges the Celsian WSRegistry/WSConnection primitives into the
  * Vura public contract for `kind: 'hot'` API routes.
@@ -147,19 +147,35 @@ export type HotWebsocketHandler = (peer: HotPeer, req: HotRequest) => void | Pro
  * This adapter is the ONLY place that knows about both the Celsian types and
  * the Vura public API — keep it thin.
  */
+/**
+ * The raw `ws` socket surface Vura touches: the events it listens to, with
+ * the arguments `ws` passes, and the calls the upgrade handler and the server
+ * drain make.
+ */
+export interface RawWsSocket {
+  send(data: string | ArrayBuffer): void;
+  close(code?: number, reason?: string): void;
+  terminate(): void;
+  on(event: 'message', listener: (data: Buffer | Buffer[], isBinary: boolean) => void): void;
+  on(event: 'close', listener: (code: number, reason: Buffer) => void): void;
+  on(event: 'error', listener: (err: Error) => void): void;
+  once(event: 'close', listener: () => void): void;
+}
+
+type MessageListener = (data: string | ArrayBuffer) => void;
+type CloseListener = (code: number, reason: string) => void;
+
 export function createHotPeer(
   conn: WSConnection,
-  rawWs: {
-    on(event: string, cb: (...args: any[]) => void): void;
-  },
+  rawWs: Pick<RawWsSocket, 'on'>,
   // Only broadcast() is used — widened from WSRegistry so callers can pass
   // any registry-shaped object (e.g. ws-upgrade's WsRegistryLike).
   registry: Pick<WSRegistry, 'broadcast'>,
   /** The concrete pathname of the connection (e.g. `/api/rooms/7`). Registry keyed by this. */
   path: string,
 ): HotPeer {
-  const messageListeners: Array<(data: string | ArrayBuffer) => void> = [];
-  const closeListeners: Array<(code: number, reason: string) => void> = [];
+  const messageListeners: MessageListener[] = [];
+  const closeListeners: CloseListener[] = [];
 
   // Wire raw ws events → listener arrays.
   // The `ws` library passes (data, isBinary) to 'message' handlers.
@@ -180,14 +196,15 @@ export function createHotPeer(
       msg = Array.isArray(data) ? Buffer.concat(data).toString() : (data as Buffer).toString();
     }
     for (const cb of messageListeners) {
-      try { cb(msg); } catch { /* handler errors must not crash the server */ }
+      // A handler error must not crash the server, nor vanish.
+      try { cb(msg); } catch (err) { console.error('[vura] WebSocket message handler threw:', err); }
     }
   });
 
   rawWs.on('close', (code: number, reason: Buffer) => {
     const reasonStr = Buffer.isBuffer(reason) ? reason.toString() : String(reason ?? '');
     for (const cb of closeListeners) {
-      try { cb(code, reasonStr); } catch { /* ignore */ }
+      try { cb(code, reasonStr); } catch (err) { console.error('[vura] WebSocket close handler threw:', err); }
     }
   });
 
@@ -195,9 +212,9 @@ export function createHotPeer(
     get id() { return conn.id; },
     send(data) { conn.send(data); },
     close(code, reason) { conn.close(code, reason); },
-    on(event: 'message' | 'close', cb: any) {
-      if (event === 'message') messageListeners.push(cb);
-      else if (event === 'close') closeListeners.push(cb);
+    on(...args: [event: 'message', cb: MessageListener] | [event: 'close', cb: CloseListener]) {
+      if (args[0] === 'message') messageListeners.push(args[1]);
+      else closeListeners.push(args[1]);
     },
     broadcast(data, excludeSelf = true) {
       registry.broadcast(path, data, excludeSelf ? conn.id : undefined);

@@ -97,6 +97,12 @@ describe('eventToRequest', () => {
     expect(req.headers.get('host')).toBe('example.com');
   });
 
+  it('falls back to the API domain for an empty host header, as the generated handlers do', () => {
+    const event = makeEvent({ headers: { host: '', 'x-forwarded-proto': '' } });
+    event.requestContext.domainName = 'api.example.com';
+    expect(eventToRequest(event).url).toBe('https://api.example.com/api/hello');
+  });
+
   it('includes query string parameters', () => {
     const event = makeEvent({
       rawPath: '/api/users',
@@ -216,6 +222,26 @@ describe('responseToResult', () => {
     expect(result.statusCode).toBe(200);
     expect(result.body).toBe('Hello!');
     expect(result.isBase64Encoded).toBe(false);
+  });
+
+  it('sends every non-text body base64, so the bytes arrive intact', async () => {
+    // application/wasm and application/gzip were read as UTF-8 text and lost
+    // every byte above 0x7f. A body with no content type is bytes too: the
+    // Response constructor sets one for every string body.
+    const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 0x80, 0xff]);
+    for (const contentType of ['application/wasm', 'application/gzip', 'application/x-tar', 'APPLICATION/VND.MS-EXCEL', null]) {
+      const result = await responseToResult(new Response(bytes, contentType ? { headers: { 'content-type': contentType } } : {}));
+      expect(result.isBase64Encoded, String(contentType)).toBe(true);
+      expect(Buffer.from(result.body!, 'base64')).toEqual(Buffer.from(bytes));
+    }
+  });
+
+  it('keeps text bodies as text, including structured +json and +xml types', async () => {
+    for (const contentType of ['text/csv', 'application/json; charset=utf-8', 'application/problem+json', 'application/rss+xml', 'application/javascript', 'application/x-www-form-urlencoded']) {
+      const result = await responseToResult(new Response('héllo', { headers: { 'content-type': contentType } }));
+      expect(result.isBase64Encoded, contentType).toBe(false);
+      expect(result.body).toBe('héllo');
+    }
   });
 
   it('preserves gzip bytes on a text response', async () => {
@@ -576,7 +602,7 @@ describe('lambdaAdapter', () => {
 
       await adapter.buildEnd(makeBuildContext(manifest));
 
-      expect(warnSpy).not.toHaveBeenCalled();
+      expect(warnSpy.mock.calls).toEqual([]);
     } finally {
       warnSpy.mockRestore();
     }

@@ -13,6 +13,13 @@ on:
       - 'packages/compiler-native/**'
       - '.github/workflows/compiler-native.yml'
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
@@ -76,6 +83,20 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/compiler-native
+
+      - name: Check Rust formatting, clippy lints, and unit tests
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        working-directory: packages/compiler-native
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
 
       # x86_64-musl still builds with the distro musl-gcc. aarch64-musl does
       # not: see the zig / --cross-compile steps below.

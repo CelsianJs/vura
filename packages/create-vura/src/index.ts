@@ -5,11 +5,13 @@ import * as path from 'node:path';
 import * as readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { agentsMd, CLAUDE_MD } from './agents.js';
 
 interface CreateVuraPackageMetadata {
   version?: string;
   vuraScaffold?: {
     dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
     vuraPackages?: string[];
   };
 }
@@ -33,8 +35,14 @@ function findPackageJson(startDir: string): string | null {
   }
 }
 
-function findWorkspacePackageVersion(packageName: string, createThenPackageJsonPath: string): string | null {
-  const packagesDir = path.dirname(path.dirname(createThenPackageJsonPath));
+/** create-vura's own package.json path and contents. */
+function ownPackageMetadata(): { packageJsonPath: string | null; packageJson: CreateVuraPackageMetadata | null } {
+  const packageJsonPath = findPackageJson(path.dirname(fileURLToPath(import.meta.url)));
+  return { packageJsonPath, packageJson: packageJsonPath ? readJsonFile<CreateVuraPackageMetadata>(packageJsonPath) : null };
+}
+
+function findWorkspacePackageVersion(packageName: string, ownPackageJsonPath: string): string | null {
+  const packagesDir = path.dirname(path.dirname(ownPackageJsonPath));
   if (path.basename(packagesDir) !== 'packages') return null;
 
   for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
@@ -47,13 +55,11 @@ function findWorkspacePackageVersion(packageName: string, createThenPackageJsonP
 }
 
 function getScaffoldDependencyVersions(): Record<string, string> {
-  const entryDir = path.dirname(fileURLToPath(import.meta.url));
-  const packageJsonPath = findPackageJson(entryDir);
+  const { packageJsonPath, packageJson } = ownPackageMetadata();
   if (!packageJsonPath) {
     throw new Error('Unable to locate create-vura package metadata for scaffold dependency versions');
   }
 
-  const packageJson = readJsonFile<CreateVuraPackageMetadata>(packageJsonPath);
   const ownVersion = packageJson?.version;
   if (!packageJson || !ownVersion) {
     throw new Error(`${packageJsonPath} must define a version for scaffold dependency versions`);
@@ -72,6 +78,19 @@ function getScaffoldDependencyVersions(): Record<string, string> {
   }
 
   return dependencies;
+}
+
+/**
+ * TypeScript and the Node types, so `npm run typecheck` works and a docs
+ * sample that reads `process.env` compiles in a new app.
+ */
+function getScaffoldDevDependencies(): Record<string, string> {
+  const { packageJsonPath, packageJson } = ownPackageMetadata();
+  const devDependencies = packageJson?.vuraScaffold?.devDependencies;
+  if (!devDependencies?.typescript || !devDependencies['@types/node']) {
+    throw new Error(`${packageJsonPath ?? 'create-vura package.json'} must define vuraScaffold.devDependencies for typescript and @types/node`);
+  }
+  return { ...devDependencies };
 }
 
 // ─── Colors ──────────────────────────────────────────────────────────
@@ -94,36 +113,25 @@ interface Args {
   dryRun: boolean;
   noInstall: boolean;
   help: boolean;
+  version: boolean;
   hot: boolean;
   tasks: boolean;
+  unknownFlag: string | null;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args = argv.slice(2);
-  let projectName: string | null = null;
-  let dryRun = false;
-  let noInstall = false;
-  let help = false;
-  let hot = false;
-  let tasks = false;
-
-  for (const arg of args) {
-    if (arg === '--dry-run') {
-      dryRun = true;
-    } else if (arg === '--hot') {
-      hot = true;
-    } else if (arg === '--tasks') {
-      tasks = true;
-    } else if (arg === '--no-install') {
-      noInstall = true;
-    } else if (arg === '--help' || arg === '-h') {
-      help = true;
-    } else if (!arg.startsWith('-')) {
-      projectName = arg;
-    }
+  const out: Args = { projectName: null, dryRun: false, noInstall: false, help: false, version: false, hot: false, tasks: false, unknownFlag: null };
+  for (const arg of argv.slice(2)) {
+    if (arg === '--dry-run') out.dryRun = true;
+    else if (arg === '--hot') out.hot = true;
+    else if (arg === '--tasks') out.tasks = true;
+    else if (arg === '--no-install') out.noInstall = true;
+    else if (arg === '--help' || arg === '-h') out.help = true;
+    else if (arg === '--version' || arg === '-v') out.version = true;
+    else if (arg.startsWith('-')) out.unknownFlag ??= arg;
+    else out.projectName = arg;
   }
-
-  return { projectName, dryRun, noInstall, help, hot, tasks };
+  return out;
 }
 
 // ─── Prompt ──────────────────────────────────────────────────────────
@@ -248,6 +256,8 @@ export function getFiles(projectName: string, options: ScaffoldOptions = {}): Re
     files['src/api/chat.ts'] = HOT_CHAT_ROUTE;
   }
   if (options.tasks) files['src/api/cleanup.ts'] = CLEANUP_TASK_ROUTE;
+  files['AGENTS.md'] = agentsMd(projectName, options);
+  files['CLAUDE.md'] = CLAUDE_MD;
   return files;
 }
 
@@ -262,14 +272,16 @@ function getBaseFiles(projectName: string): Record<string, string> {
         scripts: {
           dev: 'vura dev',
           build: 'vura build',
+          typecheck: 'tsc --noEmit',
         },
         dependencies: getScaffoldDependencyVersions(),
+        devDependencies: getScaffoldDevDependencies(),
       },
       null,
       2
     ) + '\n',
 
-    'vura.config.js': `import { defineConfig } from '@celsian/vura-core';
+    'vura.config.js': `import { defineConfig } from '@celsian/vura-core/config';
 
 export default defineConfig({});
 `,
@@ -285,6 +297,7 @@ export default defineConfig({});
           strict: true,
           esModuleInterop: true,
           skipLibCheck: true,
+          types: ['node'],
           outDir: 'dist',
           rootDir: 'src',
         },
@@ -310,6 +323,7 @@ A [Vura](https://vura.io) app: What Framework pages plus file-based API routes.
 \`\`\`sh
 npm run dev     # http://127.0.0.1:3000
 npm run build   # writes dist/ (pages, Functions, manifest.json)
+npm run typecheck  # tsc --noEmit
 \`\`\`
 
 ## What deploys where
@@ -322,7 +336,20 @@ Everything in this scaffold runs on Vura's free tier:
 | \`src/pages/dashboard.tsx\` | client page |
 | \`src/api/hello.ts\`, \`src/api/health.ts\` | Functions (scale to zero) |
 
-Deploy with \`npx vura-platform deploy\` after \`npm run build\`.
+## Deploy
+
+\`npm run build\` writes a Node server to \`dist/\`. Start it with
+\`NODE_ENV=production node dist/server/entry.js\` (guides: https://vura.io/self-host/).
+
+To deploy to the Vura Platform instead:
+
+\`\`\`sh
+npm install @celsian/vura-adapter-vura
+npx vura login
+npx vura projects create ${projectName}
+npm run build
+npx vura deploy
+\`\`\`
 
 ## Hot routes (opt-in, paid)
 
@@ -357,8 +384,12 @@ export function GET(req: CelsianRequest, reply: CelsianReply) {
 // A plain request/response endpoint belongs on scale-to-zero Function compute.
 export const route = { compute: { class: 'function', memory: '1gb' } };
 
+// Seconds since this instance loaded the route. Date.now() works on every
+// runtime and needs no Node type definitions.
+const startedAt = Date.now();
+
 export function GET(req: CelsianRequest, reply: CelsianReply) {
-  return reply.json({ status: 'ok', uptime: process.uptime() });
+  return reply.json({ status: 'ok', uptime: Math.round((Date.now() - startedAt) / 1000) });
 }
 `,
 
@@ -595,9 +626,21 @@ ${bold('Options:')}
   --tasks        Add a scheduled background task route
   --dry-run      Print what would be created without writing files
   --no-install   Write files but skip dependency installation
+  -v, --version  Show package version
   -h, --help     Show this help message
 `);
     process.exit(0);
+  }
+
+  if (args.version) {
+    console.log(`create-vura v${ownPackageMetadata().packageJson?.version ?? '0.0.0'}`);
+    process.exit(0);
+  }
+
+  if (args.unknownFlag) {
+    console.error(red(`  Error: Unknown flag: ${args.unknownFlag}`));
+    console.error(dim('  Run `create-vura --help` for supported options.'));
+    process.exit(1);
   }
 
   console.log();
@@ -689,7 +732,7 @@ ${bold('Options:')}
   console.log();
 
   if (args.noInstall) {
-    console.log(yellow('  Skipping dependency install (--no-install). Run install manually after package scope access is available.\n'));
+    console.log(yellow('  Skipping dependency install (--no-install).\n'));
   } else {
     console.log(dim(`  Installing dependencies with ${pm}...\n`));
 
@@ -710,6 +753,7 @@ ${bold('Options:')}
   console.log(bold(green('  Done! ')) + `Your Vura project is ready.\n`);
   console.log(bold('  Next steps:\n'));
   if (displayPath !== '.') console.log(`    cd ${quoteShellPath(displayPath)}`);
+  if (args.noInstall) console.log(`    ${pm} install`);
   console.log(`    ${pm === 'npm' ? 'npm run' : pm} dev\n`);
   console.log(dim('  Docs: https://vura.io'));
   console.log();

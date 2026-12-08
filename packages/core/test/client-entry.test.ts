@@ -81,7 +81,7 @@ describe('generateClientPageEntry (string-level)', () => {
     expect(src).toMatch(/\bmount\(/);
   });
 
-  it('hybrid mode: calls hydrate() against the prerendered DOM', () => {
+  it("hybrid mode: imports the page module and calls what-framework's hydrate()", () => {
     const src = generateClientPageEntry('./dashboard.tsx', 'hybrid');
     expect(src).toContain('"./dashboard.tsx"');
     expect(src).toMatch(/from ['"]what-framework['"]/);
@@ -136,10 +136,28 @@ describe('bundled client entry mounts at runtime (happy-dom)', () => {
   });
 
   it('hybrid mode: bundled entry executes hydrate against prerendered HTML', async () => {
+    // Prerender the page with What's own server renderer, as the build does.
+    const prerender = await bundleEntry(
+      `import { h } from 'what-framework';\nimport { renderToString } from 'what-framework/server';\nimport Page from './dashboard.tsx';\nexport default renderToString(h(Page, {}));`,
+      fixtureDir,
+    );
+    const html = (await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(prerender).toString('base64')}`)).default as string;
+    document.body.innerHTML = `<div id="app">${html}</div>`;
+    const heading = document.querySelector('h1');
+    expect(heading?.textContent).toBe('Dashboard');
+
     const entry = generateClientPageEntry('./dashboard.tsx', 'hybrid');
     const bundled = await bundleEntry(entry, fixtureDir);
-    // Hybrid bundles must carry the hydrate runtime, not the mount-and-clear path.
-    expect(bundled).toMatch(/\bhydrate/);
+    await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(bundled).toString('base64')}`);
+
+    // Hydration adopts the prerendered nodes instead of rendering new ones...
+    expect(document.querySelector('h1')).toBe(heading);
+    expect(document.querySelectorAll('.dashboard')).toHaveLength(1);
+    // ...and makes them live.
+    const [, plus] = document.querySelectorAll('.counter button');
+    (plus as HTMLButtonElement).click();
+    await Promise.resolve();
+    expect(document.querySelector('.counter span')?.textContent).toBe('1');
   });
 
   it('renders a readable error panel (not a blank page) when the page throws', async () => {

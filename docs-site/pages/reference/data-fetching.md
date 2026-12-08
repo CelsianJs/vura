@@ -164,7 +164,7 @@ interface LoaderContext {
 }
 ```
 
-`notFound()` and `redirect()` **return** an error for you to throw, so the throw is visible at the call site and TypeScript narrows the code after it:
+`notFound()` and `redirect()` **return** an error for you to throw, so the throw is visible at the call site and TypeScript narrows the code after it. Repeated query keys (`?tag=a&tag=b`) are always passed to `ctx.query` as string arrays (`['a', 'b']`) across Node, standalone `vura dev`, Vite, Cloudflare Workers, and AWS Lambda:
 
 ```ts
 if (!session) throw ctx.redirect('/login');   // 302 by default
@@ -186,7 +186,7 @@ The layout renders `useLoaderData<typeof loader>().user`; the page renders its o
 
 **Loaders in a chain run in parallel.** A layout's loader and its page's loader have no data dependency on each other, so nesting costs no extra latency.
 
-Layouts apply in every page mode. A `static` or `hybrid` page is wrapped in its layout chain at build time, with each layout's loader running then too, and a hybrid page's browser bundle rebuilds the same chain during hydration so the tree the browser walks is the tree the server rendered.
+Layouts apply in every page mode. A `static` or `hybrid` page is wrapped in its layout chain at build time, with each layout's loader running then too, and a hybrid page's browser bundle rebuilds the same chain during hydration so the tree the browser walks is the tree the server rendered. A `client` page is wrapped in its layouts in the browser. Each of those layouts that exports a `loader` runs it once at build time, as for a `static` page, and its data is embedded in the page shell for the layout's `useLoaderData()`. `vura dev` does the same on each request. Layouts without a loader are not imported at build time, so they can use browser globals.
 
 ### Reading loader data in a page that also runs in the browser
 
@@ -208,7 +208,7 @@ On a `hybrid` page the accessor works on both sides. The server renders with the
 | `server` + `revalidate` / `tags` | On cache miss. The result is part of the ISR-cached render, and `revalidateTag()` re-runs it. |
 | `static` | Once, at build time. There is no request, so `ctx.request` is `undefined` and `notFound()` / `redirect()` are build errors. |
 | `hybrid` | Once, at build time, like `static`. The result is serialized into the page, and the browser hydrates from it, layout chain included, instead of re-fetching. |
-| `client` | Not at all. Use the client hooks above. |
+| `client` | The page's own loader does not run. Use the client hooks above. Its layouts' loaders run once at build time, like `static`. |
 
 ### The serialized payload
 

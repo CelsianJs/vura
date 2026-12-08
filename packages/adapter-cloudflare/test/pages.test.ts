@@ -51,9 +51,11 @@ function scaffold(pageSource = SERVER_PAGE): { root: string; ctx: AdapterBuildCo
 
   // `vura build` renders these before the adapter runs. The adapter reads them
   // off disk, so the test writes what that step would have written.
-  mkdirSync(join(root, 'dist', 'static', '_then', 'pages'), { recursive: true });
+  mkdirSync(join(root, 'dist', 'static', '_then', 'pages', '_chunks'), { recursive: true });
   writeFileSync(join(root, 'dist', 'static', 'index.html'), '<!DOCTYPE html><h1>PRERENDERED HOME</h1>');
   writeFileSync(join(root, 'dist', 'static', '_then', 'pages', 'dashboard.abc.js'), '/* client bundle */');
+  // A split build's shared chunk, one directory further down.
+  writeFileSync(join(root, 'dist', 'static', '_then', 'pages', '_chunks', 'chunk.ABCD2345.js'), '/* shared chunk */');
   mkdirSync(join(root, 'dist', 'public'), { recursive: true });
   writeFileSync(join(root, 'dist', 'public', 'robots.txt'), 'User-agent: *\n');
 
@@ -131,6 +133,7 @@ process.stdout.write(JSON.stringify([first, await read()]));`;
       const assets = join(root, 'dist', 'cloudflare', 'assets');
       expect(readFileSync(join(assets, 'index.html'), 'utf-8')).toContain('PRERENDERED HOME');
       expect(existsSync(join(assets, '_then', 'pages', 'dashboard.abc.js'))).toBe(true);
+      expect(existsSync(join(assets, '_then', 'pages', '_chunks', 'chunk.ABCD2345.js'))).toBe(true);
       expect(existsSync(join(assets, 'robots.txt'))).toBe(true);
 
       const toml = readFileSync(join(root, 'dist', 'cloudflare', 'wrangler.toml'), 'utf-8');

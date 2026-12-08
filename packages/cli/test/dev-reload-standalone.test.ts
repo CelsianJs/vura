@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { renameSync, writeFileSync } from 'node:fs';
+import { mkdtemp, mkdir, open, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,9 +22,11 @@ let srv: Awaited<ReturnType<typeof startStandaloneServer>> | undefined;
 const streams: AbortController[] = [];
 const taskGate = Symbol.for('vura.test.standalone-reload.task-gate');
 const rescanGate = Symbol.for('vura.test.standalone-reload.rescan-gate');
-// Bound ordinary HTTP too; explicit SSE controllers keep their longer lifetime.
-const fetch: typeof globalThis.fetch = (input, init) =>
-  globalThis.fetch(input, { signal: AbortSignal.timeout(5000), ...init });
+// Requests and reload events have no deadline of their own: the first request
+// to a page bundles it with esbuild, and a reload event follows a rebuild, so
+// both take as long as the machine makes them. The test timeout bounds them,
+// and afterEach closes the server, which ends any request still open. A fixed
+// 5s bound here failed tests on a loaded machine while the server was working.
 
 async function boot(extra: Record<string, string> = {}) {
   root = await mkdtemp(join(tmpdir(), 'vura-standalone-reload-'));
@@ -43,6 +46,36 @@ async function boot(extra: Record<string, string> = {}) {
   return `http://127.0.0.1:${srv.port}`;
 }
 
+/**
+ * Replace a file's contents without ever leaving it empty. A plain writeFile
+ * truncates first and the watcher reports the empty file. A rescan that finds
+ * it empty waits for the next event, but only for 200 ms: on a loaded machine
+ * the write can land later, and that generation runs without middleware.
+ * Writing over the old bytes and then trimming the length means a reader sees
+ * the old contents or the new ones.
+ */
+async function overwrite(file: string, content: string) {
+  const handle = await open(join(root, file), 'r+');
+  try {
+    await handle.write(content, 0);
+    await handle.truncate(Buffer.byteLength(content));
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Save the way editors with atomic save do: write a temporary file next to the
+ * original, then rename it over the original. Both calls run in one tick, so
+ * the watcher never sees the temporary file, just as with an editor running in
+ * another process.
+ */
+function atomicSave(file: string, content: string) {
+  const temporary = join(root, `${file}.tmp`);
+  writeFileSync(temporary, content);
+  renameSync(temporary, join(root, file));
+}
+
 function clientPath(html: string) {
   const path = html.match(/src="([^"\s]*\/__vura\/dev\/reload\.js\?[^"\s]+)"/)?.[1];
   expect(path, 'every standalone page includes its dev-only reload client').toBeTruthy();
@@ -58,26 +91,18 @@ async function openEvents(base: string, generation: string) {
   const reader = response.body!.getReader();
   let pending = '';
   async function next() {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        (async () => {
-          for (;;) {
-            const end = pending.indexOf('\n\n');
-            if (end >= 0) {
-              const event = pending.slice(0, end);
-              pending = pending.slice(end + 2);
-              if (event.startsWith(':')) continue;
-              return JSON.parse(event.match(/^data: (.+)$/m)![1]!);
-            }
-            const chunk = await reader.read();
-            if (chunk.done) throw new Error('reload stream ended');
-            pending += new TextDecoder().decode(chunk.value);
-          }
-        })(),
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('reload event timed out')), 5000); }),
-      ]);
-    } finally { clearTimeout(timer); }
+    for (;;) {
+      const end = pending.indexOf('\n\n');
+      if (end >= 0) {
+        const event = pending.slice(0, end);
+        pending = pending.slice(end + 2);
+        if (event.startsWith(':')) continue;
+        return JSON.parse(event.match(/^data: (.+)$/m)![1]!);
+      }
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('reload stream ended');
+      pending += new TextDecoder().decode(chunk.value);
+    }
   }
   return { response, next, abort };
 }
@@ -129,7 +154,9 @@ describe('standalone dev automatic full-page reload', () => {
 
   it('returns 500 rather than an unhandled HTTP rejection when middleware execution throws', async () => {
     const base = await boot({ 'src/middleware.ts': `export default function middleware() { throw new Error('guard failed'); }` });
-    const response = await fetch(`${base}/api/value`, { signal: AbortSignal.timeout(1500) });
+    // The defect is a request that never gets a response; the test timeout
+    // catches that. This first request also bundles the middleware and route.
+    const response = await fetch(`${base}/api/value`);
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain('heading-one');
     const html = await fetch(base, { headers: { Accept: 'text/html' } });
@@ -160,6 +187,18 @@ describe('standalone dev automatic full-page reload', () => {
     }
   });
 
+  it('serves browser bundles in What development mode, unminified', async () => {
+    const base = await boot({
+      'src/pages/counter.tsx': `import { h, useSignal } from 'what-framework';
+export const page = { mode: 'client' };
+export default function Counter() { const count = useSignal(0); return h('output', null, () => count()); }`,
+    });
+    const js = await (await fetch(`${base}/_then/pages/counter.js`)).text();
+    expect(js).toMatch(/^\/\/ /m);
+    // What's development error catalogue, which production builds leave out.
+    expect(js).toContain('An effect is writing to a signal it also reads');
+  });
+
   it('refreshes shared src imports and cached browser bundles before notifying connected pages', async () => {
     const base = await boot();
     const html = await (await fetch(base)).text();
@@ -176,6 +215,36 @@ describe('standalone dev automatic full-page reload', () => {
     expect(await (await fetch(`${base}/api/value`)).json()).toEqual({ label: 'heading-two' });
     expect(await (await fetch(base)).text()).toContain('heading-two');
     expect(await (await fetch(`${base}/_then/pages/index.js`)).text()).toContain('heading-two');
+  });
+
+  it('reloads on every atomic save of a file and on plain saves after it, in folders old and new', async () => {
+    const base = await boot();
+    const generation = new URL(clientPath(await (await fetch(base)).text()), base).searchParams.get('generation')!;
+    const events = await openEvents(base, generation);
+    await events.next();
+    // Node 20 and 22 on Linux emulate recursive fs.watch with one watcher per
+    // file, which stays on the replaced file: only the first save was seen.
+    for (const save of [1, 2, 3]) {
+      atomicSave('src/api/value.ts', `export function GET() { return { save: ${save} }; }`);
+      await events.next();
+      expect(await (await fetch(`${base}/api/value`)).json()).toEqual({ save });
+    }
+    await overwrite('src/api/value.ts', `export function GET() { return { save: 'plain' }; }`);
+    await events.next();
+    expect(await (await fetch(`${base}/api/value`)).json()).toEqual({ save: 'plain' });
+    // A folder created after start is watched too, including its later saves.
+    await mkdir(join(root, 'src/api/late/deeper'), { recursive: true });
+    await writeFile(join(root, 'src/api/late/deeper/index.ts'), `export function GET() { return { late: 0 }; }`);
+    await events.next();
+    expect(await (await fetch(`${base}/api/late/deeper`)).json()).toEqual({ late: 0 });
+    for (const late of [1, 2]) {
+      atomicSave('src/api/late/deeper/index.ts', `export function GET() { return { late: ${late} }; }`);
+      await events.next();
+      expect(await (await fetch(`${base}/api/late/deeper`)).json()).toEqual({ late });
+    }
+    await overwrite('src/api/late/deeper/index.ts', `export function GET() { return { late: 'plain' }; }`);
+    await events.next();
+    expect(await (await fetch(`${base}/api/late/deeper`)).json()).toEqual({ late: 'plain' });
   });
 
   it('catches edits between HTML load and SSE connect, with a one-shot client reload', async () => {
@@ -410,6 +479,32 @@ describe('standalone dev automatic full-page reload', () => {
     }
   });
 
+  it('publishes no generation from a file emptied midway through a truncate-then-write save', async () => {
+    const middleware = (status: number) => `export const config = { matcher: ['/api/:path*'] };
+      export default function middleware(ctx) { return ctx.deny(${status}); }`;
+    const base = await boot({ 'src/middleware.ts': middleware(403) });
+    expect((await fetch(`${base}/api/value`)).status).toBe(403);
+    const generation = new URL(clientPath(await (await fetch(base)).text()), base).searchParams.get('generation')!;
+    const events = await openEvents(base, generation);
+    await events.next();
+    const log = vi.spyOn(console, 'log');
+    try {
+      // The hook sits between the truncate and the write: the save finishes
+      // only once a rescan has read the empty file.
+      log.mockImplementation((message) => {
+        if (String(message).includes('src/middleware.ts is empty')) writeFileSync(join(root, 'src/middleware.ts'), middleware(401));
+      });
+      writeFileSync(join(root, 'src/middleware.ts'), '');
+      expect((await events.next()).generation).toBe(generation.replace(/:0$/, ':1'));
+      expect((await fetch(`${base}/api/value`)).status).toBe(401);
+      // A file really emptied is still picked up, after the wait.
+      log.mockImplementation(() => {});
+      writeFileSync(join(root, 'src/middleware.ts'), '');
+      await events.next();
+      expect((await fetch(`${base}/api/value`)).status).toBe(200);
+    } finally { log.mockRestore(); }
+  });
+
   it('fails closed with 500 on broken middleware, then recovers after editing src/middleware.ts', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
@@ -421,7 +516,7 @@ describe('standalone dev automatic full-page reload', () => {
       const generation = new URL(clientPath(await failed.text()), base).searchParams.get('generation')!;
       const events = await openEvents(base, generation);
       await events.next();
-      await writeFile(join(root, 'src/middleware.ts'), `export default function middleware(ctx) { return ctx.deny(403); }`);
+      await overwrite('src/middleware.ts', `export default function middleware(ctx) { return ctx.deny(403); }`);
       await events.next();
       expect((await fetch(`${base}/api/value`)).status).toBe(403);
       await rm(join(root, 'src/middleware.ts'));

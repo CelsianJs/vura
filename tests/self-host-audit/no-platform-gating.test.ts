@@ -37,8 +37,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scaffoldAndBuild, startSinkhole, bootServer } from './helpers.js';
+import { scaffoldAndBuild, startSinkhole, bootServer, BUNDLE_HASH } from './helpers.js';
 
 // Import celsian cron primitives directly for A8 unit check.
 // The scaffold's node_modules/@celsian/core is available after scaffoldAndBuild().
@@ -74,7 +75,7 @@ beforeAll(async () => {
     HTTPS_PROXY: sinkhole.url,
     NO_PROXY: '',
     // Unique DB file per run to avoid cross-run state leakage
-    VURA_POSTS_DB: `/tmp/vura-audit-posts-${Date.now()}.json`,
+    VURA_POSTS_DB: join(tmpdir(), `vura-audit-posts-${Date.now()}.json`),
   };
 
   // Scrub all known VURA_* vars from env
@@ -323,7 +324,7 @@ describe('hybrid runtime serving — static/client/hybrid pages from one entry',
     expect(shell.headers.get('content-type')).toContain('text/html');
 
     const html = await shell.text();
-    const widgetScript = html.match(/<script[^>]*\bsrc="(\/_then\/pages\/widget\.[a-f0-9]{12}\.js)"/)?.[1];
+    const widgetScript = html.match(new RegExp(`<script[^>]*\\bsrc="(/_then/pages/widget\\.${BUNDLE_HASH}\\.js)"`))?.[1];
     expect(widgetScript).toBeTruthy();
 
     // Content-fingerprinted bundle, served with a JS MIME type.
@@ -343,7 +344,7 @@ describe('hybrid runtime serving — static/client/hybrid pages from one entry',
     // SSR-visible markup, present before any JS executes
     expect(html).toContain('vura-audit-hybrid-ssr');
     // Hydration entry (generateClientPageEntry calls hydrate(), not mount())
-    expect(html).toMatch(/<script[^>]*\bsrc="\/_then\/pages\/mixed\.[a-f0-9]{12}\.js"/);
+    expect(html).toMatch(new RegExp(`<script[^>]*\\bsrc="/_then/pages/mixed\\.${BUNDLE_HASH}\\.js"`));
 
     // ── Layer attribution (observed behavior) ──
     // /mixed is served by the dist/static layer (the build-time prerendered

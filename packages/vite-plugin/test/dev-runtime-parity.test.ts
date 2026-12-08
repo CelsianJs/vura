@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { cp, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { createServer, type ViteDevServer } from 'vite';
-import { thenPlugin } from '../src/index.js';
+import { vuraPlugin } from '../src/index.js';
 import { actionRegistry, buildManifest } from '@celsian/vura-core';
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -30,7 +30,7 @@ beforeAll(async () => {
   server = await createServer({
     root, configFile: false, logLevel: 'silent',
     server: { host: '127.0.0.1', port: 0 },
-    plugins: [thenPlugin({ root })],
+    plugins: [vuraPlugin({ root })],
   });
   await server.listen();
   base = `http://127.0.0.1:${(server.httpServer!.address() as { port: number }).port}`;
@@ -117,7 +117,7 @@ describe('real Vite dev runtime parity', () => {
     }
     const alternate = await createServer({
       root, publicDir, configFile: false, logLevel: 'silent',
-      server: { host: '127.0.0.1', port: 0 }, plugins: [thenPlugin({ root })],
+      server: { host: '127.0.0.1', port: 0 }, plugins: [vuraPlugin({ root })],
     });
     try {
       await alternate.listen();
@@ -322,4 +322,49 @@ describe('real Vite dev runtime parity', () => {
     expect(await (await call('keep#ping')).json()).toEqual({ result: 'still-alive' });
     expect(actionRegistry.ids().filter(id => !initialRegistryIds.includes(id))).toHaveLength(1);
   });
+});
+
+it.each(['services', 'api'])('watches routes and protects source in api.dir=%s', async (apiDir) => {
+  const project = await mkdtemp(join(fixtures, '.custom-routing-'));
+  let customServer: ViteDevServer | undefined;
+  try {
+    await mkdir(join(project, 'site/pages'), { recursive: true });
+    await mkdir(join(project, apiDir));
+    await writeFile(join(project, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: { jsx: 'react-jsx', jsxImportSource: 'what-framework' },
+      include: ['site', apiDir],
+    }));
+    const page = join(project, 'site/pages/home.tsx');
+    const route = join(project, apiDir, 'count.ts');
+    await writeFile(page, 'export default () => <p>configured page</p>;');
+    await writeFile(route, 'export function GET() { return { first: true }; }');
+    await writeFile(join(project, apiDir, '_private.ts'), 'export const internal = 42;');
+    customServer = await createServer({
+      root: project, configFile: false, logLevel: 'silent',
+      server: { host: '127.0.0.1', port: 0 },
+      plugins: [vuraPlugin({
+        pages: { dir: 'site/pages', defaultMode: 'client' },
+        api: { dir: apiDir, defaultKind: 'hot' },
+      })],
+    });
+    await customServer.listen();
+    const url = `http://127.0.0.1:${(customServer.httpServer!.address() as { port: number }).port}`;
+    const html = await (await fetch(url + '/home')).text();
+    expect(html).toContain('Loading...');
+    expect(await (await fetch(url + '/api/count')).json()).toEqual({ first: true });
+    expect((await fetch(`${url}/${apiDir}/_private.ts?raw`)).status).toBe(403);
+    // Wait for Vite's chokidar watcher to finish attaching inotify to the newly
+    // created temp API directory before mutating the file.
+    await expect.poll(
+      () => customServer?.watcher.getWatched()[dirname(route)]?.includes('count.ts') ?? false,
+      { timeout: 5000, interval: 25 },
+    ).toBe(true);
+    await writeFile(route, 'export function GET() { return { refreshed: true }; }');
+    await expect.poll(async () => (await fetch(url + '/api/count')).json(), {
+      timeout: 5000, interval: 50,
+    }).toEqual({ refreshed: true });
+  } finally {
+    await customServer?.close();
+    await rm(project, { recursive: true, force: true });
+  }
 });

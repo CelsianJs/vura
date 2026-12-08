@@ -175,8 +175,12 @@ describe('extractPageConfig', () => {
 });
 
 describe('fileToUrlPattern', () => {
-  it('converts index to root', () => {
+  it('uses the prefix for an index file', () => {
     expect(fileToUrlPattern('index', '/api')).toBe('/api');
+  });
+
+  it('uses the root URL for an index file with an empty prefix', () => {
+    expect(fileToUrlPattern('index.tsx', '')).toBe('/');
   });
 
   it('converts simple file', () => {
@@ -232,6 +236,32 @@ describe('buildManifest', () => {
     expect(manifest.pages.map((page) => page.urlPattern)).not.toContain('/_layout');
     expect(manifest.pages.map((page) => page.urlPattern)).not.toContain('/blog/layout');
     expect(manifest.layouts.map((layout) => layout.dirPattern).sort()).toEqual(['', 'blog']);
+  });
+
+  it('skips _-prefixed directories, so private components and helpers never become routes', async () => {
+    const root = createManifestFixture();
+    writeFixtureFile(root, 'src/pages/index.tsx', `export const page = { mode: 'static' };\nexport default function Home() {}`);
+    writeFixtureFile(root, 'src/pages/_components/Button.tsx', 'export default function Button() {}');
+    writeFixtureFile(root, 'src/api/_lib/db.ts', 'export function GET() { return {}; }');
+    writeFixtureFile(root, 'src/api/health.ts', 'export function GET() { return { ok: true }; }');
+
+    const manifest = await buildManifest(root);
+
+    expect(manifest.pages.map((page) => page.urlPattern)).toEqual(['/']);
+    expect(manifest.api.map((route) => route.urlPattern)).toEqual(['/api/health']);
+  });
+
+  it('keeps an explicitly static page with a loader static', async () => {
+    const root = createManifestFixture();
+    writeFixtureFile(root, 'src/pages/about.tsx', `
+      export const page = { mode: 'static' };
+      export async function loader() { return { title: 'About' }; }
+      export default function About() {}
+    `);
+
+    const { pages } = await buildManifest(root);
+
+    expect(pages).toMatchObject([{ urlPattern: '/about', mode: 'static', hasLoader: true }]);
   });
 
   it('preserves array tags in page config', async () => {

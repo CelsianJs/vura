@@ -25,11 +25,71 @@
  * quietly acquire a Node dependency the other cannot run.
  */
 
+import type { PluginBuild } from 'esbuild';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import type { PageRoute, RouteManifest } from './manifest.js';
-import { vuraCoreRuntimeShimContents, coreModuleExt } from './runtime-shim.js';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { vuraCoreRuntimeShimContents, coreModuleExt, serverlessRevalidateStubs } from './runtime-shim.js';
+
+/**
+ * The copy of core an adapter bundles against: the one `adapterModuleUrl`
+ * resolves, or, in this monorepo, its own node_modules link (src when present).
+ */
+export function adapterCorePackageDir(adapterModuleUrl: string): string {
+  try {
+    return dirname(createRequire(adapterModuleUrl).resolve('@celsian/vura-core'));
+  } catch {
+    const localCore = join(dirname(fileURLToPath(adapterModuleUrl)), '..', 'node_modules', '@celsian', 'vura-core');
+    return join(localCore, existsSync(join(localCore, 'src')) ? 'src' : 'dist');
+  }
+}
+
+/**
+ * The esbuild plugin the Lambda and Cloudflare adapters bundle route modules
+ * with: a bare `@celsian/vura-core` import loads the runtime shim from
+ * `packageDir`, without the Node server runtime (a function bundle has no
+ * Node server), and the JSX runtime resolves to the same copy. `runtimeLabel`
+ * names the platform in the revalidate stubs' error.
+ */
+export function serverlessRuntimeShimPlugin(packageDir: string, runtimeLabel: string) {
+  return {
+    name: 'vura-core-runtime-shim',
+    setup(build: PluginBuild) {
+      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
+        path: join(packageDir, `jsx-runtime.${coreModuleExt('jsx-runtime', packageDir)}`),
+      }));
+      build.onResolve({ filter: /^@celsian\/vura-core$/ }, () => ({
+        path: '@celsian/vura-core',
+        namespace: 'vura-core-runtime-shim',
+      }));
+      build.onLoad({ filter: /.*/, namespace: 'vura-core-runtime-shim' }, () => ({
+        loader: 'js',
+        resolveDir: packageDir,
+        contents: vuraCoreRuntimeShimContents({
+          packageDir,
+          includeServerRuntime: false,
+          extra: serverlessRevalidateStubs(runtimeLabel),
+        }),
+      }));
+    },
+  };
+}
+
+/** Emit the shared task runner without the Node server or its admin routes. */
+export async function bundleScheduledTaskRunner(packageDir: string, outfile: string): Promise<void> {
+  const { build } = await import('esbuild');
+  await build({
+    entryPoints: [join(packageDir, `runtime/task-runner.${coreModuleExt('runtime/task-runner', packageDir)}`)],
+    bundle: true,
+    format: 'esm',
+    platform: 'neutral',
+    target: 'es2022',
+    outfile,
+  });
+}
 
 /** Pages rendered per request, in the order the manifest lists them. */
 export function serverPagesOf(manifest: RouteManifest): PageRoute[] {
@@ -206,7 +266,7 @@ export async function bundlePagesModule(options: {
     // exports createRequestHandler and createCloudflareHandler.
     plugins: [{
       name: 'vura-core-pages-shim',
-      setup(build: any) {
+      setup(build: PluginBuild) {
         build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
           path: join(corePackageDir, `jsx-runtime.${ext('jsx-runtime')}`),
         }));
@@ -292,4 +352,30 @@ export async function copyPageAssets(assets: PageAsset[], destDir: string): Prom
     written.add(dest);
   }
   return written;
+}
+
+/**
+ * Add the default security headers to a static-assets directory's
+ * `_headers` file (the Cloudflare Workers Static Assets format), which is how
+ * they reach files the platform answers before any Worker code runs. A header
+ * the project's own `public/_headers` already names anywhere is left to it,
+ * because the platform joins two rules' values for one header with a comma.
+ *
+ * @returns the file written, or null when there was nothing to add.
+ */
+export async function writeAssetSecurityHeaders(
+  assetsDir: string,
+  list: ReadonlyArray<readonly [string, string]>,
+): Promise<string | null> {
+  const file = join(assetsDir, '_headers');
+  const existing = existsSync(file) ? await readFile(file, 'utf8') : '';
+  const named = new Set(
+    existing.split('\n').map(line => /^\s+([^:\s]+)\s*:/.exec(line)?.[1]?.toLowerCase()).filter(Boolean),
+  );
+  const missing = list.filter(([name]) => !named.has(name));
+  if (missing.length === 0) return null;
+  const block = ['/*', ...missing.map(([name, value]) => `  ${name}: ${value}`)].join('\n');
+  await mkdir(assetsDir, { recursive: true });
+  await writeFile(file, existing ? `${existing.replace(/\n*$/, '\n\n')}${block}\n` : `${block}\n`);
+  return file;
 }

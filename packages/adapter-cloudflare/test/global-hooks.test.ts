@@ -240,7 +240,7 @@ console.log(JSON.stringify({
       expect(result.unauthed.body).toEqual({ error: 'Unauthorized' });
       // A caller who passes the hook still gets the 400 unchanged.
       expect(result.authed.status).toBe(400);
-      expect(result.authed.body.code).toBe('VALIDATION_ERROR');
+      expect(result.authed.body.code).toBe('VALIDATION_FAILED');
       // And both outcomes reached the access log.
       expect(result.seen).toEqual([401, 400]);
     } finally {

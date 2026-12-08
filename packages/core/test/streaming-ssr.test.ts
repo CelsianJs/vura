@@ -186,10 +186,10 @@ describe('createVuraStreamRoute control flow', () => {
       layoutModules: [],
     });
     const reader = res.body!.getReader();
-    await reader.read();
+    expect((await reader.read()).done).toBe(false);
     await reader.cancel(new Error('client went away'));
     await new Promise(r => setTimeout(r, 50));
-    expect(err).not.toHaveBeenCalled();
+    expect(err.mock.calls).toEqual([]);
     err.mockRestore();
   });
 });

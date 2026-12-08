@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { generateServerEntry, generateFunctionEntry } from '../src/build.js';
 import type { RouteManifest, ApiRoute, PageRoute } from '../src/manifest.js';
-import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -56,8 +56,8 @@ describe('generateServerEntry — thin wiring file structure', () => {
     const entry = generateServerEntry(manifest, '/project');
     expect(entry).toContain('await startVuraServer({');
     expect(entry).toContain('apiRoutes: [');
-    expect(entry).toContain("urlPattern: '/api/hello'");
-    expect(entry).toContain("urlPattern: '/api/users'");
+    expect(entry).toContain('urlPattern: "/api/hello"');
+    expect(entry).toContain('urlPattern: "/api/users"');
   });
 
   it('includes port from PORT env var', () => {
@@ -97,17 +97,6 @@ describe('generateServerEntry — thin wiring file structure', () => {
     let parseError: Error | null = null;
     try { new Function(wrapped); } catch (err) { parseError = err as Error; }
     expect(parseError, `Syntax error: ${parseError?.message}`).toBeNull();
-  });
-
-  it('writes thin source to a file without error', () => {
-    const entry = generateServerEntry(manifest, '/project');
-    const tmpDir = mkdtempSync(join(tmpdir(), 'vura-build-test-'));
-    try {
-      writeFileSync(join(tmpDir, 'entry.source.mjs'), entry);
-      expect(true).toBe(true);
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
   });
 
   it('does NOT contain old inline codegen patterns (thin, not fat)', () => {
@@ -152,7 +141,7 @@ describe('generateServerEntry — pages and layouts wiring', () => {
     const entry = generateServerEntry(manifest, '/project');
     expect(entry).toContain('pages: [');
     expect(entry).toContain('layoutModules:');
-    expect(entry).toContain("urlPattern: '/'");
+    expect(entry).toContain('urlPattern: "/"');
   });
 });
 
@@ -173,9 +162,13 @@ describe('generateServerEntry — global hooks', () => {
   it('imports globalHooksMod and wires globalHooks when hooks file provided', () => {
     const entry = generateServerEntry(manifest, '/project', 'src/api/_hooks.ts');
     expect(entry).toContain("import * as _globalHooksMod from");
-    expect(entry).toContain('_globalHooksMod.onRequest');
-    expect(entry).toContain('_globalHooksMod.onError');
-    expect(entry).toContain('_globalHooksMod.onResponse');
+    expect(entry).toContain('globalHooks: _hookLists(_globalHooksMod)');
+    expect(entry).toContain("onRequest: list('onRequest')");
+    expect(entry).toContain("onError: list('onError')");
+    expect(entry).toContain("onResponse: list('onResponse')");
+    // Read by name, never as `_globalHooksMod.onError`: esbuild warns on a
+    // static read of an export a hooks file without that hook lacks.
+    expect(entry).not.toMatch(/_globalHooksMod\.on/);
     expect(entry).not.toContain('globalHooks: undefined');
   });
 });
@@ -320,9 +313,27 @@ describe('generateFunctionEntry', () => {
     const entry = generateFunctionEntry(route, '/project');
 
     expect(entry).toContain('function routeParams(pathname)');
-    expect(entry).toContain('"/api/users/:id".split');
-    expect(entry).toContain('params: { value: routeParams(url.pathname)');
+    expect(entry).toContain('compileRoutePattern("/api/users/:id")');
+    expect(entry).toContain('const params = routeParams(url.pathname)');
     expect(entry).toContain('const req = request');
+  });
+
+  it('decodes params for matching paths with or without a single final slash', async () => {
+    const route: ApiRoute = {
+      filePath: 'src/api/users/[id].ts', urlPattern: '/api/users/:id', methods: ['GET'], kind: 'serverless', config: {},
+    };
+    const routeSource = 'export function GET(req, reply) { return reply.json({ params: req.params }); }';
+    const routeUrl = `data:text/javascript;base64,${Buffer.from(routeSource).toString('base64')}`;
+    const source = generateFunctionEntry(route, '/project').replace(/from '\.\/route\.js';/, `from '${routeUrl}';`);
+    const entry = (await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)).default;
+    const params = async (path: string) => (await (await entry.fetch(new Request(`https://fn.test${path}`))).json()).params;
+
+    expect(await params('/api/users/a%20b')).toEqual({ id: 'a b' });
+    expect(await params('/api/users/a%20b/')).toEqual({ id: 'a b' });
+    expect(await params('/api/users/a%20b//')).toEqual({});
+    expect(await params('/api/users/42/extra')).toEqual({});
+    expect(await params('/api/posts/42')).toEqual({});
+    expect(await params('/api/users')).toEqual({});
   });
 
   it('loads global hooks and keeps route validation in the Function lifecycle', () => {
@@ -340,7 +351,8 @@ describe('generateFunctionEntry', () => {
     expect(entry).toContain('const routeSchema = route_api_echo.schema');
     expect(entry).toContain('await runHooks(lifecycleHooks.onRequest');
     expect(entry).toContain('await runOnError(error, req, reply, lifecycleHooks.onError)');
-    expect(entry).toContain('await runHooks(lifecycleHooks.onResponse');
+    expect(entry).toContain('await runOnResponse(lifecycleHooks.onResponse');
+    expect(entry).toContain('async function runOnResponse(hooks');
   });
 });
 

@@ -38,8 +38,11 @@ console.log(`listening on ${server.port}`);
 | `host` | `string` | `HOST` env, else `0.0.0.0` in production | Interface to bind. |
 | `cache` | `VuraCacheConfig` | `{}` | ISR cache configuration. |
 | `globalHooks` | `GlobalHooks` | unset | Global `onRequest` / `onError` / `onResponse` hooks (see [Hooks](/reference/hooks)). |
-| `staticDirs` | `string[]` | unset | Directories to serve static assets from, tried in order — typically `[publicDir, distStaticDir]`. |
-| `shutdownTimeoutMs` | `number` | `30000` | Graceful-shutdown drain timeout before a forced exit. |
+| `staticDirs` | `string[]` | unset | Directories to serve static assets from, tried in order (typically `[publicDir, distStaticDir]`). |
+| `bodyLimit` | `number` | `1048576` (1 MiB) | Largest API request body in bytes (`0` turns it off). |
+| `security` | `SecurityConfig` | default security headers | Override or disable default response security headers (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`). |
+| `accessLog` | `boolean` | `VURA_ACCESS_LOG=1` (off by default) | Emit one structured `request end` log line per request via `getLogger()`. |
+| `shutdownTimeoutMs` | `number` | `30000` (generated entry reads `VURA_SHUTDOWN_TIMEOUT`, fallback `THEN_SHUTDOWN_TIMEOUT`) | Graceful-shutdown drain timeout before a forced exit. |
 | `installSignalHandlers` | `boolean` | `true` (except when `NODE_ENV=test`) | Install `SIGTERM`/`SIGINT` handlers that drain in-flight requests and exit. Set `false` in tests. |
 
 ### Returns — `VuraServer`
@@ -51,13 +54,15 @@ console.log(`listening on ${server.port}`);
 | `close()` | Stop accepting connections, drain WebSockets, and close. Resolves when done. |
 | `closeWebSockets(code?, reason?)` | Gracefully close all open WebSocket connections (default code `1001`). |
 
-### Built-in endpoints
+### Built-in endpoints and request hardening
 
 Every server started this way exposes:
 
-- **`GET /__health`** → `{ "ok": true, "framework": "Vura" }` — a liveness probe.
-- **`/__tasks`** — the [task admin interface](/reference/tasks) (auth-gated).
-- **`/__vura/revalidate`** — the ISR revalidation webhook, when a cache is configured.
+- **`GET /__health`** -> `{ "ok": true, "framework": "Vura" }`: a liveness probe.
+- **`/__tasks`** and **`/__tasks/*`**: the [task admin interface](/reference/tasks) (exact prefix match; constant-time bearer verification against `VURA_TASK_SECRET` with legacy `THEN_TASK_SECRET` fallback).
+- **`/__vura/revalidate`**: the ISR revalidation webhook, when a cache is configured.
+
+Incoming HTTP requests and WebSocket upgrades parse their URL through `parseIncomingUrl`, rejecting malformed `Host` headers and protocol-relative request targets (`//evil.com`) with `400 Bad Request`. Repeated query parameters are parsed consistently via `queryFromUrl`, and HTML documents generated through `documentShell` escape title, attribute, URL, and inline-`<style>` content by default.
 
 Hot routes that export a `websocket()` handler are wired to the HTTP `upgrade` event automatically (requires the `ws` package). See [Route kinds](/reference/route-kinds).
 
@@ -90,7 +95,8 @@ export default { fetch: app.fetch };
 | Option | Type | Description |
 |---|---|---|
 | `routes` | `RuntimeApiRoute[]` | API routes with loaded `module` exports. `task`-kind routes are skipped (they aren't HTTP endpoints). |
-| `globalHooks` | `GlobalHooks` | `{ onRequest?, onError?, onResponse? }` — arrays of hook functions. |
+| `globalHooks` | `GlobalHooks` | `{ onRequest?, onError?, onResponse? }` arrays of hook functions. |
+| `bodyLimit` | `number` | Largest API request body in bytes (default `1048576`, `0` turns it off). |
 | `revalidateWebhook` | `(reqLike) => Promise<{ status, body? }>` | When provided, mounts `POST /__vura/revalidate` for ISR cache invalidation. |
 
 A route's optional `export const schema` is applied to its handler automatically (Vura's `query` key maps to Celsian's `querystring`).

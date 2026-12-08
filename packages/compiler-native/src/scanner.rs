@@ -511,9 +511,7 @@ fn normalize_route_config(
         .unwrap_or_default();
     let explicit_class = match raw_compute.get("class") {
         None => None,
-        Some(Value::String(value))
-            if matches!(value.as_str(), "function" | "dedicated") =>
-        {
+        Some(Value::String(value)) if matches!(value.as_str(), "function" | "dedicated") => {
             Some(value.clone())
         }
         Some(_) => {
@@ -733,4 +731,265 @@ fn assert_cpu(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn assert_scan_ok(source: &str, file_type: &str) -> ScanResult {
+        match scan(source, file_type) {
+            Ok(result) => result,
+            Err(err) => panic!("expected scan to succeed, got error: {}", err),
+        }
+    }
+
+    fn assert_scan_err(source: &str, file_type: &str, expected_fragment: &str) {
+        match scan(source, file_type) {
+            Ok(result) => panic!(
+                "expected scan to fail with '{}', but succeeded: {:?}",
+                expected_fragment, result
+            ),
+            Err(err) => {
+                let message = err.to_string();
+                assert!(
+                    message.contains(expected_fragment),
+                    "expected error '{}' to contain '{}'",
+                    message,
+                    expected_fragment
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn extracts_ordered_deduped_http_methods_and_defaults_to_serverless() {
+        let src = r#"
+            export async function POST() {}
+            export const GET = () => {};
+            export function DELETE() {}
+            export const OPTIONS = () => {};
+            export function HEAD() {}
+            export function PATCH() {}
+            export function PUT() {}
+        "#;
+        let res = assert_scan_ok(src, "ts");
+        assert_eq!(
+            res.methods,
+            vec!["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]
+        );
+        assert_eq!(res.kind, "serverless");
+        assert!(!res.has_default_export);
+        assert!(!res.has_get_server_data);
+        assert!(matches!(res.page_mode, Either::B(Null)));
+        assert_eq!(
+            res.config,
+            json!({ "compute": { "class": "function", "memory": "1gb" } })
+        );
+    }
+
+    #[test]
+    fn scans_dedicated_size_profile_and_machine_compatibility() {
+        let src = r#"
+            export const route = {
+                compute: { class: 'dedicated', size: 'large' },
+            } as const;
+            export function websocket() {}
+        "#;
+        let res = assert_scan_ok(src, "ts");
+        assert_eq!(res.kind, "hot");
+        assert!(res.methods.is_empty());
+        assert_eq!(
+            res.config,
+            json!({
+                "compute": { "class": "dedicated", "size": "large", "memory": "2gb", "cpu": 2 },
+                "machine": { "memoryMb": 2048.0, "cpus": 2.0 },
+            })
+        );
+    }
+
+    #[test]
+    fn scans_task_route_with_standalone_schedule_and_dedicated_compute() {
+        let src = r#"
+            export const route = {
+                kind: 'task',
+                retries: 3,
+                timeout: 60_000,
+                compute: { class: 'dedicated', memory: '4gb', cpu: 2 },
+            } satisfies Record<string, unknown>;
+            export const schedule = '0 3 * * *';
+            export async function POST() {}
+        "#;
+        let res = assert_scan_ok(src, "ts");
+        assert_eq!(res.kind, "task");
+        assert_eq!(res.methods, vec!["POST"]);
+        assert_eq!(res.config.get("schedule"), Some(&json!("0 3 * * *")));
+        assert_eq!(res.config.get("retries"), Some(&json!(3.0)));
+        assert_eq!(res.config.get("timeout"), Some(&json!(60000.0)));
+        assert_eq!(res.config.get("hot"), Some(&json!(true)));
+    }
+
+    #[test]
+    fn scans_standalone_kind_export_and_legacy_machine_object() {
+        let src = r#"
+            export const kind = 'hot';
+            export function GET() {}
+        "#;
+        let res = assert_scan_ok(src, "js");
+        assert_eq!(res.kind, "hot");
+        assert_eq!(
+            res.config.get("compute"),
+            Some(&json!({ "class": "dedicated" }))
+        );
+
+        let legacy_src = r#"
+            export const route = { machine: { memory: '512mb', cpus: 1 } };
+            export function GET() {}
+        "#;
+        let legacy = assert_scan_ok(legacy_src, "ts");
+        assert_eq!(legacy.kind, "hot");
+        assert_eq!(
+            legacy.config.get("machine"),
+            Some(&json!({ "memory": "512mb", "cpus": 1.0, "memoryMb": 512.0 }))
+        );
+    }
+
+    #[test]
+    fn scans_tsx_page_config_omitting_dynamic_styles_and_inferring_server_mode() {
+        let src = r#"
+            import { baseStyles } from '../styles';
+            export const page = {
+                mode: 'hybrid',
+                revalidate: 60,
+                tags: ['posts', 'home'],
+                styles: [baseStyles],
+                neg: -1.5e1,
+                flag: true,
+                empty: null,
+            };
+            export default function Page() { return <div>Hello</div>; }
+        "#;
+        let res = assert_scan_ok(src, "tsx");
+        assert!(res.has_default_export);
+        assert!(!res.has_get_server_data);
+        assert!(matches!(&res.page_mode, Either::A(mode) if mode == "hybrid"));
+        assert_eq!(res.config.get("revalidate"), Some(&json!(60.0)));
+        assert_eq!(res.config.get("tags"), Some(&json!(["posts", "home"])));
+        assert_eq!(res.config.get("styles"), None);
+        assert_eq!(res.config.get("neg"), Some(&json!(-15.0)));
+        assert_eq!(res.config.get("flag"), Some(&json!(true)));
+        assert_eq!(res.config.get("empty"), Some(&json!(null)));
+
+        let inferred = assert_scan_ok(
+            "export async function getServerData() { return {}; }\nexport default function Page() { return <main/>; }",
+            "jsx",
+        );
+        assert!(inferred.has_default_export);
+        assert!(inferred.has_get_server_data);
+        assert!(matches!(&inferred.page_mode, Either::A(mode) if mode == "server"));
+    }
+
+    #[test]
+    fn rejects_non_static_route_and_page_config_expressions() {
+        assert_scan_err(
+            "export const route = { ...base }; export function GET() {}",
+            "ts",
+            "spread properties are not allowed",
+        );
+        assert_scan_err(
+            "export const route = { kind }; export function GET() {}",
+            "ts",
+            "object properties must use key: literal syntax",
+        );
+        assert_scan_err(
+            "export const route = { [k]: 'hot' }; export function GET() {}",
+            "ts",
+            "computed properties are not allowed",
+        );
+        assert_scan_err(
+            "export const route = { kind: envKind }; export function GET() {}",
+            "ts",
+            "identifiers are not allowed as values",
+        );
+        assert_scan_err(
+            "export const route = { timeout: getTimeout() }; export function GET() {}",
+            "ts",
+            "identifiers are not allowed as values",
+        );
+        assert_scan_err(
+            "export const route = { kind: `hot` }; export function GET() {}",
+            "ts",
+            "template literals are not allowed",
+        );
+        assert_scan_err(
+            "export const route = { retries: 0xff }; export function GET() {}",
+            "ts",
+            "invalid numeric literal",
+        );
+        assert_scan_err(
+            "export const route = { tags: ['a', , 'b'] }; export function GET() {}",
+            "ts",
+            "array holes are not allowed",
+        );
+        assert_scan_err(
+            "export const route = { tags: [...x] }; export function GET() {}",
+            "ts",
+            "array spreads are not allowed",
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_compute_and_kind_combinations() {
+        assert_scan_err(
+            "export const route = { kind: 'edge' }; export function GET() {}",
+            "ts",
+            "route.kind must be 'serverless', 'hot', or 'task'",
+        );
+        assert_scan_err(
+            "export const route = { kind: 'hot', compute: { class: 'function' } }; export function GET() {}",
+            "ts",
+            "kind: 'hot' conflicts with a non-dedicated compute.class",
+        );
+        assert_scan_err(
+            "export const route = { compute: { class: 'function', memory: '2gb' } }; export function GET() {}",
+            "ts",
+            "Function memory must be one of",
+        );
+        assert_scan_err(
+            "export const route = { compute: { class: 'dedicated', size: 'giant' } }; export function GET() {}",
+            "ts",
+            "Dedicated size must be one of",
+        );
+        assert_scan_err(
+            "export const route = { compute: { class: 'dedicated', size: 'large', cpu: 4 } }; export function GET() {}",
+            "ts",
+            "Dedicated size cannot be combined with custom memory or CPU",
+        );
+        assert_scan_err(
+            "export const route = { compute: { class: 'dedicated', cpu: 1.5 } }; export function GET() {}",
+            "ts",
+            "route.compute.cpu must be a positive integer",
+        );
+        assert_scan_err("export const route = {{{", "ts", "Parse error at 1:");
+    }
+
+    #[test]
+    fn validates_decimal_literal_grammar_and_memory_conversion() {
+        assert!(is_decimal_literal("0"));
+        assert!(is_decimal_literal("60_000"));
+        assert!(is_decimal_literal(".5"));
+        assert!(is_decimal_literal("1.25e-3"));
+        assert!(!is_decimal_literal("0x10"));
+        assert!(!is_decimal_literal("0o77"));
+        assert!(!is_decimal_literal("0b101"));
+        assert!(!is_decimal_literal("1__0"));
+
+        assert_eq!(memory_to_mb(&json!("2gb")), Some(2048.0));
+        assert_eq!(memory_to_mb(&json!("512mb")), Some(512.0));
+        assert_eq!(memory_to_mb(&json!("1gib")), Some(1024.0));
+        assert_eq!(memory_to_mb(&json!(256.9)), Some(256.0));
+        assert_eq!(memory_to_mb(&json!(-1)), None);
+        assert_eq!(memory_to_mb(&json!("bogus")), None);
+    }
 }

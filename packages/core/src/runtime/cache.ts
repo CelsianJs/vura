@@ -5,17 +5,10 @@
  * revalidatePath / revalidateTag into what-framework's revalidation registry so
  * app code can import them from '@celsian/vura-core'.
  *
- * Type-gap notes (what-fw@0.11.1):
- *   - what-framework/server.d.ts does not yet export setRevalidationHandler,
- *     revalidatePath, or revalidateTag — they exist at runtime via
- *     revalidation-registry.js → what-server → what-framework/server.
- *     @ts-ignore used on those import lines until upstream types ship.
- *   - createRevalidateWebhook options type is { secret: string }; runtime also
- *     accepts `header` (webhook.js:21). Cast to { secret: string } to satisfy tsc.
- *   - createMemoryStore types { max?: number } — used as-is (canonical typed key).
  */
 
 import { join } from 'node:path';
+import { checkCacheMaxEntries } from '../config.js';
 import {
   createCacheEngine,
   createMemoryStore,
@@ -26,15 +19,12 @@ import {
   createFastlyCDN,
 } from 'what-isr';
 
-// These four symbols exist at runtime but are absent from what-framework/server.d.ts@0.11.1.
-// @ts-ignore
-import { setRevalidationHandler } from 'what-framework/server';
-// @ts-ignore
-import { getRevalidationHandler } from 'what-framework/server';
-// @ts-ignore
-import { revalidatePath as _whatRevalidatePath } from 'what-framework/server';
-// @ts-ignore
-import { revalidateTag as _whatRevalidateTag } from 'what-framework/server';
+import {
+  setRevalidationHandler,
+  getRevalidationHandler,
+  revalidatePath as _whatRevalidatePath,
+  revalidateTag as _whatRevalidateTag,
+} from 'what-framework/server';
 
 // ---------------------------------------------------------------------------
 // Init guard
@@ -110,7 +100,7 @@ export interface VuraCacheConfig {
    * Required when store === 'redis' (createRedisStore throws at construction if absent).
    */
   redisClient?: unknown;
-  /** Max in-memory entries for memory store (default: 1000) */
+  /** Max in-memory entries for memory store (default: 1000, 0 disables storage) */
   maxEntries?: number;
   /**
    * Shared secret for the POST /__vura/revalidate webhook.
@@ -126,6 +116,16 @@ export interface VuraCacheConfig {
 // ---------------------------------------------------------------------------
 // Factory
 // ---------------------------------------------------------------------------
+
+/** The Redis key namespace and the folder under `dir`; one value, so both stores move together. */
+const CACHE_NAMESPACE = 'vura-isr-v2';
+
+function createVuraMemoryStore(value: number | undefined) {
+  const maxEntries = checkCacheMaxEntries(value, 'cache.maxEntries') ?? 1000;
+  // What ISR 0.15 declares `max` but reads `maxEntries` at runtime.
+  const options = { max: maxEntries, maxEntries };
+  return createMemoryStore(options);
+}
 
 /**
  * Build a what-isr cache engine configured for vura.
@@ -147,26 +147,21 @@ export interface VuraCacheConfig {
 export function createVuraCache(config: VuraCacheConfig) {
   // --- store ---
   // what-isr 0.15 calls this option namespace at runtime (its declaration says prefix).
-  const redisOptions = { client: config.redisClient, namespace: 'vura-isr-v2' };
+  const redisOptions = { client: config.redisClient, namespace: CACHE_NAMESPACE };
   const store =
     config.store === 'filesystem'
-      ? createFilesystemStore({ dir: join(config.dir ?? '.vura/cache', 'vura-isr-v2') })
+      ? createFilesystemStore({ dir: join(config.dir ?? '.vura/cache', CACHE_NAMESPACE) })
       : config.store === 'redis'
         ? createRedisStore(redisOptions)
-        : createMemoryStore({ max: config.maxEntries ?? 1000 });
+        : createVuraMemoryStore(config.maxEntries);
 
   // --- cdn adapter (optional) ---
+  const cdnConfig = config.cdn;
   const cdn =
-    config.cdn?.provider === 'cloudflare'
-      ? createCloudflareCDN({
-          zoneId: (config.cdn as { provider: 'cloudflare'; zoneId: string; apiToken: string }).zoneId,
-          apiToken: (config.cdn as { provider: 'cloudflare'; zoneId: string; apiToken: string }).apiToken,
-        })
-      : config.cdn?.provider === 'fastly'
-        ? createFastlyCDN({
-            serviceId: (config.cdn as { provider: 'fastly'; serviceId: string; apiToken: string }).serviceId,
-            apiToken: (config.cdn as { provider: 'fastly'; serviceId: string; apiToken: string }).apiToken,
-          })
+    cdnConfig?.provider === 'cloudflare'
+      ? createCloudflareCDN({ zoneId: cdnConfig.zoneId, apiToken: cdnConfig.apiToken })
+      : cdnConfig?.provider === 'fastly'
+        ? createFastlyCDN({ serviceId: cdnConfig.serviceId, apiToken: cdnConfig.apiToken })
         : undefined;
 
   // --- engine ---
@@ -186,12 +181,11 @@ export function createVuraCache(config: VuraCacheConfig) {
 
   // --- webhook ---
   // Default what-isr header is 'x-what-revalidate-secret'; vura brands its own.
-  // Runtime accepts `header` but @0.11.1 types only declare `secret` — cast away.
   const webhook = config.revalidateSecret
     ? createRevalidateWebhook(engine, {
         secret: config.revalidateSecret,
         header: 'x-vura-revalidate-secret',
-      } as { secret: string })
+      })
     : undefined;
 
   return { engine, webhook, store };

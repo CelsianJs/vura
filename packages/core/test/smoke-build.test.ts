@@ -8,10 +8,10 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { build } from '../src/build.js';
-import { reservePort } from './reserve-port.js';
+import { listeningPort } from './listening-port.js';
 import { buildManifest } from '../src/manifest.js';
 import type { RouteManifest, PageRoute } from '../src/manifest.js';
-import type { ThenConfig } from '../src/config.js';
+import type { VuraConfig } from '../src/config.js';
 import {
   mkdtempSync,
   mkdirSync,
@@ -206,7 +206,7 @@ describe('smoke-build: end-to-end build pipeline', () => {
       timestamp: new Date().toISOString(),
     };
 
-    const config: ThenConfig = {};
+    const config: VuraConfig = {};
 
     buildResult = await build(manifest, config, projectRoot);
     serverCode = readFileSync(buildResult.serverEntry, 'utf-8');
@@ -277,7 +277,7 @@ console.log(JSON.stringify({ status: response.status, body: await response.json(
   // ── 2. Bundled entry is valid ESM ──
 
   it('bundled server entry is parseable JavaScript (ESM)', () => {
-    execFileSync(process.execPath, ['--check', buildResult.serverEntry]);
+    expect(() => execFileSync(process.execPath, ['--check', buildResult.serverEntry], { stdio: 'pipe' })).not.toThrow();
   });
 
   // ── 3. ESM format — no CommonJS ──
@@ -384,7 +384,7 @@ console.log(JSON.stringify({
 `);
     expect(invalidEcho.status).toBe(400);
     expect(invalidEcho.hook).toBe('true');
-    expect(invalidEcho.body).toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(invalidEcho.body).toMatchObject({ code: 'VALIDATION_FAILED', statusCode: 400 });
 
     const dynamic = buildResult.functions.find((fn) => fn.route.urlPattern === '/api/users/:id')!;
     const dynamicResult = runModuleJson(dynamic.entryPath, `
@@ -501,8 +501,6 @@ describe('smoke-build: live server integration', () => {
       timestamp: new Date().toISOString(),
     };
 
-    port = await reservePort();
-
     // build() bundles route modules from src/ and produces dist/server/entry.js
     const buildResult = await build(manifest, {}, projectRoot);
     const entryPath = buildResult.serverEntry;
@@ -513,42 +511,13 @@ describe('smoke-build: live server integration', () => {
       stdio: 'pipe',
       env: {
         ...process.env,
-        PORT: String(port),
+        PORT: '0',
         NODE_ENV: 'test',
         THEN_LOG_LEVEL: 'error',
       },
     });
 
-    // Wait for the server to start (listen for stdout message)
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(new Error('Server did not start within 10 seconds'));
-      }, 10000);
-
-      serverProcess!.stdout?.on('data', (data: Buffer) => {
-        if (data.toString().includes('listening')) {
-          clearTimeout(timeout);
-          resolve();
-        }
-      });
-
-      serverProcess!.stderr?.on('data', (data: Buffer) => {
-        const msg = data.toString().trim();
-        if (msg) console.error('[server stderr]', msg);
-      });
-
-      serverProcess!.on('error', (err) => {
-        clearTimeout(timeout);
-        reject(err);
-      });
-
-      serverProcess!.on('exit', (code) => {
-        if (code !== 0 && code !== null) {
-          clearTimeout(timeout);
-          reject(new Error(`Server exited with code ${code}`));
-        }
-      });
-    });
+    port = await listeningPort(serverProcess);
   }, 30000);
 
   afterAll(() => {

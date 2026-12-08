@@ -17,7 +17,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { scaffoldAndBuild, bootServer } from './helpers.js';
+import { scaffoldAndBuild, bootServer, pageModules } from './helpers.js';
 
 let app: Awaited<ReturnType<typeof scaffoldAndBuild>>;
 let server: Awaited<ReturnType<typeof bootServer>>;
@@ -93,11 +93,10 @@ describe('V1: the build emits the server half and records it', () => {
 
 describe('V2: action source does not reach the browser', () => {
   it('ships the id and the transport, not the module', () => {
-    const clientDir = join(app.dir, 'dist', 'static', '_then', 'pages');
-    const bundles = readdirSync(clientDir).filter(f => f.startsWith('todos') && f.endsWith('.js'));
-    expect(bundles.length).toBeGreaterThan(0);
+    const modules = pageModules(app.dir, '/todos');
+    expect(modules.size).toBeGreaterThan(0);
 
-    const source = bundles.map(f => readFileSync(join(clientDir, f), 'utf8')).join('\n');
+    const source = [...modules.values()].join('\n');
     expect(source).not.toContain(SECRET);
     expect(source).not.toContain('db.internal');
     expect(source).toContain('todos#addTodo');
@@ -108,13 +107,10 @@ describe('V2: action source does not reach the browser', () => {
     // The form tsc requires under moduleResolution Node16, and the one the
     // resolver used to miss: the page bundle held the action module's real
     // source, secret included, with no callAction anywhere in it.
-    const clientDir = join(app.dir, 'dist', 'static', '_then', 'pages');
-    const bundles = readdirSync(clientDir).filter(
-      f => f.startsWith('todos-node16') && f.endsWith('.js'),
-    );
-    expect(bundles.length).toBeGreaterThan(0);
+    const modules = pageModules(app.dir, '/todos-node16');
+    expect(modules.size).toBeGreaterThan(0);
 
-    const source = bundles.map(f => readFileSync(join(clientDir, f), 'utf8')).join('\n');
+    const source = [...modules.values()].join('\n');
     expect(source).not.toContain(SECRET);
     expect(source).toContain('todos#addTodo');
     expect(source).toContain('/__vura/action');

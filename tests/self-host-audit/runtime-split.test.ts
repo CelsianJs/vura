@@ -21,6 +21,8 @@
  * assertions read the stdout of `node dist/server/entry.js`.
  */
 
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { scaffoldAndBuild, bootServer, bootDevServer } from './helpers.js';
 
@@ -31,7 +33,7 @@ beforeAll(async () => {
   server = await bootServer({
     NODE_ENV: 'production',
     PORT: '0',
-    VURA_POSTS_DB: `/tmp/vura-audit-split-${Date.now()}.json`,
+    VURA_POSTS_DB: join(tmpdir(), `vura-audit-split-${Date.now()}.json`),
   });
 }, 300_000);
 

@@ -10,6 +10,16 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./build": {
+      "types": "./dist/build-api.d.ts",
+      "import": "./dist/build-api.js",
+      "default": "./dist/build-api.js"
+    },
+    "./config": {
+      "types": "./dist/config-api.d.ts",
+      "import": "./dist/config-api.js",
+      "default": "./dist/config-api.js"
+    },
     "./client": {
       "types": "./dist/client.d.ts",
       "import": "./dist/client.js",
@@ -27,15 +37,17 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/**/*.d.ts.map"
   ],
   "scripts": {
     "build": "tsc -b",
-    "prepack": "pnpm run build"
+    "prepack": "pnpm run build",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@celsian/core": "^0.6.6",
-    "@celsian/jwt": "^0.6.6",
+    "@celsian/core": "^0.7.0",
+    "@celsian/jwt": "^0.7.0",
     "@celsian/vura-compiler": "workspace:0.10.0",
     "@celsian/vura-contract": "workspace:0.10.0",
     "@noble/hashes": "^2.4.0",
@@ -50,7 +62,8 @@
   "description": "Vura core runtime and build pipeline for full-stack TypeScript apps",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CelsianJs/vura.git"
+    "url": "git+https://github.com/CelsianJs/vura.git",
+    "directory": "packages/core"
   },
   "homepage": "https://github.com/CelsianJs/vura#readme",
   "bugs": {
@@ -65,7 +78,7 @@
     "typescript"
   ],
   "engines": {
-    "node": ">=20 <23"
+    "node": ">=20"
   },
   "peerDependencies": {
     "ws": "^8.23.1"

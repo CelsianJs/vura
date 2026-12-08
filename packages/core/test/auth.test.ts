@@ -13,6 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { createApp } from '@celsian/core';
 import { cookieSession } from '../src/auth.js';
 import { jwt, createJWTGuard } from '../src/auth-jwt.js';
+import * as celsianJwt from '@celsian/jwt';
 
 // A 32+ char secret satisfying the minimum
 const SECRET = 'a-very-long-test-secret-32chars!!';
@@ -241,7 +242,9 @@ describe('cookieSession — integration tests', () => {
   });
 
   it('short secret throws at factory call', () => {
-    expect(() => cookieSession({ secret: 'tooshort' })).toThrow();
+    expect(() => cookieSession({ secret: 'tooshort' })).toThrow(/at least 32 characters \(got 8\)/);
+    expect(() => cookieSession({ secret: 'x'.repeat(31) })).toThrow(/at least 32 characters/);
+    expect(() => cookieSession({ secret: 'x'.repeat(32) })).not.toThrow();
   });
 
   it('Path=/ is present in the emitted cookie', async () => {
@@ -307,11 +310,9 @@ describe('cookieSession — crypto / pure unit tests', () => {
 // ─── jwt + createJWTGuard re-exports ───────────────────────────────────────
 
 describe('@celsian/jwt re-exports', () => {
-  it('jwt is a function (plugin factory)', () => {
+  it('re-exports Celsian\'s own jwt and createJWTGuard', () => {
     expect(typeof jwt).toBe('function');
-  });
-
-  it('createJWTGuard is a function (hook factory)', () => {
-    expect(typeof createJWTGuard).toBe('function');
+    expect(jwt).toBe(celsianJwt.jwt);
+    expect(createJWTGuard).toBe(celsianJwt.createJWTGuard);
   });
 });

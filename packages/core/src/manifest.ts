@@ -1,23 +1,14 @@
-/**
- * Route Manifest Scanner
- *
- * Scans src/api/ and src/pages/ directories to build a unified route manifest.
- * Each route gets a `kind` (serverless | hot | task) that determines WHERE it
- * gets deployed. This is the core abstraction that makes Vura multi-target.
- *
- * API routes: export named HTTP method functions (GET, POST, PUT, DELETE, etc.)
- * Pages: export default component + optional `page` config
- */
-
 import { readdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, relative, parse as parsePath } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep, parse as parsePath } from 'node:path';
 import {
   maskNonCode,
   readPageConfig,
   readRouteConfig,
+  readRouteExports,
   hasLegacyServerImport,
 } from '@celsian/vura-compiler';
+import type { VuraConfig } from './config.js';
 import { ACTIONS_DIR, actionModuleId, extractActionExports } from './actions-build.js';
 
 // Keep existing core type imports compatible while the contract owns the DTO.
@@ -28,38 +19,22 @@ export type {
   RouteKind, PageMode, HttpMethod, ApiRoute, PageRoute, LayoutRoute, ActionModule, RouteManifest,
 } from '@celsian/vura-contract';
 
-// ─── HTTP Method Detection ───
-
-const HTTP_METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'];
+// ─── API Route Exports ───
 
 /**
  * Extract exported HTTP methods, route config, and websocket presence from a
  * source file. Route config uses the compiler's restricted static-literal
  * parser; application modules are never imported or evaluated during scanning.
  */
-export function extractApiExports(source: string): {
+export function extractApiExports(source: string, defaultKind?: RouteKind): {
   methods: HttpMethod[];
   kind: RouteKind;
   hasWebsocket: boolean;
   config: Record<string, unknown>;
 } {
   const code = maskNonCode(source);
-  const methods: HttpMethod[] = [];
-
-  for (const method of HTTP_METHODS) {
-    // Match: export async function GET | export function GET | export const GET
-    const pattern = new RegExp(
-      `export\\s+(?:async\\s+)?(?:function\\s+${method}|const\\s+${method}\\s*=)`,
-    );
-    if (pattern.test(code)) {
-      methods.push(method);
-    }
-  }
-
-  // Detect `export function websocket` or `export const websocket = …`
-  // Word boundary after `websocket` prevents false matches on `websocketHelper`, etc.
-  const hasWebsocket = /export\s+(?:async\s+)?(?:function\s+websocket\b|const\s+websocket\s*=)/.test(code);
-  const { kind, config } = readRouteConfig(source);
+  const { methods, hasWebsocket } = readRouteExports(source, code);
+  const { kind, config } = readRouteConfig(source, defaultKind, code);
 
   return { methods, kind, hasWebsocket, config };
 }
@@ -67,14 +42,15 @@ export function extractApiExports(source: string): {
 /**
  * Extract page config: export const page = { mode: 'static' }
  */
-export function extractPageConfig(source: string): {
+export function extractPageConfig(source: string, defaultMode: PageMode = 'static'): {
   mode: PageMode;
   hasLoader: boolean;
   hasGetServerData: boolean;
   config: Record<string, unknown>;
 } {
-  let mode: PageMode = 'static'; // default: static
-  const config = readPageConfig(source);
+  let mode = defaultMode;
+  const code = maskNonCode(source);
+  const config = readPageConfig(source, code);
   const modeWasDeclared = typeof config.mode === 'string' && isPageMode(config.mode);
   if (modeWasDeclared) {
     mode = config.mode as PageMode;
@@ -82,15 +58,12 @@ export function extractPageConfig(source: string): {
 
   // Detect the server-data exports. `loader` is the current one; getServerData
   // is its deprecated predecessor and infers the same mode.
-  const code = maskNonCode(source);
   const hasLoader = /export\s+(?:async\s+)?function\s+loader\b|export\s+(?:const|let)\s+loader\b/.test(code);
   const hasGetServerData = /export\s+(?:async\s+)?function\s+getServerData|export\s+(?:const|let)\s+getServerData/.test(code);
 
-  // Inference only fills in a mode nobody declared. It used to run whenever the
-  // mode was `static`, which cannot tell "defaulted to static" from "the author
-  // wrote mode: 'static'" — so a deliberately static page with a loader was
-  // silently promoted to server rendering and lost its prerendered HTML. A
-  // static page's loader is legitimate: it runs at build time (RFC 0001).
+  // Inference only fills in a mode nobody declared. A page that declares
+  // mode: 'static' keeps it even with a loader, which then runs at build time
+  // (RFC 0001).
   if (!modeWasDeclared) {
     if (hasLoader ||
         hasGetServerData ||
@@ -113,19 +86,16 @@ export function extractPageConfig(source: string): {
 export function fileToUrlPattern(filePath: string, prefix: string): string {
   const { dir, name } = parsePath(filePath);
 
-  // Build the URL from directory + filename
   let url = dir ? `${prefix}/${dir}` : prefix;
   if (name !== 'index') {
     url += `/${name}`;
   }
 
-  // Convert [param] to :param
   url = replaceSegments(url, '[', ']', value => ':' + value);
 
   // Convert [...param] to *param (catch-all)
   url = url.replace(/:\.\.\.(\w+)/g, '*$1');
 
-  // Remove route groups: (auth)/ → nothing
   url = replaceSegments(url, '/(', ')', () => '');
 
   return url || '/';
@@ -146,6 +116,12 @@ function replaceSegments(source: string, open: string, close: string, replace: (
   return parts.join('') + source.slice(cursor);
 }
 
+/** An fs error that only means the path, or a folder on it, is not there. */
+export function isMissingDir(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
 /**
  * Recursively scan a directory for route files.
  */
@@ -155,8 +131,9 @@ async function scanDir(dir: string, extensions: string[]): Promise<string[]> {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return files; // directory doesn't exist
+  } catch (err) {
+    if (isMissingDir(err)) return files;
+    throw err; // unreadable: a scan that silently skips routes is worse
   }
 
   for (const entry of entries) {
@@ -190,45 +167,71 @@ function isLayoutFile(name: string): boolean {
   return LAYOUT_NAMES.has(name);
 }
 
-/**
- * Scan a pages directory for layout files.
- * Returns layout file paths keyed by their directory relative to pagesDir.
- */
-async function scanLayouts(
+async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]!);
+    }
+  }));
+  return results;
+}
+
+/** Single-pass recursive scan collecting layout files and non-private page files. */
+async function scanPagesAndLayouts(
+  projectRoot: string,
   dir: string,
   extensions: string[],
   baseDir: string = dir,
-): Promise<LayoutRoute[]> {
+  inPrivateDir = false,
+): Promise<{ layouts: LayoutRoute[]; pageFiles: string[] }> {
   const layouts: LayoutRoute[] = [];
+  const pageFiles: string[] = [];
 
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return layouts;
+  } catch (err) {
+    if (isMissingDir(err)) return { layouts, pageFiles };
+    throw err;
   }
 
+  const subdirs: Array<{ path: string; priv: boolean }> = [];
   for (const entry of entries) {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name !== 'node_modules') {
-        layouts.push(...await scanLayouts(fullPath, extensions, baseDir));
+        subdirs.push({ path: fullPath, priv: inPrivateDir || entry.name.startsWith('_') });
       }
     } else {
-      const ext = entry.name.slice(entry.name.lastIndexOf('.'));
+      const dot = entry.name.lastIndexOf('.');
+      const ext = dot >= 0 ? entry.name.slice(dot) : '';
       if (!extensions.includes(ext)) continue;
-      const nameWithoutExt = entry.name.slice(0, entry.name.lastIndexOf('.'));
+      const nameWithoutExt = entry.name.slice(0, dot);
       if (isLayoutFile(nameWithoutExt)) {
-        const relDir = relative(baseDir, dir);
+        const relDir = relative(baseDir, dir).split(sep).join('/');
         layouts.push({
-          filePath: relative(join(baseDir, '..', '..'), fullPath), // relative to projectRoot
+          filePath: relative(projectRoot, fullPath).split(sep).join('/'),
           dirPattern: relDir || '',
         });
+      } else if (!inPrivateDir) {
+        pageFiles.push(fullPath);
       }
     }
   }
 
-  return layouts;
+  if (subdirs.length > 0) {
+    const nested = await Promise.all(subdirs.map((sub) => scanPagesAndLayouts(projectRoot, sub.path, extensions, baseDir, sub.priv)));
+    for (const part of nested) {
+      layouts.push(...part.layouts);
+      pageFiles.push(...part.pageFiles);
+    }
+  }
+
+  return { layouts, pageFiles };
 }
 
 /**
@@ -238,101 +241,106 @@ async function scanLayouts(
  */
 function buildLayoutChain(
   pageRelPath: string,
-  layouts: LayoutRoute[],
+  layoutByDir: Map<string, string>,
 ): string[] {
-  // pageRelPath is relative to pagesDir, e.g. "blog/post.tsx"
-  // We need to find layouts at "", "blog", etc.
   const parts = pageRelPath.split('/');
-  parts.pop(); // remove filename
+  parts.pop();
 
   const chain: string[] = [];
-  const dirsToCheck: string[] = [''];
+  const rootLayout = layoutByDir.get('');
+  if (rootLayout) chain.push(rootLayout);
   let accumulated = '';
   for (const part of parts) {
     accumulated = accumulated ? `${accumulated}/${part}` : part;
-    dirsToCheck.push(accumulated);
-  }
-
-  // Walk from root to leaf — outermost layout first
-  for (const dir of dirsToCheck) {
-    const layout = layouts.find(l => l.dirPattern === dir);
-    if (layout) {
-      chain.push(layout.filePath);
-    }
+    const layout = layoutByDir.get(accumulated);
+    if (layout) chain.push(layout);
   }
 
   return chain;
 }
 
+export function routingOptions(root: string, config: Pick<VuraConfig, 'api' | 'pages'>, file = '') {
+  const name = file ? `${file} ` : '';
+  const sourceDir = (dir: string, key: string) => {
+    if (typeof dir === 'string' && dir.trim()) {
+      const path = relative(root, resolve(root, dir)).split(sep).join('/');
+      if (path && !isAbsolute(path) && path !== '..' && !path.startsWith('../')) return path;
+    }
+    throw new Error(`${name}${key} must name a directory inside the project root.`);
+  };
+  const { dir: pagesDir = 'src/pages', defaultMode = 'static' } = config.pages ?? {};
+  if (!['static', 'server', 'client', 'hybrid'].includes(defaultMode)) {
+    throw new Error(`${name}pages.defaultMode must be static, server, client, or hybrid.`);
+  }
+  const { dir: apiDir = 'src/api', defaultKind = 'serverless' } = config.api ?? {};
+  if (!['serverless', 'hot', 'task'].includes(defaultKind)) {
+    throw new Error(`${name}api.defaultKind must be serverless, hot, or task.`);
+  }
+  return {
+    pagesDir: sourceDir(pagesDir, 'pages.dir'),
+    apiDir: sourceDir(apiDir, 'api.dir'),
+    defaultMode,
+    defaultKind,
+  };
+}
+
 /**
  * Scan the project and build a complete route manifest.
  */
-export async function buildManifest(projectRoot: string): Promise<RouteManifest> {
-  const apiDir = join(projectRoot, 'src', 'api');
-  const pagesDir = join(projectRoot, 'src', 'pages');
+export async function buildManifest(
+  projectRoot: string,
+  config: Pick<VuraConfig, 'api' | 'pages'> = {},
+): Promise<RouteManifest> {
+  const routing = routingOptions(projectRoot, config);
+  const apiDir = join(projectRoot, routing.apiDir);
+  const pagesDir = join(projectRoot, routing.pagesDir);
 
-  // Scan API routes
-  const apiFiles = await scanDir(apiDir, ['.ts', '.js', '.mjs']);
-  const api: ApiRoute[] = [];
-
-  for (const file of apiFiles) {
-    const source = await readFile(file, 'utf-8');
-    const relPath = relative(apiDir, file);
-    const { methods, kind, hasWebsocket, config } = extractApiExports(source);
-
-    // Skip files with no HTTP exports, UNLESS it's a hot route with a websocket
-    // handler (ws-only hot routes have no HTTP methods but are still valid routes).
-    if (methods.length === 0 && !(kind === 'hot' && hasWebsocket)) continue;
-
-    api.push({
-      filePath: relative(projectRoot, file),
-      urlPattern: fileToUrlPattern(
-        relPath,
-        '/api',
-      ),
-      methods,
-      kind,
-      hasWebsocket,
-      config,
-    });
-  }
-
-  // Scan layout files first
   const pageExtensions = ['.tsx', '.jsx', '.ts', '.js'];
-  const layouts = await scanLayouts(pagesDir, pageExtensions);
+  const [apiFiles, { layouts, pageFiles }, middleware, actions] = await Promise.all([
+    scanDir(apiDir, ['.ts', '.js', '.mjs']),
+    scanPagesAndLayouts(projectRoot, pagesDir, pageExtensions),
+    findMiddlewareFile(projectRoot),
+    scanActions(projectRoot),
+  ]);
 
-  // Scan pages (excluding layout files)
-  const pageFiles = await scanDir(pagesDir, pageExtensions);
-  const pages: PageRoute[] = [];
-
-  for (const file of pageFiles) {
-    // Skip layout files — they're not routes
-    const nameWithoutExt = parsePath(file).name;
-    if (isLayoutFile(nameWithoutExt)) continue;
-
-    const source = await readFile(file, 'utf-8');
-    const relPath = relative(pagesDir, file);
-    const { mode, hasLoader, hasGetServerData, config } = extractPageConfig(source);
-
-    // Build the layout chain for this page
-    const layoutChain = buildLayoutChain(relPath, layouts);
-
-    pages.push({
-      filePath: relative(projectRoot, file),
-      urlPattern: fileToUrlPattern(
-        relPath,
-        '',
-      ),
-      mode,
-      hasLoader,
-      hasGetServerData,
-      ...(layoutChain.length > 0 ? { layouts: layoutChain } : {}),
-      config,
-    });
+  const layoutByDir = new Map<string, string>();
+  for (const layout of layouts) {
+    if (!layoutByDir.has(layout.dirPattern)) layoutByDir.set(layout.dirPattern, layout.filePath);
   }
 
-  const middleware = await findMiddlewareFile(projectRoot);
-  const actions = await scanActions(projectRoot);
+  const [apiResults, pages] = await Promise.all([
+    mapBounded(apiFiles, 32, async (file): Promise<ApiRoute | null> => {
+      const source = await readFile(file, 'utf-8');
+      const relPath = relative(apiDir, file).split(sep).join('/');
+      const { methods, kind, hasWebsocket, config } = extractApiExports(source, routing.defaultKind);
+      // Skip files with no HTTP exports, unless it's a ws-only hot route.
+      if (methods.length === 0 && !(kind === 'hot' && hasWebsocket)) return null;
+      return {
+        filePath: relative(projectRoot, file).split(sep).join('/'),
+        urlPattern: fileToUrlPattern(relPath, '/api'),
+        methods,
+        kind,
+        hasWebsocket,
+        config,
+      };
+    }),
+    mapBounded(pageFiles, 32, async (file): Promise<PageRoute> => {
+      const source = await readFile(file, 'utf-8');
+      const relPath = relative(pagesDir, file).split(sep).join('/');
+      const { mode, hasLoader, hasGetServerData, config } = extractPageConfig(source, routing.defaultMode);
+      const layoutChain = buildLayoutChain(relPath, layoutByDir);
+      return {
+        filePath: relative(projectRoot, file).split(sep).join('/'),
+        urlPattern: fileToUrlPattern(relPath, ''),
+        mode,
+        hasLoader,
+        hasGetServerData,
+        ...(layoutChain.length > 0 ? { layouts: layoutChain } : {}),
+        config,
+      };
+    }),
+  ]);
+  const api = apiResults.filter((r): r is ApiRoute => r !== null);
 
   return {
     api,
@@ -354,17 +362,14 @@ export async function buildManifest(projectRoot: string): Promise<RouteManifest>
 async function scanActions(projectRoot: string): Promise<ActionModule[]> {
   const actionsDir = join(projectRoot, ACTIONS_DIR);
   const files = await scanDir(actionsDir, ['.ts', '.tsx', '.js', '.mjs']);
-  const actions: ActionModule[] = [];
-
-  for (const file of files) {
+  const scanned = await mapBounded(files, 32, async (file): Promise<ActionModule | null> => {
     const source = await readFile(file, 'utf-8');
     const exports = extractActionExports(maskNonCode(source));
-    if (exports.length === 0) continue;
+    if (exports.length === 0) return null;
     const filePath = relative(projectRoot, file);
-    actions.push({ filePath, moduleId: actionModuleId(filePath), exports });
-  }
-
-  return actions.sort((a, b) => a.moduleId.localeCompare(b.moduleId));
+    return { filePath, moduleId: actionModuleId(filePath), exports };
+  });
+  return scanned.filter((a): a is ActionModule => a !== null).sort((a, b) => a.moduleId.localeCompare(b.moduleId));
 }
 
 /**

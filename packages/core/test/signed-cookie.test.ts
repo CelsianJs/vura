@@ -38,6 +38,8 @@ import {
   signPayload,
   toBase64Url,
   verifyPayload,
+  verifySessionCookie,
+  MAX_SESSION_COOKIE_BYTES,
 } from '../src/signed-cookie.js';
 import { getMimeType } from '../src/streaming-headers.js';
 
@@ -154,6 +156,45 @@ describe('signPayload and verifyPayload', () => {
     // One flipped character, same length: the case a length check alone passes.
     const flipped = signature.slice(0, -1) + (signature.endsWith('A') ? 'B' : 'A');
     expect(verifyPayload(secret, payload, flipped)).toBe(false);
+    // ...at every position, so the comparison has to accumulate over the
+    // whole signature rather than answer from the last character.
+    for (let i = 0; i < signature.length - 1; i++) {
+      const swap = signature[i] === 'A' ? 'B' : 'A';
+      const other = signature.slice(0, i) + swap + signature.slice(i + 1);
+      expect(verifyPayload(secret, payload, other), `position ${i}`).toBe(false);
+    }
+  });
+});
+
+describe('verifySessionCookie', () => {
+  const secret = 'a-very-long-test-secret-32chars!!';
+  /** A correctly signed cookie value exactly `length` characters long. */
+  function signedCookieOfLength(length: number): string {
+    for (let n = 0; n < length; n++) {
+      const payload = encodePayload(JSON.stringify({ v: 'x'.repeat(n) }));
+      const raw = `${payload}.${signPayload(secret, payload)}`;
+      if (raw.length === length) return raw;
+      if (raw.length > length) break;
+    }
+    throw new Error(`no signed cookie of length ${length}`);
+  }
+
+  it('reads a cookie of exactly MAX_SESSION_COOKIE_BYTES and refuses one byte more', () => {
+    const atCap = signedCookieOfLength(MAX_SESSION_COOKIE_BYTES);
+    expect(verifySessionCookie(secret, atCap)).toEqual({ v: expect.any(String) });
+    // Signed and valid JSON, so only the length can refuse it.
+    const payload = `${atCap.slice(0, atCap.lastIndexOf('.'))}A`;
+    const overCap = `${payload}.${signPayload(secret, payload)}`;
+    expect(overCap.length).toBe(MAX_SESSION_COOKIE_BYTES + 1);
+    expect(verifySessionCookie(secret, overCap)).toBe(null);
+  });
+
+  it('refuses a signature tampered with anywhere, not only at the end', () => {
+    const payload = encodePayload(JSON.stringify({ role: 'admin' }));
+    const signature = signPayload(secret, payload);
+    expect(verifySessionCookie(secret, `${payload}.${signature}`)).toEqual({ role: 'admin' });
+    const first = (signature[0] === 'A' ? 'B' : 'A') + signature.slice(1);
+    expect(verifySessionCookie(secret, `${payload}.${first}`)).toBe(null);
   });
 });
 
@@ -207,6 +248,11 @@ describe('serializeSessionCookie, against @celsian/core', () => {
     expect(() => serializeSessionCookie('bad name', 'v')).toThrow(/Invalid cookie name/);
     expect(() => serializeSessionCookie('a=b', 'v')).toThrow(/Invalid cookie name/);
     expect(() => serializeSessionCookie('a\nb', 'v')).toThrow(/Invalid cookie name/);
+    // The control-character range ends at 0x1f inclusive, and DEL is one too.
+    expect(() => serializeSessionCookie('a\x1fb', 'v')).toThrow(/Invalid cookie name/);
+    expect(() => serializeSessionCookie('a\x7fb', 'v')).toThrow(/Invalid cookie name/);
+    expect(() => serializeSessionCookie('s', 'v', { path: '/a\x1f' })).toThrow(/Invalid cookie path/);
+    expect(serializeSessionCookie('a~b', 'v')).toMatch(/^a~b=v;/);
     expect(() => serializeSessionCookie('s', 'v', { path: '/a;Secure' })).toThrow(/Invalid cookie path/);
     expect(() => serializeSessionCookie('s', 'v', { domain: 'a\r\nb' })).toThrow(/Invalid cookie domain/);
   });

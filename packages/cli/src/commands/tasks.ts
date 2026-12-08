@@ -1,7 +1,8 @@
 /**
  * `vura tasks list|run <name>` — CLI interface for task routes.
  *
- * list   Scan the project's task routes and print their names and schedules.
+ * list   Scan the project's task routes and print their names and schedules
+ *        (`--json`: as JSON alone).
  * run    Invoke a task by name immediately, with optional JSON input, using
  *        the same runTaskOnce semantics as the server (retry + timeout).
  *
@@ -11,29 +12,32 @@
  * the right exit code to the shell via the CLI entry point.
  */
 
-import { join } from 'node:path';
-import { buildManifest, runTaskOnce, buildTaskEnvelope } from '@celsian/vura-core';
+import { buildManifest, runTaskOnce, buildTaskEnvelope, taskNameFromPattern, taskRunConfig } from '@celsian/vura-core';
 import { importRouteModule } from './shared.js';
-
-// ─── Name helpers ────────────────────────────────────────────────────────────
-
-/**
- * Derive a human-readable task name from a manifest urlPattern.
- * "/api/report"      → "report"
- * "/api/jobs/notify" → "jobs.notify"
- */
-export function taskNameFromPattern(urlPattern: string): string {
-  return urlPattern.replace(/^\/api\//, '').replace(/\//g, '.');
-}
+import { commandError } from '../command-error.js';
+import { loadConfig } from '../config-loader.js';
 
 // ─── Subcommands ─────────────────────────────────────────────────────────────
 
-async function listTasks(projectRoot: string): Promise<void> {
-  const manifest = await buildManifest(projectRoot);
+async function listTasks(projectRoot: string, json: boolean): Promise<void> {
+  const config = await loadConfig(projectRoot);
+  const manifest = await buildManifest(config.root, config);
   const taskRoutes = manifest.api.filter((r) => r.kind === 'task');
 
+  // `--json` prints the list and nothing else, so it can be piped.
+  if (json) {
+    const tasks = taskRoutes.map((route) => ({
+      name: taskNameFromPattern(route.urlPattern),
+      urlPattern: route.urlPattern,
+      filePath: route.filePath,
+      schedule: (route.config.schedule as string | undefined) ?? null,
+    }));
+    console.log(JSON.stringify({ tasks }, null, 2));
+    return;
+  }
+
   if (taskRoutes.length === 0) {
-    console.log('  No task routes found in src/api/');
+    console.log(`  No task routes found in ${config.api?.dir ?? 'src/api'}/`);
     return;
   }
 
@@ -48,7 +52,8 @@ async function listTasks(projectRoot: string): Promise<void> {
 }
 
 async function runTask(projectRoot: string, taskName: string, rawInput: string | undefined): Promise<void> {
-  const manifest = await buildManifest(projectRoot);
+  const config = await loadConfig(projectRoot);
+  const manifest = await buildManifest(config.root, config);
   const taskRoutes = manifest.api.filter((r) => r.kind === 'task');
 
   // Find matching route
@@ -59,7 +64,7 @@ async function runTask(projectRoot: string, taskName: string, rawInput: string |
     if (available.length > 0) {
       console.error(`  Available tasks: ${available.join(', ')}`);
     } else {
-      console.error('  No task routes found in src/api/');
+      console.error(`  No task routes found in ${config.api?.dir ?? 'src/api'}/`);
     }
     process.exitCode = 1;
     return;
@@ -78,7 +83,7 @@ async function runTask(projectRoot: string, taskName: string, rawInput: string |
   }
 
   // Load the module
-  const mod = await importRouteModule(projectRoot, route.filePath);
+  const mod = await importRouteModule(config.root, route.filePath);
 
   // Validate that POST is a function
   if (typeof mod.POST !== 'function') {
@@ -92,14 +97,11 @@ async function runTask(projectRoot: string, taskName: string, rawInput: string |
   const localChildDispatch = async (childName: string, childPayload?: unknown) => {
     const childRoute = taskRoutes.find((r) => taskNameFromPattern(r.urlPattern) === childName);
     if (!childRoute) return { ok: false, error: `Task not found: ${childName}` };
-    const childMod = await importRouteModule(projectRoot, childRoute.filePath);
+    const childMod = await importRouteModule(config.root, childRoute.filePath);
     if (typeof childMod.POST !== 'function') return { ok: false, error: 'Task must export POST handler' };
     const childRes = await runTaskOnce({
       name: childName,
-      config: {
-        retries: typeof childRoute.config.retries === 'number' ? childRoute.config.retries : 0,
-        timeout: typeof childRoute.config.timeout === 'number' ? childRoute.config.timeout : 30_000,
-      },
+      config: taskRunConfig(childRoute.config),
       handler: childMod.POST as (ctx: { attempt: number; input: unknown }) => unknown,
     }, { input: childPayload, hasPlatform: false, localChildDispatch });
     return childRes.status === 'completed'
@@ -110,12 +112,9 @@ async function runTask(projectRoot: string, taskName: string, rawInput: string |
   const result = await runTaskOnce(
     {
       name: taskName,
-      config: {
-        retries: typeof route.config.retries === 'number' ? route.config.retries : 0,
-        timeout: typeof route.config.timeout === 'number' ? route.config.timeout : 30_000,
-      },
+      config: taskRunConfig(route.config),
       handler: mod.POST as (ctx: { attempt: number; input: unknown }) => unknown,
-      // Phase 1: validate --input against the task's optional `input` schema.
+      // Validate --input against the task's optional `input` schema.
       inputSchema: mod.input,
     },
     { input, hasPlatform: false, localChildDispatch },
@@ -154,7 +153,7 @@ export async function tasksCommand(args: string[], projectRoot?: string): Promis
   const subcommand = args[0];
 
   if (subcommand === 'list') {
-    await listTasks(root);
+    await listTasks(root, args.includes('--json'));
     return;
   }
 
@@ -180,9 +179,8 @@ export async function tasksCommand(args: string[], projectRoot?: string): Promis
   }
 
   // Unknown subcommand
-  console.error(`  Unknown subcommand: vura tasks ${subcommand ?? ''}`);
-  console.error('  Usage:');
-  console.error('    vura tasks list');
-  console.error("    vura tasks run <name> [--input '<json>']");
-  process.exitCode = 1;
+  commandError(
+    [`Unknown subcommand: vura tasks ${subcommand ?? ''}`, 'Usage:', '  vura tasks list [--json]', "  vura tasks run <name> [--input '<json>']"],
+    args.includes('--json'),
+  );
 }

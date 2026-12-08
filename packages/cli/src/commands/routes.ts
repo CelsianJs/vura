@@ -1,25 +1,22 @@
 import { buildManifest } from '@celsian/vura-core';
 import { inspectRuntime } from './runtime-profile.js';
-
-function hasJsonFlag(args: string[]): boolean {
-  return args.includes('--json');
-}
+import { plural } from '../plural.js';
+import { commandError } from '../command-error.js';
+import { loadConfig } from '../config-loader.js';
 
 export async function routesCommand(args: string[], projectRoot?: string): Promise<void> {
   const subcommand = args[0];
-  const root = projectRoot ?? process.cwd();
 
   if (subcommand !== 'inspect') {
-    console.error(`  Unknown subcommand: vura routes ${subcommand ?? ''}`);
-    console.error('  Usage: vura routes inspect [--json]');
-    process.exitCode = 1;
+    commandError([`Unknown subcommand: vura routes ${subcommand ?? ''}`, 'Usage: vura routes inspect [--json]'], args.includes('--json'));
     return;
   }
 
-  const manifest = await buildManifest(root);
+  const config = await loadConfig(projectRoot ?? process.cwd());
+  const manifest = await buildManifest(config.root, config);
   const inspection = inspectRuntime(manifest);
 
-  if (hasJsonFlag(args)) {
+  if (args.includes('--json')) {
     console.log(JSON.stringify(inspection, null, 2));
     return;
   }
@@ -31,5 +28,5 @@ export async function routesCommand(args: string[], projectRoot?: string): Promi
     console.log(`    ${route.effectiveProfile.padEnd(10)} ${route.type.padEnd(4)}${methods.padEnd(10)} ${route.pattern}${schedule}`);
   }
   console.log();
-  console.log(`  Total: ${inspection.routes.length} runtime entries`);
+  console.log(`  Total: ${plural(inspection.routes.length, 'runtime entry', 'runtime entries')}`);
 }

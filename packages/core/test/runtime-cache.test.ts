@@ -31,8 +31,8 @@ describe('createVuraCache', () => {
   it('uses a fresh Redis namespace for lookups', async () => {
     const get = vi.fn().mockResolvedValue(null);
     const { store } = createVuraCache({ store: 'redis', redisClient: { get } });
-    await store.get('example');
-    expect(get).toHaveBeenCalledWith('vura-isr-v2:cache:example');
+    expect(await store.get('example')).toBeNull();
+    expect(get.mock.calls).toEqual([['vura-isr-v2:cache:example']]);
   });
 
   it('starts a fresh filesystem namespace on upgrade', async () => {
@@ -60,6 +60,28 @@ describe('createVuraCache', () => {
     expect(first.cacheStatus).toBe('MISS');
     expect(second.cacheStatus).toBe('HIT');
     expect(renders).toBe(1);
+  });
+
+  it.each([
+    { options: {}, capacity: 1000 },
+    { options: { maxEntries: 2 }, capacity: 2 },
+    { options: { maxEntries: 0 }, capacity: 0 },
+  ])('evicts the oldest entry once the memory store holds $capacity entries', async ({ options, capacity }) => {
+    const { engine, store } = createVuraCache(options);
+    for (let index = 0; index <= capacity; index++) {
+      const path = `/page/${index}`;
+      await engine.handle({ path, query: {}, config: { revalidate: 60 } },
+        async () => ({ path, html: path, status: 200 }));
+    }
+
+    expect(await store.keys()).toHaveLength(capacity);
+    const first = await engine.handle({ path: '/page/0', query: {}, config: { revalidate: 60 } },
+      async () => ({ path: '/page/0', html: 'rerendered', status: 200 }));
+    expect(first.cacheStatus).toBe('MISS');
+  });
+
+  it('rejects a negative memory capacity before handing it to What ISR', () => {
+    expect(() => createVuraCache({ maxEntries: -1 })).toThrow('cache.maxEntries must be a whole number of entries');
   });
 
   it('exposes a secret-guarded webhook', async () => {

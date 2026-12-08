@@ -9,7 +9,7 @@
     "build": "tsc -b packages/contract packages/compiler packages/core packages/cli packages/vite-plugin packages/adapter-lambda packages/adapter-cloudflare packages/adapter-vura packages/create-vura",
     "test": "vitest run",
     "test:compiler-native": "vitest run --config packages/compiler-native/vitest.config.mts",
-    "dev": "node packages/cli/dist/bin.js dev",
+    "dev": "node packages/cli/bin.cjs dev",
     "verify:publish": "node scripts/verify-publish.mjs",
     "verify:contract": "node scripts/verify-contract-package.mjs",
     "lint": "node scripts/check-hygiene.mjs",
@@ -22,7 +22,9 @@
     "release:check": "node scripts/release-check.mjs",
     "package:size": "node scripts/check-package-size.mjs",
     "docs:build": "npm --prefix docs-site run build",
-    "test:selfhost-audit": "vitest run tests/self-host-audit",
+    "docs:snapshot": "node scripts/docs-snapshot.mjs",
+    "check:docs-versions": "node --test docs-site/test/versions.check.mjs",
+    "test:selfhost-audit": "vitest run --config vitest.selfhost.config.mts",
     "benchmark:build-matrix": "node benchmarks/build-matrix/run.mjs --json"
   },
   "devDependencies": {
@@ -57,6 +59,6 @@
   "license": "MIT",
   "packageManager": "pnpm@10.11.0",
   "engines": {
-    "node": ">=20 <23"
+    "node": ">=20"
   }
 }

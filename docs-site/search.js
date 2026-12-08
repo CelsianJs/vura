@@ -1,14 +1,18 @@
 // vura.io docs search. The nav's "Search docs" button, `/` and Cmd/Ctrl+K open
 // it; Esc closes, arrows and Enter move and open.
 //
-// It searches the docs' titles, headings and text on Headband (index
-// `vura-docs`, see search/config.mjs), typo tolerant. When Headband does not
-// answer, it shows the title filter instead: with no search key in this build,
-// on an error, on a timeout (3.5 s, one retry) and on zero hits. It never shows
-// or opens an answer for a query other than the one typed.
+// On latest production builds with a Headband key, it searches the Headband
+// index (`vura-docs`, see search/config.mjs), typo tolerant. On archived
+// versions (e.g. /v/0.9/search.js) and builds without a Headband key, it
+// searches that version's scoped search-index.json (e.g. /v/0.9/search-index.json)
+// so latest never leaks archived results and archived pages only return matches
+// within their own version. When neither index answers, it falls back to the
+// inlined title filter. It never shows or opens an answer for a query other
+// than the one typed.
 //
-// The build (search/build-step.mjs) writes this file to /search.js with its
-// config inlined at the marker below. Plain script, no dependencies.
+// The build (search/build-step.mjs) writes this file to /search.js (and
+// /v/<id>/search.js) with its version-scoped config inlined at the marker
+// below. Plain script, no dependencies.
 (function (root) {
   'use strict';
 
@@ -43,11 +47,14 @@
     var titles = Array.isArray(config.titles) ? config.titles : [];
     var host = String(config.host || '').replace(/\/+$/, '');
     var key = typeof config.key === 'string' && /^hb_src_\S+$/.test(config.key) ? config.key : '';
+    var indexUrl = typeof config.indexUrl === 'string' && config.indexUrl ? config.indexUrl : '';
     var hasClient = !!(key && host && fetchFn && config.index);
+    var hasLocalIndex = !hasClient && !!(indexUrl && fetchFn);
     var lastRetry = -Infinity;
     var lastWarm = -Infinity;
+    var localIndexPromise = null;
 
-    // The links the box may open: only pages and anchors the build knows.
+    // The links the box may open: only pages and anchors this version's build knows.
     var known = {};
     for (var i = 0; i < titles.length; i++) known[titles[i].p + '#' + titles[i].a] = titles[i];
 
@@ -74,7 +81,7 @@
       return out;
     }
 
-    /** The title with the typed text marked, for title-filter results. */
+    /** The title with the typed text marked, for title-filter and local-index results. */
     function markQuery(text, q) {
       if (!q) return [{ text: text, hit: false }];
       var at = text.toLowerCase().indexOf(q);
@@ -84,6 +91,102 @@
       parts.push({ text: text.slice(at, at + q.length), hit: true });
       if (at + q.length < text.length) parts.push({ text: text.slice(at + q.length), hit: false });
       return parts;
+    }
+
+    function makeSnippet(text, terms) {
+      if (!text) return undefined;
+      var lower = text.toLowerCase();
+      var hitAt = -1;
+      var hitLen = 0;
+      for (var i = 0; i < terms.length; i++) {
+        var idx = lower.indexOf(terms[i]);
+        if (idx !== -1 && (hitAt === -1 || idx < hitAt)) {
+          hitAt = idx;
+          hitLen = terms[i].length;
+        }
+      }
+      if (hitAt === -1) return undefined;
+      var start = Math.max(0, hitAt - 48);
+      var end = Math.min(text.length, hitAt + hitLen + 96);
+      var slice = (start > 0 ? '...' : '') + text.slice(start, end) + (end < text.length ? '...' : '');
+      var offset = hitAt - start + (start > 0 ? 3 : 0);
+      var parts = [];
+      if (offset > 0) parts.push({ text: slice.slice(0, offset), hit: false });
+      parts.push({ text: slice.slice(offset, offset + hitLen), hit: true });
+      if (offset + hitLen < slice.length) parts.push({ text: slice.slice(offset + hitLen), hit: false });
+      return parts;
+    }
+
+    function loadLocalIndex() {
+      if (!localIndexPromise) {
+        localIndexPromise = Promise.resolve()
+          .then(function () { return fetchFn(indexUrl); })
+          .then(function (res) {
+            if (!res || !res.ok) throw new Error('index unavailable');
+            return res.json();
+          })
+          .then(function (data) {
+            return data && Array.isArray(data.records) ? data.records : [];
+          })
+          .catch(function () {
+            localIndexPromise = null;
+            return null;
+          });
+      }
+      return localIndexPromise;
+    }
+
+    function localIndexResults(records, query) {
+      var q = query.trim().toLowerCase();
+      var terms = q.split(/\s+/).filter(Boolean);
+      if (!terms.length) return [];
+      var scored = [];
+      for (var i = 0; i < records.length; i++) {
+        var r = records[i];
+        var page = str(r.page);
+        var anchor = str(r.anchor);
+        var k = page + '#' + anchor;
+        var entry = known[k];
+        if (!entry || !ANCHOR_RE.test(anchor)) continue;
+        var titleL = str(r.title).toLowerCase();
+        var pageTitleL = str(r.pageTitle).toLowerCase();
+        var headingsL = Array.isArray(r.headings) ? r.headings.join(' ').toLowerCase() : '';
+        var bodyL = str(r.body).toLowerCase();
+        var codeL = str(r.code).toLowerCase();
+        var score = 0;
+        var matchedAll = true;
+        for (var j = 0; j < terms.length; j++) {
+          var term = terms[j];
+          var ts = 0;
+          if (titleL.indexOf(term) !== -1) ts += 10;
+          if (headingsL.indexOf(term) !== -1) ts += 6;
+          if (pageTitleL.indexOf(term) !== -1) ts += 5;
+          if (bodyL.indexOf(term) !== -1) ts += 3;
+          if (codeL.indexOf(term) !== -1) ts += 2;
+          if (ts === 0) { matchedAll = false; break; }
+          score += ts;
+        }
+        if (!matchedAll) continue;
+        if (titleL.indexOf(q) !== -1) score += 8;
+        scored.push({ score: score, order: typeof r.order === 'number' ? r.order : i, record: r, entry: entry, key: k });
+      }
+      scored.sort(function (a, b) {
+        return b.score - a.score || a.order - b.order;
+      });
+      var out = [];
+      for (var n = 0; n < scored.length && out.length < LIMIT; n++) {
+        var item = scored[n];
+        var snippet = makeSnippet(str(item.record.body) || str(item.record.code), terms);
+        out.push({
+          key: item.key,
+          href: hrefFor(item.entry.p, item.entry.a),
+          title: item.entry.t,
+          subtitle: item.entry.s,
+          titleParts: markQuery(item.entry.t, q),
+          snippet: snippet,
+        });
+      }
+      return out;
     }
 
     function parseHighlighted(text) {
@@ -202,13 +305,23 @@
     }
 
     /**
-     * The answer for a query: Headband's hits, or the title filter with the reason.
-     * Resolves, never rejects.
+     * The answer for a query: Headband's hits, the version-scoped local index,
+     * or the title filter with the reason. Resolves, never rejects.
      */
     function search(query) {
       var q = query.trim();
       if (!q) return Promise.resolve({ source: 'titles', reason: 'empty-query', results: titleResults(q) });
-      if (!hasClient) return Promise.resolve({ source: 'titles', reason: 'no-client', results: titleResults(q) });
+      if (!hasClient) {
+        if (hasLocalIndex) {
+          return loadLocalIndex().then(function (records) {
+            if (!records) return { source: 'titles', reason: 'no-client', results: titleResults(q) };
+            var results = localIndexResults(records, q);
+            if (results.length === 0) return { source: 'titles', reason: 'no-hits', results: titleResults(q) };
+            return { source: 'local-index', results: results };
+          });
+        }
+        return Promise.resolve({ source: 'titles', reason: 'no-client', results: titleResults(q) });
+      }
       return searchRequest({
         index: config.index,
         q: q,
@@ -235,16 +348,16 @@
     }
 
     /**
-     * What the list shows. Headband's answer for this query; while its search is
-     * on its way, Headband's hits for the query this one extends ("confi" while
-     * "config" is sent), until the search is slow. Otherwise the title filter
-     * for what is typed.
+     * What the list shows. Headband's (or local index's) answer for this query;
+     * while its search is on its way, hits for the query this one extends
+     * ("confi" while "config" is sent), until the search is slow. Otherwise the
+     * title filter for what is typed.
      */
     function shown(state) {
       var q = state.query.trim();
       var answer = state.answer;
       var view = { results: titleResults(q), fromHeadband: false, degraded: false, forQuery: q };
-      if (!hasClient || !q || !answer) return view;
+      if ((!hasClient && !hasLocalIndex) || !q || !answer) return view;
       if (answer.query === q) {
         return {
           results: answer.results,
@@ -253,15 +366,18 @@
           forQuery: q,
         };
       }
-      if (answer.source === 'headband' && answer.results.length > 0 && q.indexOf(answer.query) === 0 && state.slowQuery !== q) {
-        return { results: answer.results, fromHeadband: true, degraded: false, forQuery: answer.query };
+      if ((answer.source === 'headband' || answer.source === 'local-index') && answer.results.length > 0 && q.indexOf(answer.query) === 0 && state.slowQuery !== q) {
+        return { results: answer.results, fromHeadband: answer.source === 'headband', degraded: false, forQuery: answer.query };
       }
       return view;
     }
 
     /** Wakes the engine behind the index when the box opens. A hint: never throws. */
     function warm() {
-      if (!hasClient) return;
+      if (!hasClient) {
+        if (hasLocalIndex) loadLocalIndex();
+        return;
+      }
       var t = now();
       if (t - lastWarm < WARM_WINDOW_MS) return;
       lastWarm = t;
@@ -284,6 +400,7 @@
 
     return {
       hasClient: hasClient,
+      hasLocalIndex: hasLocalIndex,
       search: search,
       shown: shown,
       warm: warm,
@@ -321,13 +438,14 @@
 
   function ensureModal() {
     if (overlay) return;
+    var placeholder = CONFIG && CONFIG.version ? 'Search v' + CONFIG.version + ' docs' : 'Search docs';
     overlay = document.createElement('div');
     overlay.className = 'ds-overlay';
     overlay.innerHTML =
-      '<div class="ds-panel" role="dialog" aria-modal="true" aria-label="Search docs">' +
+      '<div class="ds-panel" role="dialog" aria-modal="true" aria-label="' + placeholder + '">' +
       '<div class="ds-input-row">' +
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
-      '<input class="ds-input" type="search" placeholder="Search docs" aria-label="Search docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="ds-results" aria-autocomplete="list">' +
+      '<input class="ds-input" type="search" placeholder="' + placeholder + '" aria-label="' + placeholder + '" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="ds-results" aria-autocomplete="list">' +
       '<button class="ds-esc" type="button" aria-label="Close search">esc</button>' +
       '</div>' +
       '<p class="ds-note" role="status" hidden>Full-text search did not answer, so these are page titles only.</p>' +
@@ -430,7 +548,7 @@
     clearTimeout(timers.send);
     clearTimeout(timers.slow);
     render();
-    if (!q || !core.hasClient) return;
+    if (!q || (!core.hasClient && !core.hasLocalIndex)) return;
     timers.slow = setTimeout(function () {
       state.slowQuery = q;
       render();

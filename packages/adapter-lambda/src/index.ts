@@ -7,66 +7,43 @@
 
 import { writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  vuraCoreRuntimeShimContents,
-  serverlessRevalidateStubs,
   pruneStaleOutputs,
-  GLOBAL_HOOKS_FILENAMES,
+  findGlobalHooksFile,
   serverPagesOf,
   pageDegradations,
   generatePagesModuleSource,
   bundlePagesModule,
   collectPageAssets,
   copyPageAssets,
+  resolveSecurityHeaders,
+  checkSecurityConfig,
+  withSecurityHeaders,
+  securityHeadersSource,
+  HOOK_HELPERS_SOURCE,
+  HEADER_ACCESSORS_SOURCE,
+  adapterCorePackageDir,
+  serverlessRuntimeShimPlugin,
+  bundleScheduledTaskRunner,
+  taskNameFromPattern,
+  taskRunConfig,
+  taskRetryDelay,
+  NOT_FOUND_HTML,
+  RUN_API_REQUEST_SOURCE,
+  QUERY_FROM_URL_SOURCE,
+  VALIDATE_REQUEST_SOURCE,
+  PARSE_BODY_SOURCE,
+  HASHED_CLIENT_BUNDLE,
+  IMMUTABLE_CACHE_CONTROL,
+  REVALIDATE_CACHE_CONTROL,
 } from '@celsian/vura-core';
-import type { ThenAdapter, AdapterBuildContext } from '@celsian/vura-core';
+import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
 import type { ApiRoute, HttpMethod, PageRoute } from '@celsian/vura-core';
 
 
-const require = createRequire(import.meta.url);
-
-function resolveCorePackageDir(): string {
-  try {
-    return dirname(require.resolve('@celsian/vura-core'));
-  } catch {
-    const localCore = join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules', '@celsian', 'vura-core');
-    return join(localCore, existsSync(join(localCore, 'src')) ? 'src' : 'dist');
-  }
-}
-
-const CORE_PACKAGE_DIR = resolveCorePackageDir();
-
-function coreModuleExt(moduleName: string): string {
-  return existsSync(join(CORE_PACKAGE_DIR, `${moduleName}.ts`)) ? 'ts' : 'js';
-}
-
-function vuraCoreRuntimeShimPlugin() {
-  return {
-    name: 'vura-core-runtime-shim',
-    setup(build: any) {
-      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, () => ({
-        path: join(CORE_PACKAGE_DIR, `jsx-runtime.${coreModuleExt('jsx-runtime')}`),
-      }));
-      build.onResolve({ filter: /^@celsian\/vura-core$/ }, () => ({
-        path: '@celsian/vura-core',
-        namespace: 'vura-core-runtime-shim',
-      }));
-      build.onLoad({ filter: /.*/, namespace: 'vura-core-runtime-shim' }, () => ({
-        loader: 'js',
-        resolveDir: CORE_PACKAGE_DIR,
-        contents: vuraCoreRuntimeShimContents({
-          packageDir: CORE_PACKAGE_DIR,
-          // No Node server inside a Lambda function bundle.
-          includeServerRuntime: false,
-          extra: serverlessRevalidateStubs('Lambda functions'),
-        }),
-      }));
-    },
-  };
-}
+const CORE_PACKAGE_DIR = adapterCorePackageDir(import.meta.url);
 
 // ─── Public Types ───
 
@@ -160,8 +137,8 @@ export function eventToRequest(event: APIGatewayProxyEventV2): Request {
   } = event;
 
   // Build the full URL
-  const protocol = headers['x-forwarded-proto'] ?? 'https';
-  const host = headers['host'] ?? requestContext.domainName;
+  const protocol = headers['x-forwarded-proto'] || 'https';
+  const host = headers['host'] || requestContext.domainName;
   const queryPart = rawQueryString ? `?${rawQueryString}` : '';
   const url = `${protocol}://${host}${rawPath}${queryPart}`;
 
@@ -204,6 +181,9 @@ export function eventToRequest(event: APIGatewayProxyEventV2): Request {
 
   return new Request(url, init);
 }
+
+/** The application/ types that are text. Every other non-text type is sent base64. */
+const TEXT_APPLICATION_TYPE = /^application\/(?:json|javascript|ecmascript|xml|x-www-form-urlencoded|graphql|[\w.+-]+\+(?:json|xml))$/;
 
 /**
  * Convert a Web Standard Response into an APIGatewayProxyResultV2.
@@ -253,6 +233,72 @@ export async function responseToResult(response: Response): Promise<APIGatewayPr
   return result;
 }
 
+/**
+ * The same conversions as source text, for the generated API and pages
+ * handlers. Each ships as a standalone file with no node_modules beside it, so
+ * it carries the code inline, and both templates interpolate this one copy.
+ * The typed functions above stay separate: sharing them would mean building
+ * this text from compiled code with toString(), or the functions from this
+ * text with new Function().
+ */
+const EVENT_CONVERSION_SOURCE = `function eventToRequest(event) {
+  const { rawPath, rawQueryString, headers, requestContext } = event;
+  const protocol = headers['x-forwarded-proto'] || 'https';
+  const host = headers['host'] || requestContext.domainName;
+  const queryPart = rawQueryString ? '?' + rawQueryString : '';
+  const reqHeaders = new Headers();
+  for (const [key, value] of Object.entries(headers)) {
+    if (value !== undefined) reqHeaders.set(key, value);
+  }
+  if (event.cookies && event.cookies.length > 0) reqHeaders.set('cookie', event.cookies.join('; '));
+  const method = requestContext.http.method.toUpperCase();
+  const init = { method, headers: reqHeaders };
+  // GET and HEAD must not carry a body.
+  if (method !== 'GET' && method !== 'HEAD' && event.body) {
+    init.body = event.isBase64Encoded ? Uint8Array.from(atob(event.body), c => c.charCodeAt(0)) : event.body;
+  }
+  return new Request(protocol + '://' + host + rawPath + queryPart, init);
+}
+
+// Only known text goes out as UTF-8; everything else is base64, which API
+// Gateway decodes to the same bytes. A body with no content type is bytes:
+// the Response constructor sets one for every string body.
+function isBinaryContentType(ct) {
+  const type = (ct || '').split(';')[0].trim().toLowerCase();
+  return !(type.startsWith('text/') || ${TEXT_APPLICATION_TYPE}.test(type));
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+async function responseToResult(response) {
+  const headers = {};
+  const cookies = [];
+  response.headers.forEach((value, key) => {
+    if (key.toLowerCase() === 'set-cookie') cookies.push(value);
+    else headers[key] = value;
+  });
+  const encoded = response.headers.get('content-encoding')?.split(',').some(value => value.trim() && value.trim().toLowerCase() !== 'identity');
+  const isBinary = encoded || isBinaryContentType(response.headers.get('content-type') || '');
+  let body;
+  let isBase64Encoded = false;
+  if (response.body) {
+    if (isBinary) {
+      body = arrayBufferToBase64(await response.arrayBuffer());
+      isBase64Encoded = true;
+    } else {
+      body = await response.text();
+    }
+  }
+  const result = { statusCode: response.status, headers, body, isBase64Encoded };
+  if (cookies.length > 0) result.cookies = cookies;
+  return result;
+}`;
+
 // ─── createLambdaHandler ───
 
 /**
@@ -269,14 +315,19 @@ export async function responseToResult(response: Response): Promise<APIGatewayPr
  *
  * export const handler = createLambdaHandler(app);
  * ```
+ *
+ * Responses get Vura's default security headers unless the app set its own;
+ * `options.security` takes the same value as vura.config `security`.
  */
 export function createLambdaHandler(
   app: { handle(request: Request): Promise<Response> | Response },
+  options: { security?: SecurityConfig } = {},
 ): (event: APIGatewayProxyEventV2, context: LambdaContext) => Promise<APIGatewayProxyResultV2> {
+  const securityHeaders = resolveSecurityHeaders(checkSecurityConfig(options.security, 'createLambdaHandler security'));
   return async (event: APIGatewayProxyEventV2, _context: LambdaContext): Promise<APIGatewayProxyResultV2> => {
     const request = eventToRequest(event);
     const response = await app.handle(request);
-    return responseToResult(response);
+    return responseToResult(withSecurityHeaders(response, securityHeaders));
   };
 }
 
@@ -295,6 +346,15 @@ interface SamFunction {
  */
 function toApiGatewayPath(urlPattern: string): string {
   return urlPattern.replace(/:(\w+)/g, '{$1}').replace(/\*(\w+)/g, '{$1+}');
+}
+
+/** A route's function directory name under dist/lambda, before its method or `task_` prefix. */
+function toRouteDirName(route: ApiRoute): string {
+  return route.urlPattern
+    .replace(/^\//, '')
+    .replace(/[/:*]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/_$/, '');
 }
 
 /**
@@ -345,6 +405,19 @@ function toPageEventId(page: PageRoute): string {
   return `Page${cleaned || 'Root'}`;
 }
 
+/** EventBridge needs one Lambda invocation to cover every attempt and its backoff. */
+function scheduledInvocationTimeout(route: ApiRoute, defaultTimeout: number): number {
+  const { retries, timeout } = taskRunConfig(route.config);
+  const maxSeconds = 900;
+  const attempts = 1 + Math.max(0, Math.floor(retries));
+  let durationMs = attempts * timeout;
+  for (let attempt = 2; attempt <= attempts && durationMs < maxSeconds * 1000; attempt++) {
+    durationMs += taskRetryDelay(attempt);
+  }
+  const floor = route.config.timeout === undefined ? defaultTimeout : 1;
+  return Math.min(maxSeconds, Math.max(floor, Math.ceil(durationMs / 1000) + 1));
+}
+
 /**
  * Generate the SAM template.yaml content.
  */
@@ -391,12 +464,12 @@ ${corsHeaders}` : '';
       // Task function with EventBridge cron trigger.
       // Runtime/Architectures/MemorySize/Timeout are inherited from Globals
       // to avoid SAM lint errors about duplicate values (E3032/E3037).
-      const taskTimeout = fn.route.config.timeout ? Math.ceil((fn.route.config.timeout as number) / 1000) : undefined;
+      const taskTimeout = scheduledInvocationTimeout(fn.route, options.timeout);
       resources.push(`  ${fn.name}Function:
     Type: AWS::Serverless::Function
     Properties:
       Handler: ${fn.handler}
-      CodeUri: ${fn.codeUri}${taskTimeout !== undefined && taskTimeout !== options.timeout ? `\n      Timeout: ${taskTimeout}` : ''}
+      CodeUri: ${fn.codeUri}${taskTimeout !== options.timeout ? `\n      Timeout: ${taskTimeout}` : ''}
       Events:
         Schedule:
           Type: Schedule
@@ -422,10 +495,8 @@ ${corsHeaders}` : '';
     }
   }
 
-  // The pages function. It was missing entirely: a build with four pages
-  // produced a template with none of them, so `/` and every other page path was
-  // an unmapped route and API Gateway answered 403 "Missing Authentication
-  // Token" — a build that exited 0 and served no site.
+  // The pages function. Without it every page path is an unmapped route, which
+  // API Gateway answers with 403 "Missing Authentication Token".
   //
   // Two kinds of route are emitted, and both are needed:
   //
@@ -508,10 +579,10 @@ function generateSamConfig(stackName: string, region: string): string {
   return `version = 0.1
 
 [default.deploy.parameters]
-stack_name = "${stackName}"
+stack_name = ${JSON.stringify(stackName)}
 resolve_s3 = true
-s3_prefix = "${stackName}"
-region = "${region}"
+s3_prefix = ${JSON.stringify(stackName)}
+region = ${JSON.stringify(region)}
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 `;
@@ -528,204 +599,66 @@ confirm_changeset = true
  * server and the generated dist/functions/ entry both use. Passing null emits
  * an empty stand-in so no import is left dangling.
  */
-function generateHandlerFile(route: ApiRoute, globalHooksFile?: string | null): string {
+function generateHandlerFile(route: ApiRoute, globalHooksFile?: string | null, security?: SecurityConfig): string {
   const hooksImport = globalHooksFile
     ? "import * as globalHooksMod from './hooks.js';"
     : 'const globalHooksMod = {};';
+  const schedule = route.kind === 'task' ? route.config.schedule : undefined;
+  const taskRunnerImport = schedule ? "import { runTaskOnce } from './task-runner.js';" : '';
+  const runScheduled = schedule
+    ? `const taskId = event.id || String(Date.now());
+    const run = await runTaskOnce({
+      name: ${JSON.stringify(taskNameFromPattern(route.urlPattern))},
+      config: ${JSON.stringify(taskRunConfig(route.config))},
+      handler: (ctx) => taskHandler({ ...ctx, taskId }),
+    }, { input: { _cron: true, _schedule: ${JSON.stringify(schedule)} }, keepAlive: true });
+    if (run.status === 'failed') throw new Error(run.error);
+    const { status, result } = run;`
+    : `const status = 'completed';
+    const result = await taskHandler({
+      taskId: event.id || String(Date.now()),
+      input: { _cron: true, _schedule: event.resources?.[0] || 'scheduled' },
+      attempt: 1,
+    });`;
   return `// Auto-generated — self-contained Lambda handler
 import * as routeMod from './route.js';
 ${hooksImport}
+${taskRunnerImport}
+${securityHeadersSource(resolveSecurityHeaders(security))}
 
-function eventToRequest(event) {
-  const { rawPath, rawQueryString, headers, body, isBase64Encoded, requestContext } = event;
-  const protocol = headers['x-forwarded-proto'] || 'https';
-  const host = headers['host'] || requestContext.domainName;
-  const queryPart = rawQueryString ? '?' + rawQueryString : '';
-  const url = protocol + '://' + host + rawPath + queryPart;
+${EVENT_CONVERSION_SOURCE}
 
-  const reqHeaders = new Headers();
-  for (const [key, value] of Object.entries(headers)) {
-    if (value !== undefined) reqHeaders.set(key, value);
-  }
-  if (event.cookies && event.cookies.length > 0) {
-    reqHeaders.set('cookie', event.cookies.join('; '));
-  }
+${PARSE_BODY_SOURCE}
 
-  const method = requestContext.http.method.toUpperCase();
-  let requestBody;
-  if (body) {
-    if (isBase64Encoded) {
-      const binaryStr = atob(body);
-      const bytes = new Uint8Array(binaryStr.length);
-      for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
-      requestBody = bytes;
-    } else {
-      requestBody = body;
-    }
-  }
+${HEADER_ACCESSORS_SOURCE}
 
-  const init = { method, headers: reqHeaders };
-  if (method !== 'GET' && method !== 'HEAD' && requestBody !== undefined) {
-    init.body = requestBody;
-  }
-  return new Request(url, init);
-}
+${VALIDATE_REQUEST_SOURCE}
 
-function parseBody(request) {
-  const ct = (request.headers && request.headers.get ? request.headers.get('content-type') : '') || '';
-  if (!request.body) return Promise.resolve(null);
-  if (ct.includes('application/json')) return request.json().catch(() => null);
-  if (ct.includes('application/x-www-form-urlencoded')) return request.text().then(t => Object.fromEntries(new URLSearchParams(t)));
-  return request.text();
-}
+${QUERY_FROM_URL_SOURCE}
 
-function isBinaryContentType(ct) {
-  if (!ct) return false;
-  return ct.startsWith('image/') || ct.startsWith('audio/') || ct.startsWith('video/') ||
-    ct.startsWith('application/octet-stream') || ct.startsWith('application/pdf') ||
-    ct.startsWith('application/zip') || ct.startsWith('font/');
-}
+${HOOK_HELPERS_SOURCE}
 
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
-async function responseToResult(response) {
-  const headers = {};
-  const cookies = [];
-  response.headers.forEach((value, key) => {
-    if (key.toLowerCase() === 'set-cookie') cookies.push(value);
-    else headers[key] = value;
-  });
-
-  const contentType = response.headers.get('content-type') || '';
-  const encoded = response.headers.get('content-encoding')?.split(',').some(value => value.trim() && value.trim().toLowerCase() !== 'identity');
-  const isBinary = encoded || isBinaryContentType(contentType);
-  let body;
-  let isBase64Encoded = false;
-
-  if (response.body) {
-    if (isBinary) {
-      const buffer = await response.arrayBuffer();
-      body = arrayBufferToBase64(buffer);
-      isBase64Encoded = true;
-    } else {
-      body = await response.text();
-    }
-  }
-
-  const result = { statusCode: response.status, headers, body, isBase64Encoded };
-  if (cookies.length > 0) result.cookies = cookies;
-  return result;
-}
-
-// The hot server and core's dist/functions/ entry both hand a hook a request
-// whose headers answer .get(); these two adapters hand it a plain lowercased
-// object, so the auth snippet the hooks reference prints —
-// req.headers.get('authorization') — threw here. A hooks file is written once
-// and deployed to every target, so the accessor is added rather than the object
-// replaced: .get/.has are non-enumerable, so Object.keys, spread and
-// JSON.stringify over req.headers are unchanged and existing
-// req.headers['x-thing'] reads keep working.
-function withHeaderAccessors(headers) {
-  const read = (name) => {
-    const value = headers[String(name).toLowerCase()];
-    return value === undefined ? null : value;
-  };
-  Object.defineProperties(headers, {
-    get: { value: read, writable: true, configurable: true, enumerable: false },
-    has: { value: (name) => read(name) !== null, writable: true, configurable: true, enumerable: false },
-  });
-  return headers;
-}
-
-function normalizeHooks(hooks) {
-  if (!hooks) return undefined;
-  return {
-    onRequest: hooks.onRequest ? (Array.isArray(hooks.onRequest) ? hooks.onRequest : [hooks.onRequest]) : undefined,
-    onError: hooks.onError ? (Array.isArray(hooks.onError) ? hooks.onError : [hooks.onError]) : undefined,
-    onResponse: hooks.onResponse ? (Array.isArray(hooks.onResponse) ? hooks.onResponse : [hooks.onResponse]) : undefined,
-  };
-}
-
-function validationIssues(target, error) {
-  const issues = (error && Array.isArray(error.issues)) ? error.issues : [{ path: [], message: error?.message || 'Invalid value' }];
-  return { target, issues: issues.map(i => ({ path: Array.isArray(i.path) ? i.path.join('.') : String(i.path || ''), message: i.message || 'Invalid value', ...(i.code ? { code: i.code } : {}) })) };
-}
-
-function validateRequest(req, schema) {
-  const errors = [];
-  if (schema.body) {
-    const r = schema.body.safeParse(req.parsedBody);
-    if (!r.success) errors.push(validationIssues('body', r.error));
-    else { req.parsedBody = r.data; req.body = r.data; }
-  }
-  if (schema.query) {
-    const r = schema.query.safeParse(req.query);
-    if (!r.success) errors.push(validationIssues('query', r.error));
-    // Match the celsian runtime: the validated+coerced output replaces
-    // req.query, so reading it never hands back input that skipped the schema.
-    // req.parsedQuery is the explicitly-typed alias.
-    else { req.parsedQuery = r.data; req.query = r.data; }
-  }
-  if (schema.params) {
-    const r = schema.params.safeParse(req.params);
-    if (!r.success) errors.push(validationIssues('params', r.error));
-    else req.params = r.data;
-  }
-  if (errors.length > 0) {
-    const issueCount = errors.reduce((acc, e) => acc + e.issues.length, 0);
-    const message = 'Validation failed: ' + issueCount + ' issue' + (issueCount > 1 ? 's' : '') + ' in ' + errors.map(e => e.target).join(', ');
-    return { statusCode: 400, body: { error: message, code: 'VALIDATION_ERROR', details: errors } };
-  }
-  req.validated = { body: req.parsedBody, query: schema.query ? req.parsedQuery : req.query, params: req.params };
-  return null;
-}
-
-// Global hooks run before the route's own, in each phase. Same merge the
-// generated dist/functions/ entry does: an app-wide auth or audit hook has to
-// see a request before anything a single route registered.
-function mergeHooks(globalHooks, routeHooks) {
-  const merged = (name) => [...(globalHooks?.[name] || []), ...(routeHooks?.[name] || [])];
-  return { onRequest: merged('onRequest'), onError: merged('onError'), onResponse: merged('onResponse') };
-}
-
-async function runHooks(hooks, ...args) {
-  if (!hooks) return;
-  for (const hook of hooks) await hook(...args);
-}
-
-async function runOnError(err, req, reply, lifecycleHooks) {
-  if (!lifecycleHooks?.onError?.length) return { handled: false, error: err };
-  let handled = false;
-  for (const hook of lifecycleHooks.onError) {
-    try { await hook(err, req, reply); handled = true; }
-    catch (hookErr) { err = hookErr; }
-  }
-  return { handled, error: err };
-}
+${RUN_API_REQUEST_SOURCE}
 
 const handlers = routeMod;
-const routeHooks = normalizeHooks(routeMod.hooks || { onRequest: routeMod.onRequest, onError: routeMod.onError, onResponse: routeMod.onResponse });
+const routeHooks = normalizeHooks(routeMod.hooks || routeMod);
 const lifecycleHooks = mergeHooks(normalizeHooks(globalHooksMod), routeHooks);
 const routeSchema = routeMod.schema;
 
 export async function handler(event, context) {
+  const result = await handleEvent(event, context);
+  return { ...result, headers: withSecurityHeaderRecord(result.headers) };
+}
+
+async function handleEvent(event, context) {
   // Detect EventBridge scheduled event (cron trigger)
   if (event.source === 'aws.events' || event['detail-type'] === 'Scheduled Event') {
     const taskHandler = handlers.POST;
     if (typeof taskHandler !== 'function') {
       return { statusCode: 500, body: JSON.stringify({ error: 'No POST handler for scheduled task' }) };
     }
-    const result = await taskHandler({
-      taskId: event.id || String(Date.now()),
-      input: { _cron: true, _schedule: event.resources?.[0] || 'scheduled' },
-      attempt: 1,
-    });
-    return { statusCode: 200, body: JSON.stringify({ status: 'completed', result }) };
+    ${runScheduled}
+    return { statusCode: 200, body: JSON.stringify({ status, result }) };
   }
 
   const request = eventToRequest(event);
@@ -743,76 +676,16 @@ export async function handler(event, context) {
     url: url.pathname,
     headers: withHeaderAccessors(Object.fromEntries(request.headers.entries())),
     params: event.pathParameters || {},
-    query: event.queryStringParameters || {},
+    query: queryFromUrl(url),
     body,
     parsedBody: body,
     __lambda_context: context,
   };
 
-  let statusCode = 200;
-  const responseHeaders = { 'content-type': 'application/json' };
-  let responseBody = null;
-  // reply.headers is the header record itself, and the response below is
-  // built from reply.headers rather than from this variable, so a hook that
-  // replaces the property is read rather than ignored. cookieSession is why:
-  // it commits a session by putting a Proxy here whose ownKeys/get traps add
-  // set-cookie only when the session changed, which is the one seam that
-  // covers a handler returning a plain object — that path never calls
-  // reply.json. Without the property the hook crashed on a Proxy over undefined
-  // before any handler ran; with it but reading the local, every plain-object
-  // response silently lost its Set-Cookie. Measured in workerd: the Headers
-  // constructor drives ownKeys, getOwnPropertyDescriptor and get on the
-  // Proxy, so the injected header reaches the wire.
-  const reply = {
-    headers: responseHeaders,
-    status(code) { statusCode = code; return reply; },
-    header(name, value) { responseHeaders[name] = value; return reply; },
-    json(data) { responseBody = JSON.stringify(data); return null; },
-    send(data) { responseBody = data; return null; },
-    redirect(url, status) { statusCode = status || 302; responseHeaders.location = url; responseBody = 'Redirecting to ' + url; return null; },
-  };
-
-  const startedAt = performance.now();
-  let result;
-  let hadError = false;
-  try {
-    await runHooks(lifecycleHooks.onRequest, req, reply);
-    // Validation moved behind the onRequest hooks and inside the try, which is
-    // where the generated dist/functions/ entry has always had it. It was in
-    // front, and returning early: an unauthenticated caller got the route's 400
-    // schema report instead of the hooks file's 401, and onResponse —
-    // documented as running once per request whatever the outcome — never saw a
-    // rejected request at all.
-    if (routeSchema && responseBody === null) {
-      const validationError = validateRequest(req, routeSchema);
-      if (validationError) {
-        statusCode = validationError.statusCode;
-        responseBody = JSON.stringify(validationError.body);
-      }
-    }
-    // A hook that answered (reply.json/send/redirect) short-circuits the
-    // handler. Without this the handler still ran behind a hook's 401: the
-    // caller saw the 401, and the handler had already charged the API call,
-    // written the row, or read the record it was being denied.
-    if (responseBody === null) result = await handlerFn(req, reply);
-  } catch (err) {
-    hadError = true;
-    // Only an error Vura constructed may choose its own status — see the note
-    // in core's generateFunctionEntry. Brand-keyed rather than an instanceof
-    // check because each bundle inlines its own copy of core.
-    statusCode = err && err[Symbol.for('vura.http-error')] === true && err.statusCode ? err.statusCode : 500;
-    const errorResult = await runOnError(err, req, reply, lifecycleHooks);
-    if (!errorResult.handled && responseBody === null) {
-      responseBody = JSON.stringify({ error: statusCode === 500 ? 'Internal Server Error' : (errorResult.error?.message || 'Request failed') });
-    }
-  } finally {
-    const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-    try { await runHooks(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError }); } catch {}
-  }
-
-  if (result instanceof Response) return responseToResult(result);
-  if (responseBody !== null) return { statusCode, headers: { ...reply.headers }, body: responseBody };
-  if (result && typeof result === 'object') return { statusCode, headers: { ...reply.headers }, body: JSON.stringify(result) };
+  const outcome = await runApiRequest(req, handlerFn, lifecycleHooks, routeSchema, null);
+  if (outcome.result instanceof Response) return responseToResult(outcome.result);
+  if (outcome.body !== null) return { statusCode: outcome.statusCode, headers: { ...outcome.headers }, body: outcome.body };
+  if (outcome.result && typeof outcome.result === 'object') return { statusCode: outcome.statusCode, headers: { ...outcome.headers }, body: JSON.stringify(outcome.result) };
   return { statusCode: 204 };
 }
 `;
@@ -845,21 +718,28 @@ const PAGES_LOGICAL_ID = 'VuraPages';
  * The 404 body is byte-identical to what-fw's unmatched-route 404, which is
  * what the Node server answers with, so a missing page reads the same on both.
  */
-function generatePagesHandlerFile(hasServerPages: boolean): string {
+function generatePagesHandlerFile(hasServerPages: boolean, security?: SecurityConfig): string {
   const pagesImport = hasServerPages
     ? "import { matchesPage, handlePage } from './pages.js';"
     : 'const matchesPage = () => false;\nconst handlePage = null;';
   return `// Auto-generated — Vura pages function (prerendered assets + server-mode pages)
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
 ${pagesImport}
+${securityHeadersSource(resolveSecurityHeaders(security))}
 
 const ASSET_ROOT = join(dirname(fileURLToPath(import.meta.url)), 'assets');
+// The Node server's policy: content-hashed client bundles never change under
+// their name; every other file, public/ included, revalidates.
+const HASHED_CLIENT_BUNDLE = ${HASHED_CLIENT_BUNDLE};
 
-const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>';
+const NOT_FOUND_HTML = ${JSON.stringify(NOT_FOUND_HTML)};
 
+// Not core's getMimeType table: that one is public and is what the Node server
+// sends, and it answers .js as application/javascript with no charset and has
+// no .map or .webmanifest, so sharing it would change what one target serves.
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -889,20 +769,6 @@ function mimeFor(path) {
   return (dot === -1 ? null : MIME[path.slice(dot).toLowerCase()]) || 'application/octet-stream';
 }
 
-function isBinaryContentType(ct) {
-  if (!ct) return false;
-  return ct.startsWith('image/') || ct.startsWith('audio/') || ct.startsWith('video/') ||
-    ct.startsWith('application/octet-stream') || ct.startsWith('application/pdf') ||
-    ct.startsWith('application/zip') || ct.startsWith('font/');
-}
-
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
 /**
  * Resolve a URL path to a file inside ASSET_ROOT, or null.
  *
@@ -920,6 +786,9 @@ async function findAsset(pathname) {
   let decoded;
   try { decoded = decodeURIComponent(pathname); } catch { return null; }
 
+  let realRoot;
+  try { realRoot = await realpath(ASSET_ROOT); } catch { return null; }
+
   const clean = decoded.replace(/\\/+$/, '') || '/';
   const candidates = clean === '/'
     ? ['index.html']
@@ -930,56 +799,23 @@ async function findAsset(pathname) {
     if (full !== ASSET_ROOT && !full.startsWith(ASSET_ROOT + sep)) continue;
     try {
       const info = await stat(full);
-      if (info.isFile()) return full;
+      if (!info.isFile()) continue;
+      const realFull = await realpath(full);
+      if (realFull !== realRoot && !realFull.startsWith(realRoot + sep)) continue;
+      return realFull;
     } catch { /* next candidate */ }
   }
   return null;
 }
 
-function eventToRequest(event) {
-  const { rawPath, rawQueryString, headers, requestContext } = event;
-  const protocol = headers['x-forwarded-proto'] || 'https';
-  const host = headers['host'] || requestContext.domainName;
-  const queryPart = rawQueryString ? '?' + rawQueryString : '';
-  const reqHeaders = new Headers();
-  for (const [key, value] of Object.entries(headers)) {
-    if (value !== undefined) reqHeaders.set(key, value);
-  }
-  if (event.cookies && event.cookies.length > 0) reqHeaders.set('cookie', event.cookies.join('; '));
-  const method = requestContext.http.method.toUpperCase();
-  const init = { method, headers: reqHeaders };
-  // A page render never reads a body, and GET/HEAD must not carry one.
-  if (method !== 'GET' && method !== 'HEAD' && event.body) {
-    init.body = event.isBase64Encoded ? Uint8Array.from(atob(event.body), c => c.charCodeAt(0)) : event.body;
-  }
-  return new Request(protocol + '://' + host + rawPath + queryPart, init);
-}
-
-async function responseToResult(response) {
-  const headers = {};
-  const cookies = [];
-  response.headers.forEach((value, key) => {
-    if (key.toLowerCase() === 'set-cookie') cookies.push(value);
-    else headers[key] = value;
-  });
-  const encoded = response.headers.get('content-encoding')?.split(',').some(value => value.trim() && value.trim().toLowerCase() !== 'identity');
-  const isBinary = encoded || isBinaryContentType(response.headers.get('content-type') || '');
-  let body;
-  let isBase64Encoded = false;
-  if (response.body) {
-    if (isBinary) {
-      body = arrayBufferToBase64(await response.arrayBuffer());
-      isBase64Encoded = true;
-    } else {
-      body = await response.text();
-    }
-  }
-  const result = { statusCode: response.status, headers, body, isBase64Encoded };
-  if (cookies.length > 0) result.cookies = cookies;
-  return result;
-}
+${EVENT_CONVERSION_SOURCE}
 
 export async function handler(event) {
+  const result = await handleEvent(event);
+  return { ...result, headers: withSecurityHeaderRecord(result.headers) };
+}
+
+async function handleEvent(event) {
   const pathname = event.rawPath || '/';
   const method = (event.requestContext?.http?.method || 'GET').toUpperCase();
 
@@ -994,7 +830,10 @@ export async function handler(event) {
       const binary = isBinaryContentType(contentType);
       return {
         statusCode: 200,
-        headers: { 'content-type': contentType },
+        headers: {
+          'content-type': contentType,
+          'cache-control': HASHED_CLIENT_BUNDLE.test(pathname) ? ${JSON.stringify(IMMUTABLE_CACHE_CONTROL)} : ${JSON.stringify(REVALIDATE_CACHE_CONTROL)},
+        },
         body: method === 'HEAD' ? '' : (binary ? bytes.toString('base64') : bytes.toString('utf8')),
         isBase64Encoded: method !== 'HEAD' && binary,
       };
@@ -1048,7 +887,7 @@ export async function handler(event) {
  * });
  * ```
  */
-export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
+export function lambdaAdapter(options: LambdaAdapterOptions = {}): VuraAdapter {
   const region = options.region ?? 'us-east-1';
   const memory = options.memory ?? 256;
   const timeout = options.timeout ?? 30;
@@ -1089,11 +928,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
       const emitted = new Set<string>();
 
       for (const route of serverlessRoutes) {
-        const routeDirName = route.urlPattern
-          .replace(/^\//, '')
-          .replace(/[/:*]/g, '_')
-          .replace(/_+/g, '_')
-          .replace(/_$/, '');
+        const routeDirName = toRouteDirName(route);
 
         for (const method of route.methods) {
           const funcName = toLogicalId(route, method);
@@ -1103,7 +938,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
           // Write the handler file and bundled route module.
           // The package.json marks the directory as an ES module so that
           // Lambda's Node.js runtime accepts the 'import' syntax in index.js.
-          const handlerCode = generateHandlerFile(route, globalHooksFile);
+          const handlerCode = generateHandlerFile(route, globalHooksFile, ctx.security);
           await writeFile(join(funcDir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
           await writeFile(join(funcDir, 'index.js'), handlerCode);
           await bundleRouteModule(route, ctx.projectRoot, join(funcDir, 'route.js'));
@@ -1135,11 +970,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
         const schedule = route.config.schedule as string | undefined;
         if (!schedule) continue;
 
-        const routeDirName = 'task_' + route.urlPattern
-          .replace(/^\//, '')
-          .replace(/[/:*]/g, '_')
-          .replace(/_+/g, '_')
-          .replace(/_$/, '');
+        const routeDirName = 'task_' + toRouteDirName(route);
 
         const funcDir = join(lambdaDir, routeDirName);
         await mkdir(funcDir, { recursive: true });
@@ -1147,11 +978,12 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
         // A task function is invoked by EventBridge, never through the HTTP
         // lifecycle, so it gets no global hooks — the same rule core applies
         // when it emits dist/functions/ (hooks.js goes to serverless routes only).
-        const handlerCode = generateHandlerFile(route, null);
+        const handlerCode = generateHandlerFile(route, null, ctx.security);
         await writeFile(join(funcDir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
         await writeFile(join(funcDir, 'index.js'), handlerCode);
         await bundleRouteModule(route, ctx.projectRoot, join(funcDir, 'route.js'));
-        for (const f of ['package.json', 'index.js', 'route.js']) emitted.add(join(funcDir, f));
+        await bundleScheduledTaskRunner(CORE_PACKAGE_DIR, join(funcDir, 'task-runner.js'));
+        for (const f of ['package.json', 'index.js', 'route.js', 'task-runner.js']) emitted.add(join(funcDir, f));
 
         const funcName = 'Task' + route.urlPattern
           .replace(/^\/api\//, '')
@@ -1169,8 +1001,7 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): ThenAdapter {
       }
 
       // Pages. Prerendered HTML and client bundles come from dist/static and
-      // dist/public; server-mode pages render inside the function. Both were
-      // dropped entirely until now.
+      // dist/public; server-mode pages render inside the function.
       const pageFunctionEmitted = await emitPagesFunction(ctx, lambdaDir, emitted);
 
       // Write SAM template (with cron schedules for task routes)
@@ -1259,7 +1090,7 @@ async function emitPagesFunction(
   await mkdir(funcDir, { recursive: true });
 
   await writeFile(join(funcDir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
-  await writeFile(join(funcDir, 'index.js'), generatePagesHandlerFile(serverPages.length > 0));
+  await writeFile(join(funcDir, 'index.js'), generatePagesHandlerFile(serverPages.length > 0, ctx.security));
   emitted.add(join(funcDir, 'package.json'));
   emitted.add(join(funcDir, 'index.js'));
 
@@ -1326,19 +1157,6 @@ async function bundleServerPagesModule(
 // ─── Utilities ───
 
 /**
- * Find the project's conventional global hooks file, if it has one.
- *
- * Same list core, the CLI's dev server and the Vite plugin all read, so a file
- * the dev server picks up is the file the deployment artifact gets.
- */
-function findGlobalHooksFile(projectRoot: string): string | null {
-  for (const filename of GLOBAL_HOOKS_FILENAMES) {
-    if (existsSync(join(projectRoot, filename))) return filename;
-  }
-  return null;
-}
-
-/**
  * Bundle the global hooks file into a function directory, next to the handler
  * that imports it. Same esbuild settings as a route module, so the same
  * runtime-shim allowlist decides what a hooks file may import.
@@ -1391,7 +1209,7 @@ async function bundleRouteModule(route: Pick<ApiRoute, 'filePath'>, projectRoot:
       join(process.cwd(), 'node_modules'),
       join(dirname(fileURLToPath(import.meta.url)), '..', 'node_modules'),
     ],
-    plugins: [vuraCoreRuntimeShimPlugin()],
+    plugins: [serverlessRuntimeShimPlugin(CORE_PACKAGE_DIR, 'Lambda functions')],
     external: ['what-framework', 'what-framework/*'],
   });
 }
@@ -1423,17 +1241,10 @@ function cronToAWSCron(expr: string): string {
   return expr;
 }
 
+/** Same rule as the generated copy in EVENT_CONVERSION_SOURCE. */
 function isBinaryContentType(contentType: string): boolean {
-  if (!contentType) return false;
-  return (
-    contentType.startsWith('image/') ||
-    contentType.startsWith('audio/') ||
-    contentType.startsWith('video/') ||
-    contentType.startsWith('application/octet-stream') ||
-    contentType.startsWith('application/pdf') ||
-    contentType.startsWith('application/zip') ||
-    contentType.startsWith('font/')
-  );
+  const type = contentType.split(';')[0]!.trim().toLowerCase();
+  return !(type.startsWith('text/') || TEXT_APPLICATION_TYPE.test(type));
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {

@@ -6,19 +6,22 @@ You need fresh content without rebuilding.
 ## Server mode
 
 A server-mode page renders on every request. The output is never cached by
-default — it is always fresh, at the cost of a render on every hit. Use
-`getServerData` to fetch data server-side and receive it as props:
+default — it is always fresh, at the cost of a render on every hit. Export a
+`loader` to fetch data on the server, and read it with `useLoaderData()`:
 
 ```tsx
 // src/pages/posts.tsx
+import { useLoaderData } from '@celsian/vura-core';
+import { db } from '../db.js'; // your data layer
+
 export const page = { mode: 'server' };
 
-export async function getServerData() {
-  const posts = await db.posts.list();
-  return { posts };
+export async function loader() {
+  return { posts: await db.posts.list() };
 }
 
-export default function Posts({ posts }) {
+export default function Posts() {
+  const { posts } = useLoaderData<typeof loader>();
   return <ul>{posts.map((p) => <li key={p.id}>{p.title}</li>)}</ul>;
 }
 ```
@@ -32,24 +35,31 @@ older than 60 seconds.
 
 ```tsx
 // src/pages/posts.tsx
+import { useLoaderData } from '@celsian/vura-core';
+import { db } from '../db.js';
+
 export const page = {
   mode: 'server',
   revalidate: 60,      // seconds until stale; re-renders in background
   tags: ['posts'],     // cache tags — used for on-demand invalidation
 };
 
-export async function getServerData() {
-  const posts = await db.posts.list();
-  return { posts };
+export async function loader() {
+  return { posts: await db.posts.list() };
 }
 
-export default function Posts({ posts }) {
+export default function Posts() {
+  const { posts } = useLoaderData<typeof loader>();
   return <ul>{posts.map((p) => <li key={p.id}>{p.title}</li>)}</ul>;
 }
 ```
 
 The `revalidate` and `tags` fields are flat properties on the page config
-object — they are not nested inside a `revalidate` object.
+object — they are not nested inside a `revalidate` object. The loader runs on a
+cache miss, so its result is part of the cached render.
+
+Loaders also get the request params and can answer 404 or redirect: see
+[Data fetching](/reference/data-fetching/#loader-server-side-data-fetching).
 
 ## On-demand invalidation
 

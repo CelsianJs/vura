@@ -1,11 +1,11 @@
-<!-- description: Create a Vura app with npm create vura@latest, start the dev server, and see the files the scaffold gives you. Needs Node 20 or 22. -->
+<!-- description: Create a Vura app with npm create vura@latest, start the dev server, and see the files the scaffold gives you. Needs Node 20 to 26. -->
 # Rung 0 — Create: your first running app
 
 You need a working app.
 
 ## Prerequisites
 
-Node 20 or 22. Any package manager (npm, pnpm, or yarn).
+Node 20, 22, 24 or 26. Any package manager (npm, pnpm, or yarn).
 
 ## Create the project
 
@@ -26,7 +26,7 @@ yarn create vura my-app
 
 ## What you got
 
-Running `create-vura` emits eleven files:
+Running `create-vura` emits thirteen files:
 
 ```
 my-app/
@@ -35,6 +35,8 @@ my-app/
 ├── tsconfig.json
 ├── .gitignore
 ├── README.md
+├── AGENTS.md              ← commands, layout and rules for coding agents
+├── CLAUDE.md              ← one line, @AGENTS.md, for Claude Code
 └── src/
     ├── styles.ts          ← shared style strings the pages import
     ├── pages/
@@ -42,15 +44,17 @@ my-app/
     │   ├── about.tsx      ← static about page
     │   └── dashboard.tsx  ← client-interactive page (signals)
     └── api/
-        ├── hello.ts       ← serverless GET /api/hello
-        └── health.ts      ← serverless GET /api/health (uptime)
+        ├── hello.ts       ← Function route, GET /api/hello
+        └── health.ts      ← Function route, GET /api/health (uptime)
 ```
 
 The home page, as emitted by `create-vura`:
 
 ```tsx
 // src/pages/index.tsx
-export const page = { mode: 'static', title: 'Home — my-app' };
+import { baseStyles } from '../styles.js';
+
+export const page = { mode: 'static', title: 'Home — my-app', styles: [baseStyles] };
 
 export default function HomePage() {
   return (
@@ -73,14 +77,15 @@ The hello API, as emitted:
 // src/api/hello.ts
 import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
 
-export const route = { kind: 'serverless' };
+// Function is the safe default: scale-to-zero compute with 1 GiB of memory.
+export const route = { compute: { class: 'function', memory: '1gb' } };
 
 export function GET(req: CelsianRequest, reply: CelsianReply) {
   return reply.json({ message: 'Hello from Vura!' });
 }
 ```
 
-Static pages, a client page, and serverless routes, all in the same project with no glue. Everything in the default scaffold deploys on Vura's free tier: pages are static files and API routes are Functions that scale to zero.
+Static pages, a client page, and Function routes, all in the same project with no glue. Everything in the default scaffold deploys on Vura's free tier: pages are static files and API routes are Functions that scale to zero.
 
 ## Opt-in examples
 

@@ -179,4 +179,9 @@ If the file your build leaves behind breaks one of the rules on this page, the b
 
 ## Where this applies
 
-Headers and redirects come from builds that Vura runs from Git. `vura deploy` from the CLI uploads a finished `dist/` and doesn't read them. The 404 page and caching work for both. Each deployment keeps the rules it was built with, so a rollback also restores its headers and redirects.
+Vura Platform separates deployments into two explicit paths:
+
+- **`git_source` builds:** triggered from Git and built by the platform build worker. `vura.json` `headers` and `redirects` are read after your build phase finishes and published to the edge router with bounded provider timeouts and retries.
+- **`cli_prebuilt` uploads:** uploaded from `vura deploy` as a finished `dist/` archive through the `artifact_ingest` phase. CLI prebuilt deploys do not run a remote build phase and do not read `vura.json` headers or redirects, while `404.html` and content-hashed asset caching work for both paths.
+
+Each deployment keeps the rules it was published with, so a rollback in the unified `dashboard-next` console (`app.vura.io`) restores its exact headers and redirects alongside the static assets. Custom domain TLS and edge updates run behind bounded `AbortSignal.timeout` deadlines and Kamal-managed control-plane operations (with fail-closed `TRUSTED_PROXY_IPS` reverse-proxy verification on the API).

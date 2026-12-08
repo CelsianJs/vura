@@ -46,7 +46,7 @@ function parseFlags(args: string[]): LoginFlags {
         flags.apiUrl = args[++i];
         break;
       default:
-        // ignore unknown args (keeps house style: lenient flag parsing)
+        // run() has already rejected flags this command does not take (usage.ts).
         break;
     }
   }

@@ -10,18 +10,21 @@ checks, or an authenticated API route with access to the request.
 
 ```ts
 // src/middleware.ts
-import type { MiddlewareContext } from '@celsian/vura-core';
+import { readSession, type MiddlewareContext } from '@celsian/vura-core';
+import { session } from './session.js';
 
 export const config = {
   matcher: ['/dashboard/:path*', '/settings'],
 };
 
 export default function middleware(ctx: MiddlewareContext) {
-  if (!ctx.cookies.get('session')) {
+  if (typeof readSession(ctx.request, session)?.userId !== 'string') {
     return ctx.redirect('/login');
   }
 }
 ```
+
+`readSession` verifies the signed cookie that [`cookieSession`](/reference/auth#protected-pages) wrote. Testing only whether a cookie is present (`ctx.cookies.has('vura_session')`) lets anyone in who sends a cookie with that name. [Auth](/reference/auth#protected-pages) has the whole flow: login, guard, loader and logout.
 
 Vura discovers the file automatically. There is nothing to register.
 
