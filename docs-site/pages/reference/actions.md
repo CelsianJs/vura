@@ -1,3 +1,4 @@
+<!-- description: Server actions in Vura: a file under src/actions/ runs only on the server, and every function it exports is callable from client code. -->
 # Server actions
 
 A file under `src/actions/` runs on the server, always. Every function it

@@ -1,3 +1,4 @@
+<!-- description: Vura pages are static by default: rendered to HTML at build time, with no framework JavaScript shipped to the browser. -->
 # Rung 1 — Static page: zero JavaScript shipped
 
 You need a marketing page.

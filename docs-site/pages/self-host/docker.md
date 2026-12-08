@@ -1,3 +1,4 @@
+<!-- description: Run a Vura app in a Docker container that builds and runs on any Docker-capable host. -->
 # Docker
 
 **What you'll have at the end:** a Vura app running in a Docker container, buildable and runnable on any Docker-capable host.

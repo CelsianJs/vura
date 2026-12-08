@@ -1,3 +1,4 @@
+<!-- description: API lifecycle hooks in Vura: run code before a handler, when it errors, and after the response is sent, for logging and metrics. -->
 # Lifecycle hooks
 
 Hooks run code around every API request: before the handler, when it errors, and after the response is sent. Use them for logging, metrics, and cross-cutting concerns you don't want to repeat in every route.

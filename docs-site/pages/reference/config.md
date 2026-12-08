@@ -1,3 +1,4 @@
+<!-- description: Complete reference for vura.config.ts, with the default for every option when no config file is present. -->
 # vura.config reference
 
 Complete reference for `vura.config.ts`. Defaults shown are what you get with no config file at all.

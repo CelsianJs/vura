@@ -1,3 +1,4 @@
+<!-- description: How ZVN DEV collects, uses and shares information about Vura customers who use the dashboard, API, hosting and CLI. -->
 # Privacy Policy
 
 **Version 1.2.0** · Effective date: October 6, 2026

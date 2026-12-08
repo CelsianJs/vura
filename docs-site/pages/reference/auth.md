@@ -1,3 +1,4 @@
+<!-- description: Authentication helpers in @celsian/vura-core: signed cookie sessions for browser logins and JWT for stateless API tokens. -->
 # Auth
 
 Vura ships two authentication helpers from `@celsian/vura-core`: **signed cookie sessions** for stateful, browser-based logins, and **JWT** helpers for stateless bearer-token APIs. Both are thin, dependency-light building blocks — you own the login logic.

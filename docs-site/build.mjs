@@ -221,13 +221,47 @@ const LITTLE_FRIEND = `<script>
 // ---------------------------------------------------------------------------
 // <head> template
 // ---------------------------------------------------------------------------
+const SITE_ORIGIN = 'https://vura.io';
+
+// vercel.json sets trailingSlash: true, so /reference/config 308s to
+// /reference/config/. The canonical names the URL that actually answers 200.
+function canonicalUrl(route) {
+  return route === '/' ? `${SITE_ORIGIN}/` : `${SITE_ORIGIN}${route}/`;
+}
+
+function escapeAttr(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+// A page's description is the `<!-- description: … -->` comment on its first
+// line. Without one, the first paragraph stands in, cut at a word near 160
+// characters, so a new page never ships without a description.
+const DESCRIPTION_COMMENT = /^<!--\s*description:\s*([\s\S]*?)\s*-->[ \t]*\r?\n?/;
+function pageDescription(src) {
+  const comment = src.match(DESCRIPTION_COMMENT);
+  if (comment) return { description: comment[1].replace(/\s+/g, ' '), body: src.slice(comment[0].length) };
+  const paragraph = marked.lexer(src).find((token) => token.type === 'paragraph');
+  let text = paragraph ? marked.parseInline(paragraph.text).replace(/<[^>]*>/g, '') : '';
+  text = text
+    .replace(/&(amp|lt|gt|quot|#39);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e])
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (text.length > 160) text = `${text.slice(0, 157).replace(/\s+\S*$/, '')}…`;
+  return { description: text || null, body: src };
+}
+
 function headHtml(title, { description, canonical } = {}) {
   const pageTitle = title ? `${title} — Vura` : 'Vura';
   const descTag = description
-    ? `\n  <meta name="description" content="${description}">`
+    ? `\n  <meta name="description" content="${escapeAttr(description)}">`
     : '';
   const canonicalTag = canonical
-    ? `\n  <link rel="canonical" href="${canonical}">`
+    ? `\n  <link rel="canonical" href="${escapeAttr(canonical)}">`
     : '';
   return `<head>
   <meta charset="UTF-8">
@@ -247,7 +281,7 @@ ${LITTLE_FRIEND}
 // ---------------------------------------------------------------------------
 // Page render via What's renderToString
 // ---------------------------------------------------------------------------
-function renderDocPage({ title, route, contentHtml }) {
+function renderDocPage({ title, route, contentHtml, description }) {
   const nav = renderToString(
     h('nav', { class: 'site-nav', dangerouslySetInnerHTML: { __html: navHtml() } })
   );
@@ -267,7 +301,7 @@ function renderDocPage({ title, route, contentHtml }) {
   );
   return `<!DOCTYPE html>
 <html lang="en">
-${headHtml(title)}
+${headHtml(title, { description, canonical: canonicalUrl(route) })}
 <body>
   ${nav}
   ${layout}
@@ -355,7 +389,7 @@ function walkPagesSync(dir, routeBase) {
     } else if (entry.isFile() && entry.name.endsWith('.md')) {
       const slug = entry.name.replace(/\.md$/, '');
       const route = slug === 'index' ? (routeBase || '/') : `${routeBase}/${slug}`;
-      const src = readFileSync(join(dir, entry.name), 'utf8');
+      const { description, body: src } = pageDescription(readFileSync(join(dir, entry.name), 'utf8'));
       headingIds = new Map();
       // Extract title from first h1
       const titleMatch = src.match(/^#\s+(.+)$/m);
@@ -363,7 +397,7 @@ function walkPagesSync(dir, routeBase) {
       const contentHtml = marked.parse(src)
         .replace(/<table\b[^>]*>/g, (table) => `<div class="table-scroll" role="region" aria-label="Scrollable table" tabindex="0">${table}`)
         .replace(/<\/table>/g, '</table></div>');
-      const html = renderDocPage({ title, route, contentHtml });
+      const html = renderDocPage({ title, route, contentHtml, description });
       write(route, html);
       count++;
       console.log(`  ✓ ${route}`);
@@ -404,7 +438,7 @@ if (existsSync(landingPath)) {
     // Title is handled separately above via h1 extraction; title tag is set
     // explicitly below via the full sentence form so it differs from the h1.
     description: 'Static pages, cached SSR, typed APIs, websockets, and background tasks in one project. Self-host anywhere or deploy in one command. MIT, forever.',
-    canonical: 'https://vura.io/',
+    canonical: canonicalUrl('/'),
   });
   // Override title to the full sentence form required by Task 3.
   const finalHtml = html.replace(

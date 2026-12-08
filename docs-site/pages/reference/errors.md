@@ -1,3 +1,4 @@
+<!-- description: Throw structured errors from any Vura handler and get a clean JSON response with the right status code and a stable error code. -->
 # Error handling
 
 Throw a structured error from any handler and Vura turns it into a clean JSON response — with the right status code, a stable error code, and details that are safe in production. `@celsian/vura-core` gives you the `HttpError` class, a set of factory helpers, and dev/production formatting.

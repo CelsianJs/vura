@@ -1,3 +1,4 @@
+<!-- description: Run a Vura app on Railway, built from the dist/ output of vura build with the Dockerfile Vura generates. -->
 # Railway
 
 **What you'll have at the end:** a Vura app running on Railway, built from the `dist/` directory `vura build` emits, using the Dockerfile Vura generates, listening on the `PORT` Railway injects.

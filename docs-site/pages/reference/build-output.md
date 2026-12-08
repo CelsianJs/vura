@@ -1,3 +1,4 @@
+<!-- description: What vura build writes into dist/, where each page, API route and bundle ends up, and why each one is bundled separately. -->
 # Build output
 
 `vura build` writes everything into `dist/`. This page describes what ends up
