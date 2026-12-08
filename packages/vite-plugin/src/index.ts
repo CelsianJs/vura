@@ -42,6 +42,7 @@ import {
   findGlobalHooksFile,
   isTaskAdminRequestAuthorized,
   nodeToWebRequest,
+  parseIncomingUrl,
   serveStaticIfFound,
   writeWebResponse,
   generateClientPageEntry,
@@ -373,6 +374,17 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         return base !== '/' && pathname.startsWith(base) ? '/' + pathname.slice(base.length) : pathname;
       }
 
+      function parseReqUrl(req: IncomingMessage, res: ServerResponse): URL | null {
+        const parsed = parseIncomingUrl(req.url, req.headers.host);
+        if (!parsed) {
+          res.statusCode = 400;
+          res.setHeader('Content-Type', 'application/json');
+          res.setHeader('Cache-Control', 'private, no-store');
+          res.end(JSON.stringify({ error: 'Bad Request' }));
+        }
+        return parsed;
+      }
+
       // Vite's default source server can serve private modules directly,
       // bypassing the browser bundle's action stubs. This HTTP-only boundary
       // blocks normal, ?raw, encoded and /@fs URLs; ssrLoadModule still loads
@@ -381,7 +393,9 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         // Requests arriving during an edit observe one fully committed source
         // generation, including action deletions and shared dependency edits.
         if (rebuild) await rebuild;
-        const requestPath = new URL(req.url ?? '/', 'http://localhost').pathname;
+        const parsed = parseReqUrl(req, res);
+        if (!parsed) return;
+        const requestPath = parsed.pathname;
         let pathname = requestPath;
         try {
           // Nested escaping must never turn a private-source path into a
@@ -499,7 +513,8 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
           if (!manifest.middleware) return next();
           const mod = await server.ssrLoadModule(`/${manifest.middleware}`);
           const runner = createMiddlewareRunner(mod as MiddlewareModule);
-          const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+          const url = parseReqUrl(req, res);
+          if (!url) return;
           const headers = new Headers();
           for (const [name, value] of Object.entries(req.headers)) {
             if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
@@ -530,11 +545,12 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
 
       // ─── Task management middleware ───
       server.middlewares.use(async (req, res, next) => {
-        const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+        const url = parseReqUrl(req, res);
+        if (!url) return;
 
         const method = (req.method ?? 'GET').toUpperCase();
 
-        if (!url.pathname.startsWith('/__tasks')) {
+        if (url.pathname !== '/__tasks' && !url.pathname.startsWith('/__tasks/')) {
           return next();
         }
 
@@ -656,7 +672,8 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         }
       }
       server.middlewares.use((req, res, next) => {
-        const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+        const url = parseReqUrl(req, res);
+        if (!url) return;
         const isAction = url.pathname === ACTION_ENDPOINT && (manifest.actions?.length ?? 0) > 0;
         const matched = isAction ? apiApp : apiForPath(url.pathname);
         if (!matched) return next();
@@ -667,7 +684,8 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       // Serves the on-demand esbuild bundles at /_then/pages/*.js, mirroring the
       // production /_then/pages/*.js layout emitted by `vura build`.
       server.middlewares.use(async (req, res, next) => {
-        const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+        const url = parseReqUrl(req, res);
+        if (!url) return;
         const method = (req.method ?? 'GET').toUpperCase();
         if (method !== 'GET') return next();
         if (!url.pathname.startsWith('/_then/pages/') || !url.pathname.endsWith('.js')) {
@@ -701,7 +719,8 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       //   - static/server/hybrid — SSR the component fresh per request; hybrid
       //     also loads its browser bundle so hydrate() runs against the SSR'd DOM.
       server.middlewares.use(async (req, res, next) => {
-        const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+        const url = parseReqUrl(req, res);
+        if (!url) return;
         const method = (req.method ?? 'GET').toUpperCase();
 
         if (method !== 'GET' && method !== 'HEAD') return next();
@@ -712,7 +731,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         if (server.config.publicDir) {
           try {
             const file = resolve(server.config.publicDir, '.' + decodeURIComponent(url.pathname));
-            if (isInside(server.config.publicDir, file) && isFile(file)) return next();
+            if (isInside(realPath(server.config.publicDir), realPath(file)) && isFile(file)) return next();
           } catch { /* Missing files remain routable. */ }
         }
         // Authored pages may contain dots, including catch-all parameters.

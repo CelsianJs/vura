@@ -65,6 +65,32 @@ import {
 } from '../security-headers.js';
 import { getMimeType } from '../streaming-headers.js';
 
+const UNSAFE_HOST_RE = /[\s\x00-\x1f\x7f/\\@?#]/;
+
+/**
+ * Parse an incoming HTTP request target and Host header safely.
+ * Returns null on a malformed Host header or protocol-relative / foreign-origin
+ * request target (such as `//evil.com/...` or `/\evil.com/...`).
+ */
+export function parseIncomingUrl(
+  rawUrl: string | undefined,
+  hostHeader: string | string[] | undefined,
+): URL | null {
+  const rawHost = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+  const host = rawHost === undefined ? 'localhost' : rawHost.trim();
+  if (!host || UNSAFE_HOST_RE.test(host)) return null;
+  const target = rawUrl === undefined || rawUrl === '' ? '/' : rawUrl;
+  if (!target.startsWith('/') || target.startsWith('//') || target.startsWith('/\\')) return null;
+  try {
+    const base = new URL(`http://${host}`);
+    if (base.username || base.password || base.pathname !== '/' || base.search || base.hash) return null;
+    const url = new URL(target, base);
+    return url.origin === base.origin ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Whether an on/off env var is on: `1`, `true` or `yes`, in any case. */
 function envFlag(value: string | undefined): boolean {
   return /^(1|true|yes)$/i.test((value ?? '').trim());
@@ -778,10 +804,12 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
     nodeRes.on('close', () => { inFlight--; });
 
     try {
-      const url = new URL(
-        nodeReq.url ?? '/',
-        `http://${nodeReq.headers.host ?? 'localhost'}`,
-      );
+      const url = parseIncomingUrl(nodeReq.url, nodeReq.headers.host);
+      if (!url) {
+        nodeRes.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'private, no-store' });
+        nodeRes.end(JSON.stringify({ error: 'Bad Request' }));
+        return;
+      }
 
       // ── Health check ──
       if (url.pathname === '/__health') {

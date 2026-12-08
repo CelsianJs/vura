@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { basename, join } from 'node:path';
-import { buildManifest, type RouteManifest } from '@celsian/vura-core';
+import { buildManifest, parseIncomingUrl, timingSafeStringEqual, type RouteManifest } from '@celsian/vura-core';
 import { loadConfig } from '../config-loader.js';
 import { isMissingPath, parseEnvFile } from './shared.js';
 import { renderDashboardHtml } from './admin-dashboard.js';
@@ -327,7 +327,11 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
   let boundPort = opts.port;
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+    const url = parseIncomingUrl(req.url, req.headers.host);
+    if (!url) {
+      sendJson(res, 400, { error: 'Bad Request' });
+      return;
+    }
     const method = (req.method ?? 'GET').toUpperCase();
     const sameOrigin = isAllowedAdminRequest(req.headers, opts.host, boundPort);
 
@@ -335,14 +339,16 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
       res.writeHead(sameOrigin ? 204 : 403, {
         ...adminApiHeaders(),
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, X-Then-Admin-Token',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Vura-Admin-Token, X-Then-Admin-Token',
       });
       res.end();
       return;
     }
 
     // Every API path needs the same origin and the token, whether or not a route answers it.
-    if (url.pathname.startsWith('/__admin/api/') && (!sameOrigin || req.headers['x-then-admin-token'] !== adminToken)) {
+    const rawToken = req.headers['x-vura-admin-token'] ?? req.headers['x-then-admin-token'];
+    const tokenValue = Array.isArray(rawToken) ? rawToken[0] : rawToken;
+    if (url.pathname.startsWith('/__admin/api/') && (!sameOrigin || typeof tokenValue !== 'string' || !timingSafeStringEqual(tokenValue, adminToken))) {
       sendJson(res, 403, { error: 'Forbidden' });
       return;
     }

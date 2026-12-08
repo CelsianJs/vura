@@ -723,7 +723,7 @@ function generatePagesHandlerFile(hasServerPages: boolean, security?: SecurityCo
     ? "import { matchesPage, handlePage } from './pages.js';"
     : 'const matchesPage = () => false;\nconst handlePage = null;';
   return `// Auto-generated — Vura pages function (prerendered assets + server-mode pages)
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dirname } from 'node:path';
@@ -786,6 +786,9 @@ async function findAsset(pathname) {
   let decoded;
   try { decoded = decodeURIComponent(pathname); } catch { return null; }
 
+  let realRoot;
+  try { realRoot = await realpath(ASSET_ROOT); } catch { return null; }
+
   const clean = decoded.replace(/\\/+$/, '') || '/';
   const candidates = clean === '/'
     ? ['index.html']
@@ -796,7 +799,10 @@ async function findAsset(pathname) {
     if (full !== ASSET_ROOT && !full.startsWith(ASSET_ROOT + sep)) continue;
     try {
       const info = await stat(full);
-      if (info.isFile()) return full;
+      if (!info.isFile()) continue;
+      const realFull = await realpath(full);
+      if (realFull !== realRoot && !realFull.startsWith(realRoot + sep)) continue;
+      return realFull;
     } catch { /* next candidate */ }
   }
   return null;

@@ -38,6 +38,7 @@ import {
   compileRoutes,
   getLogger,
   serveStaticIfFound,
+  parseIncomingUrl,
   createWsUpgradeHandler,
   createNoServerWebSocketServer,
   GLOBAL_HOOKS_FILENAMES,
@@ -278,7 +279,12 @@ export async function startStandaloneServer(
   const server = createServer(async (req, res) => {
     // The same defaults as the production server, so dev and prod agree.
     setSecurityHeaders(res, securityHeaders);
-    const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+    const url = parseIncomingUrl(req.url, req.headers.host);
+    if (!url) {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' });
+      res.end(JSON.stringify({ error: 'Bad Request' }));
+      return;
+    }
     if (reload.handle(req, res, url)) return;
     const method = (req.method ?? 'GET').toUpperCase();
     const reqCtx = logger.requestStart(method, url.pathname);
@@ -306,7 +312,7 @@ export async function startStandaloneServer(
     // CORS headers are opt-in for dev mode; no wildcard CORS by default. With
     // them on, dev answers every preflight itself. Without them, OPTIONS takes
     // the production server's path, so a route's own OPTIONS export runs.
-    const corsOrigin = process.env.THEN_CORS_ORIGIN;
+    const corsOrigin = process.env.VURA_CORS_ORIGIN ?? process.env.THEN_CORS_ORIGIN;
     if (corsOrigin) {
       res.setHeader('Access-Control-Allow-Origin', corsOrigin);
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS');

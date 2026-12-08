@@ -1,21 +1,6 @@
 /**
- * Vura task runner — runTaskOnce, result store, auth helper, cron wiring,
- * and admin route registration.
- *
- * Extracted from server.ts to keep server.ts focused on HTTP/WS
- * plumbing. Zero behaviour change beyond the fixes listed below.
- *
- * Fixes applied here:
- *   #1  runTaskOnce: wrap handler in Promise.resolve().then() so sync handlers work.
- *   #2  Cron failures: record runs in taskStore + console.error on failed.
- *   #4  Overlap guard: running Set<string> — skip cron tick if same task still running.
- *   #5  Backoff: Math.min(100 * 2 ** (attempt - 1), 30_000).
- *   #6  Clamp attempts: Math.max(1, 1 + (config.retries ?? 0)).
- *   #7  Non-Error throw serialization: Error→message, string→itself, else JSON fallback.
- *   #8  /__tasks prefix exact-match guard (=== or startsWith('/__tasks/')).
- *   #9  Timing-safe bearer compare via sha256 + crypto.timingSafeEqual.
- *   #10 Eviction: forward scan of insertion-ordered Map (no full sort).
- *   #11 Manual trigger reads optional JSON body (size-capped 64 KB, malformed→400).
+ * Vura task runner: runTaskOnce, result store, timing-safe auth helper,
+ * cron wiring, and admin route helpers.
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -111,24 +96,28 @@ function sha256(s: string): Buffer {
   return createHash('sha256').update(s).digest();
 }
 
+/** Compare two secret strings in constant time regardless of length. */
+export function timingSafeStringEqual(a: string, b: string): boolean {
+  return timingSafeEqual(sha256(a), sha256(b));
+}
+
 /**
  * Whether a request may use the task admin endpoints (`/__tasks`), for the
- * Node server, `vura dev` and the Vite plugin alike. With `THEN_TASK_SECRET`
- * set it needs `Authorization: Bearer <secret>`, compared in constant time:
- * both sides are hashed first, so their lengths match and a wrong token of any
- * length takes the same time. Without a secret only a loopback request in
+ * Node server, `vura dev` and the Vite plugin alike. With `VURA_TASK_SECRET`
+ * (or legacy `THEN_TASK_SECRET`) set it needs `Authorization: Bearer <secret>`,
+ * compared in constant time. Without a secret only a loopback request in
  * development or test passes.
  */
 export function isTaskAdminRequestAuthorized(
   headers: { authorization?: string | string[] },
   remoteAddress: string | undefined,
-  env: { THEN_TASK_SECRET?: string; NODE_ENV?: string } = process.env,
+  env: { VURA_TASK_SECRET?: string; THEN_TASK_SECRET?: string; NODE_ENV?: string } = process.env,
 ): boolean {
-  const taskSecret = (env.THEN_TASK_SECRET ?? '').trim();
+  const taskSecret = (env.VURA_TASK_SECRET ?? env.THEN_TASK_SECRET ?? '').trim();
   if (taskSecret) {
     const auth = (Array.isArray(headers.authorization) ? headers.authorization[0] : headers.authorization) ?? '';
     if (!auth.startsWith('Bearer ')) return false;
-    return timingSafeEqual(sha256(taskSecret), sha256(auth.slice('Bearer '.length)));
+    return timingSafeStringEqual(taskSecret, auth.slice('Bearer '.length));
   }
   const nodeEnv = (env.NODE_ENV ?? '').toLowerCase();
   const isNonProd = nodeEnv === 'development' || nodeEnv === 'dev' || nodeEnv === 'test';

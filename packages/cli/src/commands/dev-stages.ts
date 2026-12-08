@@ -206,7 +206,7 @@ export async function serveMiddleware(ctx: DevContext, scope: DevRequest, securi
 /** `GET /__tasks` lists the tasks; `POST /__tasks/<name>` runs one. Local requests only. */
 export async function serveTasks(ctx: DevContext, scope: DevRequest): Promise<boolean> {
   const { req, res, url, method } = scope;
-  if (url.pathname.startsWith('/__tasks')) {
+  if (url.pathname === '/__tasks' || url.pathname.startsWith('/__tasks/')) {
     if (!isTaskAdminRequestAuthorized(req.headers, req.socket?.remoteAddress)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Forbidden' }));

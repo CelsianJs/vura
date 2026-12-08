@@ -50,22 +50,33 @@ export interface DocumentOptions {
  * second copy is exactly how `vura dev` spent two releases rendering pages
  * differently from the server it was meant to imitate.
  */
+const VALID_ATTR_NAME = /^[A-Za-z_:][\w:.-]*$/;
+
+function escapeInlineStyle(css: string): string {
+  return css.replace(/<\/(style)/gi, '<\\/$1');
+}
+
 export function documentShell(opts: DocumentOptions): { open: string; close: string } {
   const metaTags = opts.meta
-    .map(m => `<meta ${Object.entries(m).map(([k, v]) => `${k}="${escapeHtml(v)}"`).join(' ')}>`)
+    .map(m => `<meta ${Object.entries(m).map(([k, v]) => {
+      if (!VALID_ATTR_NAME.test(k)) throw new Error(`Invalid meta attribute name: ${k}`);
+      return `${k}="${escapeHtml(v)}"`;
+    }).join(' ')}>`)
     .join('\n    ');
 
   const styleTags = opts.styles
-    .map(s => s.startsWith('http') ? `<link rel="stylesheet" href="${s}">` : `<style>${s}</style>`)
+    .map(s => s.startsWith('http')
+      ? `<link rel="stylesheet" href="${escapeHtml(s)}">`
+      : `<style>${escapeInlineStyle(s)}</style>`)
     .join('\n    ');
 
   const scriptTags = opts.scripts
-    .map(s => `<script type="module" src="${s}"></script>`)
+    .map(s => `<script type="module" src="${escapeHtml(s)}"></script>`)
     .join('\n    ');
 
   // Each tag ends its own line, so a page without preloads keeps its markup.
   const preloadTags = (opts.preloads ?? [])
-    .map(href => `<link rel="modulepreload" href="${href}">\n    `)
+    .map(href => `<link rel="modulepreload" href="${escapeHtml(href)}">\n    `)
     .join('');
 
   const open = `<!DOCTYPE html>

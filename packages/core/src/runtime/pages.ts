@@ -161,28 +161,6 @@ export function buildWhatRoutes(pages: RuntimePage[]): WhatPageRoute[] {
   });
 }
 
-// ─── Loader redirects ───
-
-/**
- * Redirects a loader asked for, keyed by the Request that produced them.
- *
- * what-server's direct-render path (server mode, no cache) builds its Response
- * from `out.html` and `out.status` only — it drops `out.headers`, which the
- * cached path does honour. So a 302 returned from `render` arrives at the
- * browser with no `Location`, which is worse than not redirecting at all.
- *
- * Rather than emit a meta-refresh, the render records the redirect against the
- * request object and the handler below converts it into a real Response. A
- * WeakMap keyed by the Request keeps this per-request with no cleanup to forget
- * and nothing shared between concurrent requests.
- *
- * Fixed upstream in what-framework 0.13.3, which spreads `out.headers` on the
- * direct-render branch like the cache branch always did. This stays until Vura's
- * declared range excludes 0.13.2, because a project on 0.13.2 would otherwise
- * get a 302 with no Location — a blank page with nothing to explain it.
- */
-const pendingRedirects = new WeakMap<Request, { location: string; status: number }>();
-
 // ─── Render Callback ───
 
 /**
@@ -466,7 +444,6 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
         };
       }
       if (isLoaderRedirect(err)) {
-        if (request) pendingRedirects.set(request, { location: err.location, status: err.status });
         return {
           html: '',
           status: err.status,
@@ -599,15 +576,6 @@ export function createPagesHandler(
       }
     }
 
-    const response = await handler(req);
-    const redirect = pendingRedirects.get(req);
-    if (!redirect) return response;
-    pendingRedirects.delete(req);
-    // Carry the cookies the inner handler set (the CSRF cookie among them) so a
-    // redirect does not silently drop session state on the way to the target.
-    const headers = new Headers(response.headers);
-    headers.set('Location', redirect.location);
-    headers.delete('content-type');
-    return new Response(null, { status: redirect.status, headers });
+    return handler(req);
   };
 }
