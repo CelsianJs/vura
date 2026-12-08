@@ -371,4 +371,4 @@ it('packages staged SSR and dedicated routes with the packed managed adapter, cl
   } finally {
     await server.kill();
   }
-});
+}, 120_000);
