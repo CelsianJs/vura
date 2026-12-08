@@ -32,8 +32,9 @@ export function extractApiExports(source: string, defaultKind?: RouteKind): {
   hasWebsocket: boolean;
   config: Record<string, unknown>;
 } {
-  const { methods, hasWebsocket } = readRouteExports(source);
-  const { kind, config } = readRouteConfig(source, defaultKind);
+  const code = maskNonCode(source);
+  const { methods, hasWebsocket } = readRouteExports(source, code);
+  const { kind, config } = readRouteConfig(source, defaultKind, code);
 
   return { methods, kind, hasWebsocket, config };
 }
@@ -48,7 +49,8 @@ export function extractPageConfig(source: string, defaultMode: PageMode = 'stati
   config: Record<string, unknown>;
 } {
   let mode = defaultMode;
-  const config = readPageConfig(source);
+  const code = maskNonCode(source);
+  const config = readPageConfig(source, code);
   const modeWasDeclared = typeof config.mode === 'string' && isPageMode(config.mode);
   if (modeWasDeclared) {
     mode = config.mode as PageMode;
@@ -56,7 +58,6 @@ export function extractPageConfig(source: string, defaultMode: PageMode = 'stati
 
   // Detect the server-data exports. `loader` is the current one; getServerData
   // is its deprecated predecessor and infers the same mode.
-  const code = maskNonCode(source);
   const hasLoader = /export\s+(?:async\s+)?function\s+loader\b|export\s+(?:const|let)\s+loader\b/.test(code);
   const hasGetServerData = /export\s+(?:async\s+)?function\s+getServerData|export\s+(?:const|let)\s+getServerData/.test(code);
 
@@ -166,47 +167,71 @@ function isLayoutFile(name: string): boolean {
   return LAYOUT_NAMES.has(name);
 }
 
-/**
- * Scan a pages directory for layout files.
- * Returns layout file paths keyed by their directory relative to pagesDir.
- */
-async function scanLayouts(
+async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]!);
+    }
+  }));
+  return results;
+}
+
+/** Single-pass recursive scan collecting layout files and non-private page files. */
+async function scanPagesAndLayouts(
   projectRoot: string,
   dir: string,
   extensions: string[],
   baseDir: string = dir,
-): Promise<LayoutRoute[]> {
+  inPrivateDir = false,
+): Promise<{ layouts: LayoutRoute[]; pageFiles: string[] }> {
   const layouts: LayoutRoute[] = [];
+  const pageFiles: string[] = [];
 
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
   } catch (err) {
-    if (isMissingDir(err)) return layouts;
+    if (isMissingDir(err)) return { layouts, pageFiles };
     throw err;
   }
 
+  const subdirs: Array<{ path: string; priv: boolean }> = [];
   for (const entry of entries) {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name !== 'node_modules') {
-        layouts.push(...await scanLayouts(projectRoot, fullPath, extensions, baseDir));
+        subdirs.push({ path: fullPath, priv: inPrivateDir || entry.name.startsWith('_') });
       }
     } else {
-      const ext = entry.name.slice(entry.name.lastIndexOf('.'));
+      const dot = entry.name.lastIndexOf('.');
+      const ext = dot >= 0 ? entry.name.slice(dot) : '';
       if (!extensions.includes(ext)) continue;
-      const nameWithoutExt = entry.name.slice(0, entry.name.lastIndexOf('.'));
+      const nameWithoutExt = entry.name.slice(0, dot);
       if (isLayoutFile(nameWithoutExt)) {
         const relDir = relative(baseDir, dir).split(sep).join('/');
         layouts.push({
           filePath: relative(projectRoot, fullPath).split(sep).join('/'),
           dirPattern: relDir || '',
         });
+      } else if (!inPrivateDir) {
+        pageFiles.push(fullPath);
       }
     }
   }
 
-  return layouts;
+  if (subdirs.length > 0) {
+    const nested = await Promise.all(subdirs.map((sub) => scanPagesAndLayouts(projectRoot, sub.path, extensions, baseDir, sub.priv)));
+    for (const part of nested) {
+      layouts.push(...part.layouts);
+      pageFiles.push(...part.pageFiles);
+    }
+  }
+
+  return { layouts, pageFiles };
 }
 
 /**
@@ -216,24 +241,19 @@ async function scanLayouts(
  */
 function buildLayoutChain(
   pageRelPath: string,
-  layouts: LayoutRoute[],
+  layoutByDir: Map<string, string>,
 ): string[] {
   const parts = pageRelPath.split('/');
   parts.pop();
 
   const chain: string[] = [];
-  const dirsToCheck: string[] = [''];
+  const rootLayout = layoutByDir.get('');
+  if (rootLayout) chain.push(rootLayout);
   let accumulated = '';
   for (const part of parts) {
     accumulated = accumulated ? `${accumulated}/${part}` : part;
-    dirsToCheck.push(accumulated);
-  }
-
-  for (const dir of dirsToCheck) {
-    const layout = layouts.find(l => l.dirPattern === dir);
-    if (layout) {
-      chain.push(layout.filePath);
-    }
+    const layout = layoutByDir.get(accumulated);
+    if (layout) chain.push(layout);
   }
 
   return chain;
@@ -275,59 +295,52 @@ export async function buildManifest(
   const apiDir = join(projectRoot, routing.apiDir);
   const pagesDir = join(projectRoot, routing.pagesDir);
 
-  const apiFiles = await scanDir(apiDir, ['.ts', '.js', '.mjs']);
-  const api: ApiRoute[] = [];
-
-  for (const file of apiFiles) {
-    const source = await readFile(file, 'utf-8');
-    const relPath = relative(apiDir, file).split(sep).join('/');
-    const { methods, kind, hasWebsocket, config } = extractApiExports(source, routing.defaultKind);
-
-    // Skip files with no HTTP exports, UNLESS it's a hot route with a websocket
-    // handler (ws-only hot routes have no HTTP methods but are still valid routes).
-    if (methods.length === 0 && !(kind === 'hot' && hasWebsocket)) continue;
-
-    api.push({
-      filePath: relative(projectRoot, file).split(sep).join('/'),
-      urlPattern: fileToUrlPattern(relPath, '/api'),
-      methods,
-      kind,
-      hasWebsocket,
-      config,
-    });
-  }
-
   const pageExtensions = ['.tsx', '.jsx', '.ts', '.js'];
-  const layouts = await scanLayouts(projectRoot, pagesDir, pageExtensions);
+  const [apiFiles, { layouts, pageFiles }, middleware, actions] = await Promise.all([
+    scanDir(apiDir, ['.ts', '.js', '.mjs']),
+    scanPagesAndLayouts(projectRoot, pagesDir, pageExtensions),
+    findMiddlewareFile(projectRoot),
+    scanActions(projectRoot),
+  ]);
 
-  // Scan pages (excluding layout files)
-  const pageFiles = await scanDir(pagesDir, pageExtensions);
-  const pages: PageRoute[] = [];
-
-  for (const file of pageFiles) {
-    // Skip layout files — they're not routes
-    const nameWithoutExt = parsePath(file).name;
-    if (isLayoutFile(nameWithoutExt)) continue;
-
-    const source = await readFile(file, 'utf-8');
-    const relPath = relative(pagesDir, file).split(sep).join('/');
-    const { mode, hasLoader, hasGetServerData, config } = extractPageConfig(source, routing.defaultMode);
-
-    const layoutChain = buildLayoutChain(relPath, layouts);
-
-    pages.push({
-      filePath: relative(projectRoot, file).split(sep).join('/'),
-      urlPattern: fileToUrlPattern(relPath, ''),
-      mode,
-      hasLoader,
-      hasGetServerData,
-      ...(layoutChain.length > 0 ? { layouts: layoutChain } : {}),
-      config,
-    });
+  const layoutByDir = new Map<string, string>();
+  for (const layout of layouts) {
+    if (!layoutByDir.has(layout.dirPattern)) layoutByDir.set(layout.dirPattern, layout.filePath);
   }
 
-  const middleware = await findMiddlewareFile(projectRoot);
-  const actions = await scanActions(projectRoot);
+  const [apiResults, pages] = await Promise.all([
+    mapBounded(apiFiles, 32, async (file): Promise<ApiRoute | null> => {
+      const source = await readFile(file, 'utf-8');
+      const relPath = relative(apiDir, file).split(sep).join('/');
+      const { methods, kind, hasWebsocket, config } = extractApiExports(source, routing.defaultKind);
+      // Skip files with no HTTP exports, unless it's a ws-only hot route.
+      if (methods.length === 0 && !(kind === 'hot' && hasWebsocket)) return null;
+      return {
+        filePath: relative(projectRoot, file).split(sep).join('/'),
+        urlPattern: fileToUrlPattern(relPath, '/api'),
+        methods,
+        kind,
+        hasWebsocket,
+        config,
+      };
+    }),
+    mapBounded(pageFiles, 32, async (file): Promise<PageRoute> => {
+      const source = await readFile(file, 'utf-8');
+      const relPath = relative(pagesDir, file).split(sep).join('/');
+      const { mode, hasLoader, hasGetServerData, config } = extractPageConfig(source, routing.defaultMode);
+      const layoutChain = buildLayoutChain(relPath, layoutByDir);
+      return {
+        filePath: relative(projectRoot, file).split(sep).join('/'),
+        urlPattern: fileToUrlPattern(relPath, ''),
+        mode,
+        hasLoader,
+        hasGetServerData,
+        ...(layoutChain.length > 0 ? { layouts: layoutChain } : {}),
+        config,
+      };
+    }),
+  ]);
+  const api = apiResults.filter((r): r is ApiRoute => r !== null);
 
   return {
     api,
@@ -349,17 +362,14 @@ export async function buildManifest(
 async function scanActions(projectRoot: string): Promise<ActionModule[]> {
   const actionsDir = join(projectRoot, ACTIONS_DIR);
   const files = await scanDir(actionsDir, ['.ts', '.tsx', '.js', '.mjs']);
-  const actions: ActionModule[] = [];
-
-  for (const file of files) {
+  const scanned = await mapBounded(files, 32, async (file): Promise<ActionModule | null> => {
     const source = await readFile(file, 'utf-8');
     const exports = extractActionExports(maskNonCode(source));
-    if (exports.length === 0) continue;
+    if (exports.length === 0) return null;
     const filePath = relative(projectRoot, file);
-    actions.push({ filePath, moduleId: actionModuleId(filePath), exports });
-  }
-
-  return actions.sort((a, b) => a.moduleId.localeCompare(b.moduleId));
+    return { filePath, moduleId: actionModuleId(filePath), exports };
+  });
+  return scanned.filter((a): a is ActionModule => a !== null).sort((a, b) => a.moduleId.localeCompare(b.moduleId));
 }
 
 /**

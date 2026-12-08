@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadConfig } from '../config-loader.js';
-import { clientEntriesPlugin, clientEntryPoint, clientEntryText, layoutSpecifiers } from './client-entries.js';
+import { clientEntriesPlugin, clientEntryBuffer, clientEntryPoint, layoutSpecifiers } from './client-entries.js';
 import { plural } from '../plural.js';
 
 const DOCKERFILE_HOT = `\
@@ -448,11 +448,10 @@ async function buildInto(
       // esbuild named every file after its content, so each is written as it
       // came out. Only JavaScript: a CSS file a page imports was never written
       // and nothing references it.
-      for (const file of result.outputFiles) {
-        if (!file.path.endsWith('.js')) continue;
-        await mkdir(dirname(file.path), { recursive: true });
-        await writeFile(file.path, file.contents);
-      }
+      const jsFiles = result.outputFiles.filter((file) => file.path.endsWith('.js'));
+      const dirs = new Set(jsFiles.map((file) => dirname(file.path)));
+      await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
+      await Promise.all(jsFiles.map((file) => writeFile(file.path, file.contents)));
       const metaOutputs = result.metafile!.outputs;
       // The chunks an output loads before it runs: its static imports and
       // theirs. A dynamic import() is fetched when it runs, not preloaded.
@@ -479,20 +478,24 @@ async function buildInto(
       const chunks = result.outputFiles.filter((file) => file.path.startsWith(join(clientPagesDir, '_chunks') + sep) && file.path.endsWith('.js')).length;
       console.log(`    ◇ ${chunks} shared chunk${chunks === 1 ? '' : 's'} → dist/static/_then/pages/_chunks/`);
     } else {
-      const outputs = new Map(result.outputFiles.map((file) => [file.path, file.text]));
+      const outputs = new Map(result.outputFiles.map((file) => [file.path, file.contents]));
+      const writes: Array<{ hashedPath: string; bundle: Buffer; page: (typeof entries)[number]['page']; scriptPath: string }> = [];
+      const dirs = new Set<string>();
       for (const [index, entry] of entries.entries()) {
-        const text = outputs.get(join(clientPagesDir, entry.outFile));
-        if (text === undefined) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
-        const bundle = Buffer.from(clientEntryText(text, index), 'utf8');
+        const contents = outputs.get(join(clientPagesDir, entry.outFile));
+        if (contents === undefined) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
+        const bundle = clientEntryBuffer(contents, index);
         const bundleHash = createHash('sha256').update(bundle).digest('hex').slice(0, 12);
         const hashedOutFile = entry.outFile.replace(/\.js$/, `.${bundleHash}.js`);
         const hashedPath = join(clientPagesDir, hashedOutFile);
-        await mkdir(dirname(hashedPath), { recursive: true });
-        await writeFile(hashedPath, bundle);
-
-        const scriptPath = `/_then/pages/${hashedOutFile.replace(/\\/g, '/')}`;
-        clientScripts[entry.page.filePath] = scriptPath;
-        console.log(`    ◇ ${entry.page.urlPattern} → dist/static${scriptPath}`);
+        dirs.add(dirname(hashedPath));
+        writes.push({ hashedPath, bundle, page: entry.page, scriptPath: `/_then/pages/${hashedOutFile.replace(/\\/g, '/')}` });
+      }
+      await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
+      await Promise.all(writes.map((w) => writeFile(w.hashedPath, w.bundle)));
+      for (const w of writes) {
+        clientScripts[w.page.filePath] = w.scriptPath;
+        console.log(`    ◇ ${w.page.urlPattern} → dist/static${w.scriptPath}`);
       }
     }
 
@@ -500,41 +503,19 @@ async function buildInto(
 
   // 3. Render build-time pages (static, client shells, and hybrid prerendered HTML)
   const staticPages = manifest.pages.filter(p => p.mode !== 'server');
+  let prerenderStage: (() => Promise<void>) | null = null;
   if (staticPages.length > 0) {
     console.log(`  Rendering ${plural(staticPages.length, 'build-time page')}...`);
 
     const tmpDir = join(outDir, '.page-tmp');
     await mkdir(tmpDir, { recursive: true });
 
-    // A build-time page is imported into THIS process and rendered by core's
-    // own `renderToString`. Two rules follow, and breaking either one produces
-    // a failure that looks like a framework bug rather than a bundling one:
-    //
-    //  1. `what-framework` and `@celsian/vura-core` stay external. Inlining
-    //     them gives the page a second copy of the framework, with its own
-    //     "currently rendering component" and its own context registry — so
-    //     every hook the page calls, `useLoaderData` included, reads a
-    //     registry that the renderer never wrote to and reports being called
-    //     outside a render.
-    //  2. The bundle is written to a real file rather than imported as a
-    //     `data:` URL. A data: module has no parent path, so it cannot resolve
-    //     the bare specifiers rule 1 just created, and anything it does inline
-    //     that calls `fileURLToPath(import.meta.url)` at module scope throws
-    //     "The URL must be of scheme file".
     const sharedRuntimeExternals = [
       'what-framework',
       'what-framework/*',
       '@celsian/vura-core',
       '@celsian/vura-core/*',
     ];
-    //
-    // Every module the render needs (each page, and the layouts of the pages
-    // it prerenders) is bundled in one esbuild call and imported once. A
-    // layout shared by fifty pages is one module instance at build time, as it
-    // is in the production server, instead of fifty bundles and fifty imports.
-    // Client pages render only a shell, so of their layouts only those with a
-    // loader are loaded, to run it. A layout without one may touch browser
-    // globals at module scope, and nothing here needs to import it.
     const layoutLoaders = new Map<string, boolean>();
     const layoutHasLoader = (layoutPath: string): boolean => {
       let hasLoader = layoutLoaders.get(layoutPath);
@@ -554,15 +535,12 @@ async function buildInto(
       outdir: tmpDir,
       outExtension: { '.js': '.mjs' },
       bundle: true,
+      splitting: true,
       format: 'esm',
       target: 'es2022',
       platform: 'node',
       jsx: 'automatic',
       jsxImportSource,
-      // esbuild anchors resolution to the working directory its service
-      // captured, which is not necessarily the cwd at call time, so a second
-      // build in one process would resolve against the first one's root.
-      // Core's bundlers pass it for the same reason.
       absWorkingDir: root,
       plugins: [serverEsmResolvePlugin],
       external: sharedRuntimeExternals,
@@ -578,57 +556,56 @@ async function buildInto(
       }
       return mod;
     };
+    prerenderStage = async () => {
+      const rendered = await renderStaticPages(staticPages, loadModule, outDir, { clientScripts, clientPreloads, layoutHasLoader });
+      for (const page of rendered) {
+        console.log(`    ◆ ${page.urlPattern} → ${join('dist', relative(outDir, page.outputPath))}`);
+      }
+      await rm(tmpDir, { recursive: true, force: true });
+    };
+  }
 
-    const rendered = await renderStaticPages(staticPages, loadModule, outDir, { clientScripts, clientPreloads, layoutHasLoader });
-
-    for (const page of rendered) {
-      console.log(`    ◆ ${page.urlPattern} → ${join('dist', relative(outDir, page.outputPath))}`);
+  // 4. Copy public assets and overlap Node prerender/IO with core's esbuild calls.
+  // Adapter buildEnd still waits for static/public to complete via beforeAdapter.
+  const copyPublicStage = async () => {
+    const publicDir = join(root, 'public');
+    const legacySrcPublicDir = join(root, 'src', 'public');
+    const publicSourceDir = existsSync(publicDir)
+      ? publicDir
+      : existsSync(legacySrcPublicDir)
+        ? legacySrcPublicDir
+        : null;
+    if (publicSourceDir) {
+      await cp(publicSourceDir, join(outDir, 'public'), { recursive: true });
+      console.log(`  Copied ${publicSourceDir === publicDir ? 'public/' : 'src/public/'} → dist/public/`);
     }
+  };
+  const staticAndPublic = (async () => {
+    await Promise.all([prerenderStage?.(), copyPublicStage()]);
+  })();
+  const coreBuild = build(manifest, config, root, outDir, {
+    publicVariantsDir,
+    beforeAdapter: staticAndPublic,
+  });
+  // Suppress unhandled rejection if coreBuild rejects before we settle it below.
+  let coreFailed = false;
+  coreBuild.catch(() => { coreFailed = true; });
 
-    // Clean up temp files
-    await rm(tmpDir, { recursive: true, force: true });
+  const [staticRes] = await Promise.allSettled([staticAndPublic]);
+  if (staticRes.status === 'rejected') {
+    await Promise.allSettled([coreBuild]);
+    throw staticRes.reason;
   }
 
-  // 4. Copy public assets to dist/public/ for production static serving.
-  // Prefer the framework-standard root public/ directory, but support the
-  // historical starter/runbook layout src/public/ when root public/ is absent.
-  const publicDir = join(root, 'public');
-  const legacySrcPublicDir = join(root, 'src', 'public');
-  const publicSourceDir = existsSync(publicDir)
-    ? publicDir
-    : existsSync(legacySrcPublicDir)
-      ? legacySrcPublicDir
-      : null;
-  if (publicSourceDir) {
-    const distPublicDir = join(outDir, 'public');
-    await cp(publicSourceDir, distPublicDir, { recursive: true });
-    const label = publicSourceDir === publicDir ? 'public/' : 'src/public/';
-    console.log(`  Copied ${label} → dist/public/`);
-  }
-
-  // 4b. Brotli and gzip copies of compressible static assets, which the
-  // built-in Node server sends by Accept-Encoding. Adapters copy dist/static
-  // and dist/public into their own output and serve or compress it their own
-  // way, so with an adapter nothing is written.
-  //
-  // It runs alongside step 5: compression reads dist/static and dist/public,
-  // and core's build writes dist/server, dist/functions and the manifest. With
-  // an adapter there is nothing to compress, so the adapter still runs after
-  // every write to dist/static. Errors are reported in step order.
-  const precompressing = !config.adapter && config.build?.precompress !== false
+  const precompressing = !coreFailed && !config.adapter && config.build?.precompress !== false
     ? precompressStaticAssets([
         join(outDir, 'static'),
         { dir: join(outDir, 'public'), variantsDir: join(outDir, publicVariantsDir) },
       ])
     : Promise.resolve(0);
 
-  // 5. Build API routes, task entries and the adapter artifacts.
-  //
-  // This runs after the page render and the public copy: the adapter's
-  // buildEnd reads dist/static to serve prerendered pages on Cloudflare and
-  // Lambda.
   console.log('  Building...');
-  const [precompressed, built] = await Promise.allSettled([precompressing, build(manifest, config, root, outDir, { publicVariantsDir })]);
+  const [precompressed, built] = await Promise.allSettled([precompressing, coreBuild]);
   if (precompressed.status === 'rejected') throw precompressed.reason;
   if (built.status === 'rejected') throw built.reason;
   const result = built.value;

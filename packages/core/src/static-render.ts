@@ -126,20 +126,90 @@ export async function renderStaticPages(
   const buildTimePages = pages.filter(p => p.mode !== 'server');
   const results: PageRenderResult[] = [];
 
-  for (const page of buildTimePages) {
-    try {
-      const result = await renderOnePage(page, loadModule, outDir, options);
-      if (result) results.push(result);
-    } catch (err) {
-      // Name the page. Without this the CLI prints only the error's own
-      // message, so a component that throws during prerender reports e.g.
-      // "useSignal() can only be called inside a component function" with no
-      // file, no route and no stack, for a project that may have fifty pages.
-      if (err instanceof Error && !err.message.startsWith('[vura] ')) {
-        err.message = `[vura] ${page.filePath} (${page.urlPattern}) failed to render at build time: ${err.message}`;
-      }
-      throw err;
+  // Preload unique page and layout modules in parallel without leaking
+  // unhandled rejections; per-page error attribution stays in the loop below.
+  type SettledMod = { ok: true; value: StaticPageModule } | { ok: false; error: unknown };
+  const preloadPaths: string[] = [];
+  const preloadSet = new Set<string>();
+  const enqueuePath = (fp: string) => {
+    if (!preloadSet.has(fp)) {
+      preloadSet.add(fp);
+      preloadPaths.push(fp);
     }
+  };
+  for (const page of buildTimePages) {
+    enqueuePath(page.filePath);
+    for (const lp of page.layouts ?? []) {
+      if (page.mode !== 'client' || options.layoutHasLoader?.(lp)) enqueuePath(lp);
+    }
+  }
+  const preloaded = new Map<string, Promise<SettledMod>>();
+  const ensureLoaded = (fp: string): Promise<SettledMod> => {
+    let p = preloaded.get(fp);
+    if (!p) {
+      p = loadModule(fp).then(
+        (value) => ({ ok: true as const, value }),
+        (error) => ({ ok: false as const, error }),
+      );
+      preloaded.set(fp, p);
+    }
+    return p;
+  };
+  let nextLoad = 0;
+  const startNext = async (): Promise<void> => {
+    while (nextLoad < preloadPaths.length) {
+      await ensureLoaded(preloadPaths[nextLoad++]!);
+    }
+  };
+  const preloading = Promise.all(Array.from({ length: Math.min(16, preloadPaths.length) }, startNext));
+
+  const cachedLoad = async (fp: string): Promise<StaticPageModule> => {
+    const settled = await ensureLoaded(fp);
+    if (!settled.ok) throw settled.error;
+    return settled.value;
+  };
+
+  const dirCache = new Map<string, Promise<unknown>>();
+  const ensureDir = (dir: string) => {
+    let p = dirCache.get(dir);
+    if (!p) {
+      p = mkdir(dir, { recursive: true });
+      dirCache.set(dir, p);
+    }
+    return p;
+  };
+  const pendingWrites = new Set<Promise<void>>();
+  let writeError: unknown = null;
+  const enqueueWrite = async (outputPath: string, html: string) => {
+    if (writeError) throw writeError;
+    if (pendingWrites.size >= 32) await Promise.race(pendingWrites);
+    const task = ensureDir(dirname(outputPath))
+      .then(() => writeFile(outputPath, html))
+      .catch((err) => { writeError ??= err; })
+      .finally(() => { pendingWrites.delete(task); });
+    pendingWrites.add(task);
+  };
+
+  try {
+    for (const page of buildTimePages) {
+      try {
+        const result = await renderOnePage(page, cachedLoad, outDir, options, enqueueWrite);
+        if (result) results.push(result);
+      } catch (err) {
+        // Name the page. Without this the CLI prints only the error's own
+        // message, so a component that throws during prerender reports e.g.
+        // "useSignal() can only be called inside a component function" with no
+        // file, no route and no stack, for a project that may have fifty pages.
+        if (err instanceof Error && !err.message.startsWith('[vura] ')) {
+          err.message = `[vura] ${page.filePath} (${page.urlPattern}) failed to render at build time: ${err.message}`;
+        }
+        throw err;
+      }
+    }
+    await Promise.all(pendingWrites);
+    if (writeError) throw writeError;
+  } finally {
+    await Promise.allSettled([preloading, ...pendingWrites]);
   }
 
   return results;
@@ -150,6 +220,7 @@ async function renderOnePage(
   loadModule: (filePath: string) => Promise<StaticPageModule>,
   outDir: string,
   options: StaticRenderOptions,
+  writeHtml: (outputPath: string, html: string) => Promise<void>,
 ): Promise<PageRenderResult | null> {
   const mod = await loadModule(page.filePath);
   const Component = mod.default;
@@ -257,8 +328,7 @@ async function renderOnePage(
     page.urlPattern === '/' ? 'index.html' : `${page.urlPattern}/index.html`,
   );
 
-  await mkdir(dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, html);
+  await writeHtml(outputPath, html);
 
   return {
     urlPattern: page.urlPattern,

@@ -600,7 +600,7 @@ export async function build(
   config: VuraConfig,
   projectRoot: string,
   outDir = join(projectRoot, 'dist'),
-  options: { publicVariantsDir?: string } = {},
+  options: { publicVariantsDir?: string; beforeAdapter?: Promise<unknown> } = {},
 ): Promise<BuildResult> {
   // Refuse invalid/unsupported artifacts before mkdir, writes, source bundling,
   // pruning, or adapter dispatch. Validation preserves the full input object.
@@ -680,19 +680,24 @@ export async function build(
   // route.js for every serverless and task route is one esbuild call, and the
   // task entries (which import their sibling ./route.js) are a second one.
   const routeJobs: RouteModuleJob[] = [];
+  const fileWrites: Array<() => Promise<void>> = [];
   for (const route of serverlessRoutes) {
     const funcName = route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
     const funcDir = join(functionsDir, funcName);
-    await mkdir(funcDir, { recursive: true });
 
     const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile, config.security);
     const entryPath = join(funcDir, 'index.js');
-    await writeFile(entryPath, entryCode);
     routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
-    if (globalHooksBundle) await writeFile(join(funcDir, 'hooks.js'), globalHooksBundle);
     functionsWritten.add(entryPath);
     functionsWritten.add(join(funcDir, 'route.js'));
     if (globalHooksBundle) functionsWritten.add(join(funcDir, 'hooks.js'));
+    fileWrites.push(async () => {
+      await mkdir(funcDir, { recursive: true });
+      await Promise.all([
+        writeFile(entryPath, entryCode),
+        ...(globalHooksBundle ? [writeFile(join(funcDir, 'hooks.js'), globalHooksBundle)] : []),
+      ]);
+    });
 
     functions.push({ route, entryPath });
   }
@@ -705,7 +710,6 @@ export async function build(
   for (const route of taskRoutes) {
     const funcName = 'task_' + route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
     const funcDir = join(functionsDir, funcName);
-    await mkdir(funcDir, { recursive: true });
 
     routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
 
@@ -713,14 +717,24 @@ export async function build(
     // entry.source.mjs), then esbuild-bundled self-contained for Workers.
     const entryCode = generateTaskEntry(route, projectRoot, config.security);
     const sourcePath = join(funcDir, 'index.source.mjs');
-    await writeFile(sourcePath, entryCode);
     const entryPath = join(funcDir, 'index.js');
     taskEntryJobs.push({ sourcePath, outfile: entryPath });
     functionsWritten.add(join(funcDir, 'route.js'));
     functionsWritten.add(sourcePath);
     functionsWritten.add(entryPath);
+    fileWrites.push(async () => {
+      await mkdir(funcDir, { recursive: true });
+      await writeFile(sourcePath, entryCode);
+    });
 
     taskEntries.push({ route, entryPath });
+  }
+
+  if (fileWrites.length > 0) {
+    let nextWrite = 0;
+    await Promise.all(Array.from({ length: Math.min(16, fileWrites.length) }, async () => {
+      while (nextWrite < fileWrites.length) await fileWrites[nextWrite++]!();
+    }));
   }
 
   await bundleRouteModules(routeJobs, projectRoot, 'neutral');
@@ -743,6 +757,7 @@ export async function build(
 
   // 5. Run adapter if configured
   if (config.adapter) {
+    if (options.beforeAdapter) await options.beforeAdapter;
     const ctx: AdapterBuildContext = {
       serverEntry: serverEntryPath,
       clientDir: join(outDir, 'client'),

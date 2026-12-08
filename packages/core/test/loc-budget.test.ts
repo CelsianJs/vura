@@ -351,7 +351,12 @@ describe('A1.4 success metric', () => {
     // adaptive BROTLI_PARAM_LGWIN capped at 16 (64 KiB) and deduped mkdir to
     // eliminate the 32 MiB/encoder memory spike on starter and large builds.
     // Measured: 12295.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12296);
+    // Build parallelization and pipelining (2026-12-08): +95 across manifest.ts
+    // (single-pass pages+layouts walk, bounded parallel reads, O(1) layout map),
+    // static-render.ts (bounded module preload and async HTML writes), and
+    // build.ts (parallel function/task directory setup and beforeAdapter hook).
+    // Measured: 12390.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12391);
 
   });
 });

@@ -66,3 +66,11 @@ export function clientEntriesPlugin(entries: readonly ClientEntry[]): Plugin {
 export function clientEntryText(text: string, index: number): string {
   return text.replace(`${CLIENT_ENTRY_FILENAME}?${index}\n`, `${CLIENT_ENTRY_FILENAME}\n`);
 }
+
+/** Avoid UTF-16 decode/re-encode when minified bundles omit the batching suffix comment. */
+export function clientEntryBuffer(contents: Uint8Array, index: number): Buffer {
+  const buf = Buffer.from(contents.buffer, contents.byteOffset, contents.byteLength);
+  return buf.includes(`${CLIENT_ENTRY_FILENAME}?${index}\n`)
+    ? Buffer.from(clientEntryText(buf.toString('utf8'), index), 'utf8')
+    : buf;
+}
