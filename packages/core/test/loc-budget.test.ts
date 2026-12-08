@@ -361,7 +361,12 @@ describe('A1.4 success metric', () => {
     // precompression hash cache), encoder-slot semaphore in precompress.ts,
     // and stage wiring in build.ts and build-api.ts.
     // Measured: 12752.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12753);
+    // Cache stat fast-path and pure precompress top-level (2026-12-08): +3
+    // in build-cache.ts (stat size/mtimeNs/ino for node_modules inputs) and
+    // precompress.ts (move promisify inside precompressStaticAssets so server
+    // bundles tree-shake unused node:crypto/zlib/fs imports).
+    // Measured: 12755.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12756);
 
   });
 });

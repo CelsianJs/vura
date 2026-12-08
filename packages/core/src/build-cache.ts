@@ -1,12 +1,12 @@
 /**
  * Content-addressed incremental build cache under `.vura/cache/build`.
- * Verifies every esbuild metafile input by SHA-256 before restoring with
- * CoW reflink copies (COPYFILE_FICLONE). Best-effort: any error falls back.
+ * Verifies project inputs by SHA-256 (and node_modules by stat metadata) before
+ * restoring with CoW reflink copies (COPYFILE_FICLONE). Best-effort fallback.
  */
 
 import { createHash } from 'node:crypto';
 import { constants as fsConstants, existsSync, statSync } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { VuraConfig } from './config.js';
@@ -40,6 +40,8 @@ export interface BuildCache {
   saveStage<M = undefined>(stage: string, stageKey: string, metafileInputs: Iterable<string>, targetDir: string, outDir: string, outputRelPaths: string[], meta?: M): Promise<void>;
   flush(): Promise<void>;
 }
+
+const isNodeModulesPath = (p: string): boolean => p.includes('/node_modules/') || p.includes('\\node_modules\\');
 
 const sha256 = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
 
@@ -90,7 +92,9 @@ export async function createBuildCache(projectRoot: string, options: BuildCacheO
   const hashFile = (absPath: string): Promise<string | null> => {
     let p = fileHashes.get(absPath);
     if (!p) {
-      p = readFile(absPath).then((b) => sha256(b), () => null);
+      p = isNodeModulesPath(absPath)
+        ? stat(absPath, { bigint: true }).then((s) => `s:${s.size}:${s.mtimeNs}:${s.ino}`, () => null)
+        : readFile(absPath).then((b) => sha256(b), () => null);
       fileHashes.set(absPath, p);
     }
     return p;

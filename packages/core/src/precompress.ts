@@ -9,11 +9,8 @@ import { dirname, extname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 
-const brotliAsync = promisify(brotliCompress);
-const gzipAsync = promisify(gzip);
-
 /** Extensions worth compressing. Images, fonts and media are compressed already. */
-export const COMPRESSIBLE_EXTENSIONS = new Set(['.html', '.css', '.js', '.mjs', '.json', '.txt', '.xml', '.svg', '.map', '.webmanifest']);
+export const COMPRESSIBLE_EXTENSIONS = /* @__PURE__ */ new Set(['.html', '.css', '.js', '.mjs', '.json', '.txt', '.xml', '.svg', '.map', '.webmanifest']);
 
 /** Files smaller than this are sent as they are: the saving is below one packet. */
 export const PRECOMPRESS_MIN_BYTES = 1024;
@@ -67,6 +64,8 @@ export async function precompressStaticAssets(
   dirs: (string | { dir: string; variantsDir: string })[],
   cache?: PrecompressCache,
 ): Promise<number> {
+  const brotliAsync = promisify(brotliCompress);
+  const gzipAsync = promisify(gzip);
   const sources = (await Promise.all(dirs.map(async entry => {
     const dir = typeof entry === 'string' ? entry : entry.dir;
     const files = await listFiles(dir);
