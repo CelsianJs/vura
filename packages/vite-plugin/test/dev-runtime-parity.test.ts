@@ -353,6 +353,12 @@ it.each(['services', 'api'])('watches routes and protects source in api.dir=%s',
     expect(html).toContain('Loading...');
     expect(await (await fetch(url + '/api/count')).json()).toEqual({ first: true });
     expect((await fetch(`${url}/${apiDir}/_private.ts?raw`)).status).toBe(403);
+    // Wait for Vite's chokidar watcher to finish attaching inotify to the newly
+    // created temp API directory before mutating the file.
+    await expect.poll(
+      () => customServer?.watcher.getWatched()[dirname(route)]?.includes('count.ts') ?? false,
+      { timeout: 5000, interval: 25 },
+    ).toBe(true);
     await writeFile(route, 'export function GET() { return { refreshed: true }; }');
     await expect.poll(async () => (await fetch(url + '/api/count')).json(), {
       timeout: 5000, interval: 50,
