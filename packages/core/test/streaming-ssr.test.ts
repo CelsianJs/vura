@@ -59,6 +59,7 @@ describe('documentShell', () => {
     const { open } = documentShell({ ...shellOpts, lang: '"><script>x</script>', dir: 'rtl" onload="x' } as any);
     expect(open).toContain('<html lang="&quot;&gt;&lt;script&gt;x&lt;/script&gt;">');
     expect(documentShell({ ...shellOpts, dir: 'sideways' } as any).open).toContain('<html lang="en">\n');
+    expect(documentShell({ ...shellOpts, dir: 'RTL' } as any).open).toContain('<html lang="en" dir="rtl">');
   });
 });
 

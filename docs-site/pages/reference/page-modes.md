@@ -183,7 +183,7 @@ export const page = { mode: 'static', title: 'مرحبا', lang: 'ar', dir: 'rtl
 | Field | Default | Written as |
 |---|---|---|
 | `lang` | `'en'` | `<html lang="…">`, HTML-escaped |
-| `dir` | not written | `<html dir="…">`, only for `'ltr'`, `'rtl'` or `'auto'` |
+| `dir` | not written | `<html dir="…">`, only for `'ltr'`, `'rtl'` or `'auto'`, in any case |
 
 Both apply to static, server, streamed, client and hybrid pages. They are per page: a layout does not set them for the pages under it.
 

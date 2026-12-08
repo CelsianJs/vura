@@ -258,7 +258,7 @@ describe('A1.4 success metric', () => {
     //   a right-to-left direction. document.ts (+20) takes `lang` and `dir`,
     //   escapes lang and writes dir only for ltr, rtl or auto; the four render
     //   call sites in pages.ts and static-render.ts pass them through (+6).
-    //   main measured 11107 before the change, 11133 after. Ceiling 11160.
+    //   main measured 11108 before the change, 11134 after. Ceiling 11160.
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11160);
 
   });

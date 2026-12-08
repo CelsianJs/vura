@@ -34,8 +34,8 @@ export interface DocumentOptions {
    */
   lang?: string;
   /**
-   * Text direction, written to `<html dir>`. Only `ltr`, `rtl` and `auto` are
-   * written; anything else is left off, and the browser's default is `ltr`.
+   * Text direction, written to `<html dir>`. Only `ltr`, `rtl` and `auto`, in any
+   * case, are written; anything else is left off, and the browser's default is `ltr`.
    */
   dir?: string;
 }
@@ -45,7 +45,8 @@ const DIRECTIONS = new Set(['ltr', 'rtl', 'auto']);
 /** The attributes on `<html>`: lang always, dir only when it is a real direction. */
 function htmlAttributes(lang: unknown, dir: unknown): string {
   const value = typeof lang === 'string' ? lang : 'en';
-  const direction = typeof dir === 'string' && DIRECTIONS.has(dir) ? ` dir="${dir}"` : '';
+  const d = typeof dir === 'string' ? dir.toLowerCase() : '';
+  const direction = DIRECTIONS.has(d) ? ` dir="${d}"` : '';
   return `lang="${escapeHtml(value)}"${direction}`;
 }
 
