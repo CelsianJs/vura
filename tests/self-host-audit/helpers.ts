@@ -96,6 +96,7 @@ export async function scaffoldAndBuild(extraDependencies?: Record<string, string
  * Reads posts from a tmp JSON file (cross-bundle safe — no in-memory sharing).
  */
 const POSTS_PAGE = `import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export const page = {
@@ -104,7 +105,7 @@ export const page = {
   tags: ['posts'],
 };
 
-const DB_FILE = join(process.env.VURA_POSTS_DB || '/tmp/vura-audit-posts.json');
+const DB_FILE = join(process.env.VURA_POSTS_DB || join(tmpdir(), 'vura-audit-posts.json'));
 
 export async function getServerData() {
   let posts: { id: number; title: string }[] = [];
@@ -151,11 +152,12 @@ export default function Account() {
  * Returns 201 on success.
  */
 const POSTS_API = `import { readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CelsianRequest, CelsianReply } from '@celsian/vura-core';
 import { revalidateTag } from '@celsian/vura-core';
 
-const DB_FILE = join(process.env.VURA_POSTS_DB || '/tmp/vura-audit-posts.json');
+const DB_FILE = join(process.env.VURA_POSTS_DB || join(tmpdir(), 'vura-audit-posts.json'));
 
 export const route = { kind: 'serverless' };
 

@@ -37,6 +37,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scaffoldAndBuild, startSinkhole, bootServer, BUNDLE_HASH } from './helpers.js';
 
@@ -74,7 +75,7 @@ beforeAll(async () => {
     HTTPS_PROXY: sinkhole.url,
     NO_PROXY: '',
     // Unique DB file per run to avoid cross-run state leakage
-    VURA_POSTS_DB: `/tmp/vura-audit-posts-${Date.now()}.json`,
+    VURA_POSTS_DB: join(tmpdir(), `vura-audit-posts-${Date.now()}.json`),
   };
 
   // Scrub all known VURA_* vars from env
