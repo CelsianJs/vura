@@ -356,12 +356,12 @@ describe('A1.4 success metric', () => {
     // static-render.ts (bounded module preload and async HTML writes), and
     // build.ts (parallel function/task directory setup and beforeAdapter hook).
     // Measured: 12390.
-    // Incremental build cache (2026-12-08): +347 across new build-cache.ts
+    // Incremental build cache (2026-12-08): +362 across new build-cache.ts
     // (content-addressed SHA-256 metafile verification, CoW reflink restore,
-    // precompression hash cache) and stage wiring in build.ts, precompress.ts,
-    // and build-api.ts.
-    // Measured: 12737.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12738);
+    // precompression hash cache), encoder-slot semaphore in precompress.ts,
+    // and stage wiring in build.ts and build-api.ts.
+    // Measured: 12752.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12753);
 
   });
 });

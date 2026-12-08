@@ -645,7 +645,7 @@ export async function build(
   if (!serverModHit) {
     const inputs = await bundleRouteModules(serverModuleJobs, projectRoot, 'node', true, Boolean(cache));
     if (cache && serverModuleJobs.length > 0) {
-      await cache.saveStage('server-modules', serverModKey, inputs, serverDir, outDir, serverModRels);
+      void cache.saveStage('server-modules', serverModKey, inputs, serverDir, outDir, serverModRels);
     }
   }
   for (const job of serverModuleJobs) serverWritten.add(job.outfile);
@@ -670,7 +670,7 @@ export async function build(
   const serverEntryHit = cache ? await cache.tryRestoreStage('server-entry', serverEntryKey, serverDir, outDir) : null;
   if (!serverEntryHit) {
     const inputs = await bundleServerEntry(thinSourcePath, serverEntryPath, projectRoot, Boolean(cache));
-    if (cache) await cache.saveStage('server-entry', serverEntryKey, inputs, serverDir, outDir, ['entry.js']);
+    if (cache) void cache.saveStage('server-entry', serverEntryKey, inputs, serverDir, outDir, ['entry.js']);
   }
   serverWritten.add(thinSourcePath);
   serverWritten.add(serverEntryPath);
@@ -781,7 +781,7 @@ export async function build(
       if (!norm.startsWith(fnPrefix) && !inp.startsWith(functionsDir + sep)) fnInputs.add(inp);
     }
     if (cache && fnCacheOutputs.length > 0) {
-      await cache.saveStage('functions', fnKey, fnInputs, functionsDir, outDir, [...new Set(fnCacheOutputs)]);
+      void cache.saveStage('functions', fnKey, fnInputs, functionsDir, outDir, [...new Set(fnCacheOutputs)]);
     }
   }
 

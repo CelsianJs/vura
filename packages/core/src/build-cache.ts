@@ -188,7 +188,7 @@ export async function createBuildCache(projectRoot: string, options: BuildCacheO
         } catch { /* best-effort */ }
       })();
       pendingSaves.push(task);
-      await task;
+      return task;
     },
 
     async flush() {

@@ -516,7 +516,7 @@ async function buildInto(
         }
       }
       if (cache.enabled && result.metafile) {
-        await cache.saveStage<BrowserMeta>('browser', browserKey, Object.keys(result.metafile.inputs), clientPagesDir, outDir, writtenRels, {
+        void cache.saveStage<BrowserMeta>('browser', browserKey, Object.keys(result.metafile.inputs), clientPagesDir, outDir, writtenRels, {
           scripts: { ...clientScripts },
           preloads: { ...clientPreloads },
           chunks,
@@ -557,28 +557,34 @@ async function buildInto(
     const prerenderOutputs = new Map(prerenderModules.map((filePath, index) => [filePath, join(tmpDir, `page-${index}.mjs`)]));
     const prerenderKey = hashKey([cache.envKey, 'prerender', ...prerenderModules]);
     const prerenderHit = await cache.tryRestoreStage('prerender', prerenderKey, tmpDir, outDir);
+    let prerenderSave: Promise<void> | null = null;
     if (!prerenderHit) {
-      const preRes = await esbuild({
-        entryPoints: prerenderModules.map((filePath, index) => ({ in: resolve(root, filePath), out: `page-${index}` })),
-        outdir: tmpDir,
-        outExtension: { '.js': '.mjs' },
-        bundle: true,
-        splitting: true,
-        metafile: cache.enabled,
-        format: 'esm',
-        target: 'es2022',
-        platform: 'node',
-        jsx: 'automatic',
-        jsxImportSource,
-        absWorkingDir: root,
-        plugins: [serverEsmResolvePlugin],
-        external: sharedRuntimeExternals,
-      });
-      if (cache.enabled && preRes.metafile) {
-        const emittedRels = Object.keys(preRes.metafile.outputs)
-          .map((o) => relative(tmpDir, resolve(root, o)).split(sep).join('/'))
-          .filter((r) => !r.startsWith('..'));
-        await cache.saveStage('prerender', prerenderKey, Object.keys(preRes.metafile.inputs), tmpDir, outDir, emittedRels);
+      try {
+        const preRes = await esbuild({
+          entryPoints: prerenderModules.map((filePath, index) => ({ in: resolve(root, filePath), out: `page-${index}` })),
+          outdir: tmpDir,
+          outExtension: { '.js': '.mjs' },
+          bundle: true,
+          splitting: true,
+          metafile: cache.enabled,
+          format: 'esm',
+          target: 'es2022',
+          platform: 'node',
+          jsx: 'automatic',
+          jsxImportSource,
+          absWorkingDir: root,
+          plugins: [serverEsmResolvePlugin],
+          external: sharedRuntimeExternals,
+        });
+        if (cache.enabled && preRes.metafile) {
+          const emittedRels = Object.keys(preRes.metafile.outputs)
+            .map((o) => relative(tmpDir, resolve(root, o)).split(sep).join('/'))
+            .filter((r) => !r.startsWith('..'));
+          prerenderSave = cache.saveStage('prerender', prerenderKey, Object.keys(preRes.metafile.inputs), tmpDir, outDir, emittedRels);
+        }
+      } catch (err) {
+        await cache.flush();
+        throw err;
       }
     }
     const loadedModules = new Map<string, Promise<Record<string, unknown>>>();
@@ -597,6 +603,7 @@ async function buildInto(
       for (const page of rendered) {
         console.log(`    ◆ ${page.urlPattern} → ${join('dist', relative(outDir, page.outputPath))}`);
       }
+      if (prerenderSave) await prerenderSave;
       await rm(tmpDir, { recursive: true, force: true });
     };
   }
@@ -630,7 +637,7 @@ async function buildInto(
 
   const [staticRes] = await Promise.allSettled([staticAndPublic]);
   if (staticRes.status === 'rejected') {
-    await Promise.allSettled([coreBuild]);
+    await Promise.allSettled([coreBuild, cache.flush()]);
     throw staticRes.reason;
   }
 
@@ -643,9 +650,9 @@ async function buildInto(
 
   console.log('  Building...');
   const [precompressed, built] = await Promise.allSettled([precompressing, coreBuild]);
+  await cache.flush();
   if (precompressed.status === 'rejected') throw precompressed.reason;
   if (built.status === 'rejected') throw built.reason;
-  await cache.flush();
   const result = built.value;
   if (precompressed.value > 0) console.log(`  Precompressed static assets (${precompressed.value} brotli and gzip files)`);
 

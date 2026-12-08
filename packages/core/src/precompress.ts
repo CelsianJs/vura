@@ -80,6 +80,21 @@ export async function precompressStaticAssets(
     await mkdir(dir, { recursive: true });
     madeDirs.add(dir);
   };
+  // Limit concurrent native Brotli/gzip encoders to 4 (libuv default pool) so
+  // encoder memory stays bounded, while allowing up to 16 workers for fast
+  // I/O and cache restores.
+  let activeEncoders = 0;
+  const encoderWaiters: Array<() => void> = [];
+  const withEncoderSlot = async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (activeEncoders >= 4) await new Promise<void>((r) => encoderWaiters.push(r));
+    activeEncoders++;
+    try {
+      return await fn();
+    } finally {
+      activeEncoders--;
+      encoderWaiters.shift()?.();
+    }
+  };
   const compressOne = async ({ file, dir, variantsDir }: (typeof sources)[number]) => {
     const size = (await stat(file)).size;
     const contents = size >= PRECOMPRESS_MIN_BYTES ? await readFile(file) : null;
@@ -93,9 +108,9 @@ export async function precompressStaticAssets(
       }
       const compressed = contents === null
         ? null
-        : encoding === 'br'
-          ? await brotliAsync(contents, { params: brotliPrecompressParams(contents.length) })
-          : await gzipAsync(contents, { level: zlibConstants.Z_BEST_COMPRESSION });
+        : await withEncoderSlot(() => encoding === 'br'
+          ? brotliAsync(contents, { params: brotliPrecompressParams(contents.length) })
+          : gzipAsync(contents, { level: zlibConstants.Z_BEST_COMPRESSION }));
       if (compressed && compressed.length < size) {
         if (variantsDir) await ensureDir(dirname(target));
         await writeFile(target, compressed);
@@ -107,9 +122,9 @@ export async function precompressStaticAssets(
       }
     }
   };
-  // Four workers match libuv's default threadpool and avoid queuing extra native encoders.
   let next = 0;
-  const workers = await Promise.allSettled(Array.from({ length: Math.min(4, sources.length) }, async () => {
+  const workerCount = Math.min(cache ? 16 : 4, sources.length);
+  const workers = await Promise.allSettled(Array.from({ length: workerCount }, async () => {
     while (next < sources.length) await compressOne(sources[next++]!);
   }));
   const failure = workers.find(worker => worker.status === 'rejected');
