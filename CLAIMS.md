@@ -123,6 +123,13 @@ left 78 bytes under the old 10,000-byte ceiling. The ceiling moves to 11,500
 bytes, about 16% above the measurement, so the next scaffold text change does
 not need its own ledger entry. Every other ceiling is unchanged.
 
+Page `lang` and `dir` (ENG-4915, #216) move the core ceiling. Packed alone
+with Node 22.23.5, core measured 218,564 bytes on main at `1c836e7` and
+219,094 bytes with #216: +530 bytes for the two document options, their
+validation and the call sites, which put it 94 bytes over the old 219,000-byte
+ceiling. The ceiling moves to 220,000 bytes, 906 above the measurement. Every
+other ceiling is unchanged.
+
 ### 0.8.3 publication verification — 2026-09-07
 
 All nine packages are available as 0.8.3 and carry the `latest` dist-tag.
