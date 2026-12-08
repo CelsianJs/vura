@@ -44,7 +44,7 @@ import {
   taskRunConfig,
 } from '@celsian/vura-core';
 import type { VuraAdapter, AdapterBuildContext, SecurityConfig } from '@celsian/vura-core';
-import type { RouteManifest, ApiRoute, PageRoute } from '@celsian/vura-core';
+import type { ApiRoute, PageRoute } from '@celsian/vura-core';
 
 
 const CORE_PACKAGE_DIR = adapterCorePackageDir(import.meta.url);

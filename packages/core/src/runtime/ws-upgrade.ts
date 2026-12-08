@@ -11,7 +11,7 @@ import type { Duplex } from 'node:stream';
 import { createWSConnection, type WSConnection, type WSHandler } from '@celsian/core';
 import { createHotPeer, type RawWsSocket } from './hot.js';
 import type { ApiRoute } from '../manifest.js';
-import type { CompiledRoute } from '../match.js';
+import { parseIncomingUrl, type CompiledRoute } from '../match.js';
 
 /**
  * Decide whether a WebSocket upgrade request's `Origin` header is acceptable
@@ -223,7 +223,11 @@ export function createWsUpgradeHandler(opts: WsUpgradeHandlerOptions): WsUpgrade
         return;
       }
 
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+      const url = parseIncomingUrl(req.url, req.headers.host);
+      if (!url) {
+        if (claimed) reject(socket, '400 Bad Request');
+        return;
+      }
       const pathname = url.pathname;
 
       // Match against compiled route patterns so :param routes are found.

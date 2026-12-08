@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { runAstLint } from './lint-ast.mjs';
 
 const root = process.cwd();
 const ignoredDirs = new Set(['.git', 'node_modules', 'dist', '.then-dev-cache', '.omx', '.vercel', 'target', 'artifacts']);
-const checkedExtensions = new Set(['.js', '.mjs', '.ts', '.tsx', '.json', '.md', '.yml', '.yaml']);
+const checkedExtensions = new Set(['.js', '.mjs', '.ts', '.tsx', '.json', '.md', '.yml', '.yaml', '.rs']);
 const failures = [];
 
 function extname(file) {
@@ -35,8 +36,9 @@ async function checkFile(file) {
 }
 
 await walk(root);
+failures.push(...(await runAstLint(root)));
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);
 }
-console.log('OK: style/static hygiene checks passed');
+console.log('OK: style and AST static lint checks passed');

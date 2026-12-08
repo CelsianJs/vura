@@ -3,7 +3,7 @@
  */
 
 import type { VuraRequest, VuraReply } from './handler.js';
-import type { Logger, ChildLogger } from './logger.js';
+import type { Logger } from './logger.js';
 import { isHttpError } from './errors.js';
 
 // ─── Types ───

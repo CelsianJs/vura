@@ -12,7 +12,6 @@
  * the right exit code to the shell via the CLI entry point.
  */
 
-import { join } from 'node:path';
 import { buildManifest, runTaskOnce, buildTaskEnvelope, taskNameFromPattern, taskRunConfig } from '@celsian/vura-core';
 import { importRouteModule } from './shared.js';
 import { commandError } from '../command-error.js';

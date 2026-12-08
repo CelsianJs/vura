@@ -260,7 +260,6 @@ export function adviseRuntime(manifest: RouteManifest): RuntimeAdviceResult {
     const currentProfile = profileForApiRoute(route);
     const schedule = configString(route.config, 'schedule');
     const timeout = configNumber(route.config, 'timeout');
-    const details = computeDetails(route);
 
     if (route.hasWebsocket) {
       advice.push({

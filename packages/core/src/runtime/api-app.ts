@@ -14,7 +14,7 @@ import { createApp, HttpError as CelsianHttpError, ValidationError as CelsianVal
 import { dispatchAction, issueActionToken, type ActionRequestLike } from './actions.js';
 import { applyThenCompat } from '../compat.js';
 import { getErrorMode, isHttpError } from '../errors.js';
-import type { ApiRoute, HttpMethod } from '../manifest.js';
+import type { ApiRoute } from '../manifest.js';
 import { checkBodyLimit } from '../config.js';
 
 export interface RuntimeApiRoute extends ApiRoute {

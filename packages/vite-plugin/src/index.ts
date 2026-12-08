@@ -439,8 +439,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
           const publicRead = (req.method === 'GET' || req.method === 'HEAD') && publicPath && isFile(publicPath);
           if ((matched || publicRead) && !pathname.startsWith('/@fs/') && isInside(apiRoot, source) &&
               [source, ...privateCandidates].every(path => !privateFiles.includes(path) && isDirectoryOrMissing(path))) {
-            const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
-            return runProjectMiddleware(req, res, () => servePublicOrApi(matched, req, res, url));
+            return runProjectMiddleware(req, res, () => servePublicOrApi(matched, req, res, parsed));
           }
           return denySource(res);
         }

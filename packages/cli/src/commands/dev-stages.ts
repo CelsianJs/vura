@@ -326,7 +326,7 @@ export async function serveApi(ctx: DevContext, scope: DevRequest): Promise<bool
 
 /** A client or hybrid page's browser bundle, built on request at the `/_then/pages/*.js` path `vura build` writes it to. */
 export async function serveBrowserBundle(ctx: DevContext, scope: DevRequest): Promise<boolean> {
-  const { req, res, url, method } = scope;
+  const { res, url, method } = scope;
   if (method === 'GET' && url.pathname.startsWith('/_then/pages/') && url.pathname.endsWith('.js')) {
     const target = scope.manifest.pages.find(
       p => (p.mode === 'client' || p.mode === 'hybrid') && browserScriptPath(p) === url.pathname,

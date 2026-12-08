@@ -32,7 +32,6 @@ import {
   rm,
   stat,
 } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
