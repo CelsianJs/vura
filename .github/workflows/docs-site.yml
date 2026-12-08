@@ -5,10 +5,10 @@ name: Docs site
 # run code on them). Depot CI was retired for this workflow on 2026-10-19.
 on:
   pull_request:
-    paths: ['docs-site/**', 'packages/core/package.json']
+    paths: ['docs-site/**', 'packages/core/package.json', 'scripts/docs-snapshot.mjs', 'vercel.json']
   push:
     branches: [main]
-    paths: ['docs-site/**', 'packages/core/package.json']
+    paths: ['docs-site/**', 'packages/core/package.json', 'scripts/docs-snapshot.mjs', 'vercel.json']
   workflow_dispatch:
 
 permissions:
@@ -47,6 +47,9 @@ jobs:
 
       - name: Verify llms.txt and the Markdown pages it links
         run: node --test docs-site/test/llms-txt.check.mjs
+
+      - name: Verify versioned docs, redirects, canonical tags, and --vura manifest
+        run: node --test docs-site/test/versions.check.mjs
 
       - name: Link check
         # Skip external GitHub URLs — their tree/ paths only resolve after the

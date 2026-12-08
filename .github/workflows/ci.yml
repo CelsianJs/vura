@@ -46,6 +46,9 @@ jobs:
       # One Node version is enough: the tarballs are byte-identical on every Node version.
       - run: pnpm package:size
         if: matrix.node-version == 22
+      - name: Verify versioned docs alignment and builds
+        if: matrix.node-version == 22
+        run: npm --prefix docs-site ci && pnpm run check:docs-versions
       # The npm registry retired the legacy audit endpoint used by pnpm 10.
       # audit:all intentionally uses pnpm 11, whose runtime floor is Node 22.
       - run: pnpm audit:all

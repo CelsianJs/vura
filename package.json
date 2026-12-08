@@ -22,6 +22,8 @@
     "release:check": "node scripts/release-check.mjs",
     "package:size": "node scripts/check-package-size.mjs",
     "docs:build": "npm --prefix docs-site run build",
+    "docs:snapshot": "node scripts/docs-snapshot.mjs",
+    "check:docs-versions": "node --test docs-site/test/versions.check.mjs",
     "test:selfhost-audit": "vitest run --config vitest.selfhost.config.mts",
     "benchmark:build-matrix": "node benchmarks/build-matrix/run.mjs --json"
   },
