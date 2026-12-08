@@ -348,16 +348,19 @@ function sendStaticFile(
     res.end();
     return true;
   }
+  const length = variant ? variant.copy.size : st.size;
   headers['content-type'] = getMimeType(realFilePath);
-  headers['content-length'] = (variant ? variant.copy.size : st.size).toString();
+  headers['content-length'] = length.toString();
   if (variant) headers['content-encoding'] = variant.copy.encoding;
   res.writeHead(200, headers);
-  if (method === 'HEAD') {
+  if (method === 'HEAD' || length === 0) {
     if (variant) closeSync(variant.fd);
     res.end();
     return true;
   }
-  const stream = variant ? createReadStream('', { fd: variant.fd }) : createReadStream(realFilePath);
+  const stream = variant
+    ? createReadStream('', { fd: variant.fd, start: 0, end: length - 1 })
+    : createReadStream(realFilePath, { start: 0, end: length - 1 });
   stream.pipe(res);
   stream.on('error', () => { if (!res.writableEnded) res.end(); });
   return true;
@@ -779,7 +782,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
     nodeRes.on('close', () => { inFlight--; });
 
     try {
-      const url = parseIncomingUrl(nodeReq.url, nodeReq.headers.host);
+      const url = parseIncomingUrl(nodeReq.url, nodeReq.headers.host, nodeReq.method);
       if (!url) {
         nodeRes.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'private, no-store' });
         nodeRes.end(JSON.stringify({ error: 'Bad Request' }));

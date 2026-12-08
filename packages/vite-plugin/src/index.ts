@@ -375,7 +375,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       }
 
       function parseReqUrl(req: IncomingMessage, res: ServerResponse): URL | null {
-        const parsed = parseIncomingUrl(req.url, req.headers.host);
+        const parsed = parseIncomingUrl(req.url, req.headers.host, req.method);
         if (!parsed) {
           res.statusCode = 400;
           res.setHeader('Content-Type', 'application/json');

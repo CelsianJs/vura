@@ -93,10 +93,28 @@ describe('parseIncomingUrl', () => {
     expect(parseIncomingUrl(undefined, undefined)?.href).toBe('http://localhost/');
   });
 
+  it('accepts RFC 9112 absolute-form targets matching Host and OPTIONS *', () => {
+    const httpAbs = parseIncomingUrl('http://127.0.0.1:3000/api/hello?a=1', '127.0.0.1:3000');
+    expect(httpAbs?.pathname).toBe('/api/hello');
+    expect(httpAbs?.search).toBe('?a=1');
+
+    const httpsAbs = parseIncomingUrl('https://example.com:443/docs?page=2', 'example.com:443');
+    expect(httpsAbs?.pathname).toBe('/docs');
+    expect(httpsAbs?.search).toBe('?page=2');
+
+    const optStar = parseIncomingUrl('*', '127.0.0.1:3000', 'OPTIONS');
+    expect(optStar?.pathname).toBe('/');
+    expect(parseIncomingUrl('*', '127.0.0.1:3000', 'GET')).toBeNull();
+    expect(parseIncomingUrl('*', '127.0.0.1:3000')).toBeNull();
+    expect(parseIncomingUrl('*', 'evil.com/bad', 'OPTIONS')).toBeNull();
+  });
+
   it('rejects protocol-relative and foreign-origin request targets', () => {
     expect(parseIncomingUrl('//evil.com/__vura/action', '127.0.0.1:3000')).toBeNull();
     expect(parseIncomingUrl('/\\evil.com/__vura/action', '127.0.0.1:3000')).toBeNull();
     expect(parseIncomingUrl('http://evil.com/api/hello', '127.0.0.1:3000')).toBeNull();
+    expect(parseIncomingUrl('http://127.0.0.1:4000/api/hello', '127.0.0.1:3000')).toBeNull();
+    expect(parseIncomingUrl('http://user@127.0.0.1:3000/api/hello', '127.0.0.1:3000')).toBeNull();
   });
 
   it('rejects malformed Host headers', () => {
@@ -146,6 +164,24 @@ describe('startVuraServer HTTP host and target hardening', () => {
       'GET /__health HTTP/1.1\r\nHost: user@evil.com\r\nConnection: close\r\n\r\n',
     );
     expect(userInfoHost.status).toBe(400);
+
+    const absSameHost = await sendRawHttp(
+      server.port,
+      `GET http://127.0.0.1:${server.port}/__health HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nConnection: close\r\n\r\n`,
+    );
+    expect(absSameHost.status).toBe(200);
+
+    const absMismatch = await sendRawHttp(
+      server.port,
+      `GET http://evil.com/__health HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nConnection: close\r\n\r\n`,
+    );
+    expect(absMismatch.status).toBe(400);
+
+    const optionsStar = await sendRawHttp(
+      server.port,
+      `OPTIONS * HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nConnection: close\r\n\r\n`,
+    );
+    expect(optionsStar.status).not.toBe(400);
   });
 });
 

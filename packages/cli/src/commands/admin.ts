@@ -327,7 +327,7 @@ export async function startAdminServer(opts: AdminOptions): Promise<{
   let boundPort = opts.port;
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const url = parseIncomingUrl(req.url, req.headers.host);
+    const url = parseIncomingUrl(req.url, req.headers.host, req.method);
     if (!url) {
       sendJson(res, 400, { error: 'Bad Request' });
       return;

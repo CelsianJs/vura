@@ -51,13 +51,13 @@ function htmlAttributes(lang: unknown, dir: unknown): string {
   return `lang="${escapeHtml(value)}"${direction}`;
 }
 
-/** The document either side of the app root (shared by buffered and streaming SSR). */
 const VALID_ATTR_NAME = /^[A-Za-z_:][\w:.-]*$/;
 
 function escapeInlineStyle(css: string): string {
   return css.replace(/<\/(style)/gi, '<\\/$1');
 }
 
+/** The document either side of the app root (shared by buffered and streaming SSR). */
 export function documentShell(opts: DocumentOptions): { open: string; close: string } {
   const metaTags = opts.meta
     .map(m => `<meta ${Object.entries(m).map(([k, v]) => {

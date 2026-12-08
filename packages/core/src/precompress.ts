@@ -4,7 +4,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
@@ -112,7 +112,14 @@ export async function precompressStaticAssets(
           : gzipAsync(contents, { level: zlibConstants.Z_BEST_COMPRESSION }));
       if (compressed && compressed.length < size) {
         if (variantsDir) await ensureDir(dirname(target));
-        await writeFile(target, compressed);
+        const tmp = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+        try {
+          await writeFile(tmp, compressed);
+          await rename(tmp, target);
+        } catch (err) {
+          await rm(tmp, { force: true }).catch(() => {});
+          throw err;
+        }
         if (srcHash && cache) await cache.store(srcHash, encoding, target);
         written++;
       } else {

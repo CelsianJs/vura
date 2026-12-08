@@ -47,7 +47,7 @@ describe('adapter-cloudflare raw Response headers and TOML escaping', () => {
       join(root, 'src/api/_hooks.ts'),
       `import { cookieSession } from '@celsian/vura-core';
 export const onRequest = [
-  cookieSession({ secret: '0123456789abcdef0123456789abcdef' }),
+  cookieSession({ secret: 'test-session-secret-000000000000' }),
   (_req, reply) => { reply.header('x-cf-hook', '1'); },
 ];
 `,

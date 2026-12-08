@@ -9,11 +9,12 @@
  *      the platform's durable enqueue broker and returns its `{ runId, status }`
  *      response verbatim (unknown fields tolerated).
  *
- *   2. Local fallback — no platform env. POSTs directly to the app's own
- *      `/__tasks/<name>` run endpoint over HTTP, authorised with THEN_TASK_SECRET
- *      (or plain localhost in dev/test, mirroring isTaskAdminAuthorized). This has
- *      NO durable queue: `delaySeconds` is a best-effort setTimeout and is logged
- *      once as a reminder that durable scheduling requires the platform.
+ *   2. Local fallback - no platform env. POSTs directly to the app's own
+ *      `/__tasks/<name>` run endpoint over HTTP, authorised with VURA_TASK_SECRET
+ *      or legacy THEN_TASK_SECRET (or plain localhost in dev/test, mirroring
+ *      isTaskAdminAuthorized). This has NO durable queue: `delaySeconds` is a
+ *      best-effort setTimeout and is logged once as a reminder that durable
+ *      scheduling requires the platform.
  *
  * Errors are never swallowed: a non-2xx response or a network failure throws an
  * HttpError so the caller can react.
@@ -141,13 +142,13 @@ async function enqueueLocalFallback(
 
 /**
  * POST the payload to the local server's /__tasks/<name> run endpoint.
- * Uses THEN_TASK_SECRET as a bearer when set; otherwise relies on the
- * loopback-in-dev allowance in isTaskAdminAuthorized.
+ * Uses VURA_TASK_SECRET (or legacy THEN_TASK_SECRET) as a bearer when set;
+ * otherwise relies on the loopback-in-dev allowance in isTaskAdminAuthorized.
  */
 async function dispatchLocal(taskName: string, payload: unknown): Promise<EnqueueResult> {
   const base = localTaskBaseUrl();
   const target = `${base.replace(/\/$/, '')}/__tasks/${taskName}`;
-  const secret = (process.env.THEN_TASK_SECRET ?? '').trim();
+  const secret = (process.env.VURA_TASK_SECRET ?? '').trim() || (process.env.THEN_TASK_SECRET ?? '').trim();
 
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (secret) headers.authorization = `Bearer ${secret}`;

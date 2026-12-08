@@ -279,7 +279,7 @@ export async function startStandaloneServer(
   const server = createServer(async (req, res) => {
     // The same defaults as the production server, so dev and prod agree.
     setSecurityHeaders(res, securityHeaders);
-    const url = parseIncomingUrl(req.url, req.headers.host);
+    const url = parseIncomingUrl(req.url, req.headers.host, req.method);
     if (!url) {
       res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' });
       res.end(JSON.stringify({ error: 'Bad Request' }));

@@ -426,7 +426,12 @@ export async function streamFile(
 
   // Full file response
   headers['content-length'] = fileSize;
-  const fileStream = createReadStream(filePath);
+  if (fileSize === 0) {
+    res.writeHead(200, headers);
+    res.end();
+    return;
+  }
+  const fileStream = createReadStream(filePath, { start: 0, end: fileSize - 1 });
 
   await streamResponse(res, fileStream, {
     statusCode: 200,

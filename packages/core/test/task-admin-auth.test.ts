@@ -45,6 +45,24 @@ describe('isTaskAdminRequestAuthorized', () => {
     expect(isTaskAdminRequestAuthorized({}, undefined, dev)).toBe(false);
   });
 
+  it('accepts VURA_TASK_SECRET and falls back to THEN_TASK_SECRET when VURA_TASK_SECRET is empty', () => {
+    expect(isTaskAdminRequestAuthorized(
+      { authorization: 'Bearer vura-secret' },
+      '203.0.113.10',
+      { VURA_TASK_SECRET: 'vura-secret', NODE_ENV: 'production' },
+    )).toBe(true);
+    expect(isTaskAdminRequestAuthorized(
+      { authorization: 'Bearer legacy-secret' },
+      '203.0.113.10',
+      { VURA_TASK_SECRET: '', THEN_TASK_SECRET: 'legacy-secret', NODE_ENV: 'production' },
+    )).toBe(true);
+    expect(isTaskAdminRequestAuthorized(
+      { authorization: 'Bearer wrong-secret' },
+      '203.0.113.10',
+      { VURA_TASK_SECRET: '   ', THEN_TASK_SECRET: 'legacy-secret', NODE_ENV: 'production' },
+    )).toBe(false);
+  });
+
   it('is what isTaskAdminAuthorized answers for a Web Headers', () => {
     process.env.THEN_TASK_SECRET = 'correct-secret';
     try {

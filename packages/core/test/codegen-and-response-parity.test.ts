@@ -84,7 +84,7 @@ describe('dist/functions raw Response header and Set-Cookie parity', () => {
       join(root, 'src/api/_hooks.ts'),
       `import { cookieSession } from '@celsian/vura-core';
 export const onRequest = [
-  cookieSession({ secret: '0123456789abcdef0123456789abcdef' }),
+  cookieSession({ secret: 'test-session-secret-000000000000' }),
   (_req, reply) => { reply.header('x-hook', 'yes'); },
 ];
 `,
@@ -121,5 +121,38 @@ export const onRequest = [
     const cookies = res.headers.getSetCookie();
     expect(cookies.some((c) => c.startsWith('extra=1'))).toBe(true);
     expect(cookies.some((c) => c.startsWith('vura_session='))).toBe(true);
+  });
+
+  it('skips re-wrapping status 101 and Cloudflare webSocket responses in runApiRequest', async () => {
+    const { HOOK_HELPERS_SOURCE, RUN_API_REQUEST_SOURCE } = await import('../src/hooks.js');
+    const { VALIDATE_REQUEST_SOURCE } = await import('../src/validation.js');
+    const modSrc = `${HOOK_HELPERS_SOURCE}\n${VALIDATE_REQUEST_SOURCE}\n${RUN_API_REQUEST_SOURCE}\nexport { runApiRequest };`;
+    const mod = (await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(modSrc).toString('base64')}`)) as {
+      runApiRequest: (
+        req: Record<string, unknown>,
+        handlerFn: () => Response,
+        hooks: { onRequest: Array<(_req: unknown, reply: { header(k: string, v: string): void }) => void>; onError: unknown[]; onResponse: unknown[] },
+        schemas?: undefined,
+      ) => Promise<{ result: Response }>;
+    };
+
+    const hooks = {
+      onRequest: [(_req: unknown, reply: { header(k: string, v: string): void }) => { reply.header('x-hook', '1'); }],
+      onError: [],
+      onResponse: [],
+    };
+
+    // 101 Switching Protocols response must not throw RangeError when hooks set headers.
+    const upgradeRes = new Response(null, { status: 200 });
+    Object.defineProperty(upgradeRes, 'status', { value: 101 });
+    const out101 = await mod.runApiRequest({}, () => upgradeRes, hooks);
+    expect(out101.result).toBe(upgradeRes);
+
+    // Cloudflare Worker Response with webSocket property must keep the original object and socket.
+    const fakeSocket = { accept() {} };
+    const wsRes = Object.assign(new Response(null, { status: 200 }), { webSocket: fakeSocket });
+    const outWs = await mod.runApiRequest({}, () => wsRes, hooks);
+    expect(outWs.result).toBe(wsRes);
+    expect((outWs.result as Response & { webSocket?: unknown }).webSocket).toBe(fakeSocket);
   });
 });

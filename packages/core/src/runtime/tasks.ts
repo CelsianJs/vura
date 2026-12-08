@@ -113,7 +113,7 @@ export function isTaskAdminRequestAuthorized(
   remoteAddress: string | undefined,
   env: { VURA_TASK_SECRET?: string; THEN_TASK_SECRET?: string; NODE_ENV?: string } = process.env,
 ): boolean {
-  const taskSecret = (env.VURA_TASK_SECRET ?? env.THEN_TASK_SECRET ?? '').trim();
+  const taskSecret = (env.VURA_TASK_SECRET ?? '').trim() || (env.THEN_TASK_SECRET ?? '').trim();
   if (taskSecret) {
     const auth = (Array.isArray(headers.authorization) ? headers.authorization[0] : headers.authorization) ?? '';
     if (!auth.startsWith('Bearer ')) return false;

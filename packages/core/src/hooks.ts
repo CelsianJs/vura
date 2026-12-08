@@ -432,7 +432,7 @@ export const RUN_API_REQUEST_SOURCE: string = `async function runApiRequest(req,
     const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
     await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
   }
-  if (result instanceof Response) {
+  if (result instanceof Response && result.status !== 101 && !('webSocket' in result && result.webSocket)) {
     const merged = new Headers(result.headers);
     let changed = false;
     for (const [k, v] of Object.entries(reply.headers)) {

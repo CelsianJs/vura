@@ -15,7 +15,29 @@ import type { PrecompressCache } from './precompress.js';
 const CACHE_SCHEMA = 'v1';
 const PRECOMPRESS_SCHEMA = 'v1-br-q9-lg16-gz9';
 const CORE_DIR = dirname(fileURLToPath(import.meta.url));
-const ROOT_META_FILES = ['package.json', 'vura.config.ts', 'vura.config.mts', 'vura.config.js', 'vura.config.mjs', 'vura.config.cjs'];
+const ROOT_META_FILES = [
+  'package.json', 'tsconfig.json', 'jsconfig.json',
+  'pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock',
+  'vura.config.ts', 'vura.config.mts', 'vura.config.js', 'vura.config.mjs', 'vura.config.cjs',
+];
+const SKIP_TREE_DIRS = new Set(['node_modules', 'dist', '.vura', '.git']);
+
+async function projectFileTreeSig(root: string): Promise<string> {
+  const files: string[] = [];
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (SKIP_TREE_DIRS.has(e.name) || e.name.startsWith('.vura-build-')) continue;
+      const rel = prefix ? `${prefix}/${e.name}` : e.name;
+      if (e.isDirectory()) await walk(join(dir, e.name), rel);
+      else if (e.isFile() || e.isSymbolicLink()) files.push(rel);
+    }
+  };
+  await walk(root, '');
+  files.sort();
+  return sha256(files.join('\0'));
+}
 
 interface StageManifest<M = unknown> {
   key: string;
@@ -103,14 +125,17 @@ export async function createBuildCache(projectRoot: string, options: BuildCacheO
   const coreSig = ['build.js', 'runtime-shim.js', 'precompress.js', 'static-render.js', 'build.ts']
     .map((n) => { try { const s = statSync(join(CORE_DIR, n)); return `${n}:${s.size}:${Math.trunc(s.mtimeMs)}`; } catch { return ''; } })
     .join('|');
-  const rootMeta = await Promise.all(ROOT_META_FILES.map(async (f) => {
-    const p = join(projectRoot, f);
-    return existsSync(p) ? `${f}:${(await hashFile(p)) ?? ''}` : '';
-  }));
+  const [rootMeta, treeSig] = await Promise.all([
+    Promise.all(ROOT_META_FILES.map(async (f) => {
+      const p = join(projectRoot, f);
+      return existsSync(p) ? `${f}:${(await hashFile(p)) ?? ''}` : '';
+    })),
+    projectFileTreeSig(projectRoot),
+  ]);
   const envKey = hashKey([
     CACHE_SCHEMA, projectRoot, process.versions.node, options.esbuildVersion,
     options.jsxImportSource, options.whatVersion, options.publicVariantsDir,
-    coreSig, JSON.stringify(configSnapshot(options.config)), rootMeta.join('|'),
+    coreSig, JSON.stringify(configSnapshot(options.config)), rootMeta.join('|'), treeSig,
   ]);
 
   const precompress = createPrecompressCache(join(cacheDir, 'precompress'), disabled);
@@ -228,12 +253,15 @@ function createPrecompressCache(dir: string, disabled: boolean): PrecompressCach
       const next = (nextEntries[srcHash] ??= {});
       if (!flag) { next[encoding] = false; return 'uncompressible'; }
       const fileName = `${srcHash}.${encoding}`;
+      const tmp = `${targetPath}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
       try {
-        await cloneFile(join(dir, fileName), targetPath, dirs);
+        await cloneFile(join(dir, fileName), tmp, dirs);
+        await rename(tmp, targetPath);
         touched.add(fileName);
         next[encoding] = true;
         return 'restored';
       } catch {
+        await rm(tmp, { force: true }).catch(() => {});
         return null;
       }
     },

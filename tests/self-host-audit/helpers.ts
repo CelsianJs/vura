@@ -23,6 +23,7 @@ import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import * as http from 'node:http';
 import * as net from 'node:net';
 
@@ -1098,7 +1099,10 @@ export async function bootServer(env: Record<string, string>, appDir?: string): 
 
   // Wait for "[vura] listening on port N"
   const port = await new Promise<number>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('server did not start in 15s')), 15_000);
+    const t = setTimeout(() => {
+      proc.kill();
+      reject(new Error('server did not start in 15s'));
+    }, 15_000);
 
     proc.stdout.on('data', (chunk: string) => {
       const m = chunk.match(/\[vura\] listening on port (\d+)/);
@@ -1170,13 +1174,13 @@ export async function bootDevServer(
   proc.stderr.on('data', (d: string) => chunks.push(d));
 
   const port = await new Promise<number>((resolve, reject) => {
-    const t = setTimeout(
-      () => reject(new Error(`vura dev did not start in 60s. Output:\n${chunks.join('')}`)),
-      60_000,
-    );
-    const scan = (chunk: string) => {
-      // The dev banner is styled, so match the URL rather than a plain phrase.
-      const m = chunk.match(/http:\/\/[^\s:]+:(\d+)/);
+    const t = setTimeout(() => {
+      proc.kill();
+      reject(new Error(`vura dev did not start in 60s. Output:\n${chunks.join('')}`));
+    }, 60_000);
+    const scan = () => {
+      // The dev banner is styled, so strip ANSI codes and match across chunks.
+      const m = stripVTControlCharacters(chunks.join('')).match(/http:\/\/[^\s:]+:(\d+)/);
       if (m) {
         clearTimeout(t);
         resolve(Number(m[1]));

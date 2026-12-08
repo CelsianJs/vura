@@ -185,24 +185,37 @@ export function matchApiPath(
 }
 
 const UNSAFE_HOST_RE = /[\s\x00-\x1f\x7f/\\@?#]/;
+const ABSOLUTE_TARGET_RE = /^https?:\/\//i;
 
 /**
  * Parse an incoming HTTP request target and Host header safely.
- * Returns null on a malformed Host header or protocol-relative / foreign-origin
- * request target (such as `//evil.com/...` or `/\evil.com/...`).
+ * Accepts origin-form targets, RFC 9112 absolute-form targets matching Host,
+ * and `OPTIONS *`. Returns null on a malformed Host header, host mismatch,
+ * or protocol-relative / foreign-origin target (such as `//evil.com/...`).
  */
 export function parseIncomingUrl(
   rawUrl: string | undefined,
   hostHeader: string | string[] | undefined,
+  method?: string,
 ): URL | null {
   const rawHost = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
   const host = rawHost === undefined ? 'localhost' : rawHost.trim();
   if (!host || UNSAFE_HOST_RE.test(host)) return null;
   const target = rawUrl === undefined || rawUrl === '' ? '/' : rawUrl;
-  if (!target.startsWith('/') || target.startsWith('//') || target.startsWith('/\\')) return null;
   try {
     const base = new URL(`http://${host}`);
     if (base.username || base.password || base.pathname !== '/' || base.search || base.hash) return null;
+    if (target === '*') return method?.toUpperCase() === 'OPTIONS' ? base : null;
+    if (ABSOLUTE_TARGET_RE.test(target)) {
+      const abs = new URL(target);
+      if (abs.username || abs.password) return null;
+      const expected = abs.protocol === 'http:' ? base : new URL(`${abs.protocol}//${host}`);
+      if (abs.origin !== expected.origin) return null;
+      base.pathname = abs.pathname;
+      base.search = abs.search;
+      return base;
+    }
+    if (!target.startsWith('/') || target.startsWith('//') || target.startsWith('/\\')) return null;
     const url = new URL(target, base);
     return url.origin === base.origin ? url : null;
   } catch {

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -99,6 +100,36 @@ describe('docs-snapshot', () => {
     expect(llms).toContain('Vura v0.11.0');
     expect(llms).toContain('https://vura.io/v/0.10/llms.txt');
     expect(llms).toContain('https://vura.io/v/0.9/llms.txt');
+  });
+
+  it('archives outgoing docs from git tag v<prev> when present instead of newer working-tree docs', async () => {
+    const dir = createFixture();
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test Bot',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test Bot',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    };
+    const cliDoc = join(dir, 'docs-site', 'pages', 'reference', 'cli.md');
+    writeFileSync(cliDoc, '# CLI v0.10.0\n\nv0.10.0-tagged-content\n');
+
+    execFileSync('git', ['init'], { cwd: dir, env: gitEnv, stdio: 'ignore' });
+    execFileSync('git', ['add', '.'], { cwd: dir, env: gitEnv, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'v0.10.0 release'], { cwd: dir, env: gitEnv, stdio: 'ignore' });
+    execFileSync('git', ['tag', 'v0.10.0'], { cwd: dir, env: gitEnv, stdio: 'ignore' });
+
+    // Edit working tree for 0.11.0 before running docs:snapshot.
+    writeFileSync(cliDoc, '# CLI v0.11.0\n\nv0.11.0-working-tree-content\n');
+
+    const res = await snapshotDocs({ rootDir: dir, version: '0.11.0', date: '2027-01-10' });
+    expect(res.mode).toBe('minor');
+    expect(res.archivedFrom).toBe('v0.10.0');
+
+    const archivedCli = readFileSync(join(dir, 'docs-site', 'versions', '0.10', 'pages', 'reference', 'cli.md'), 'utf8');
+    expect(archivedCli).toContain('v0.10.0-tagged-content');
+    expect(archivedCli).not.toContain('v0.11.0-working-tree-content');
+    expect(readFileSync(cliDoc, 'utf8')).toContain('v0.11.0-working-tree-content');
   });
 
   it('makes no disk changes under --dry-run', async () => {

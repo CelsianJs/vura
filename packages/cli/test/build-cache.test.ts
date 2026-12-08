@@ -139,4 +139,52 @@ describe('vura build incremental cache', () => {
     const noCacheCalls = await runBuild(root);
     expect(noCacheCalls.length).toBeGreaterThanOrEqual(4);
   }, 60_000);
+
+  it('invalidates cached stages when a shadowing file is added or tsconfig paths change', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vura-cli-build-cache-resolve-'));
+    tempRoots.add(root);
+    mkdirSync(join(root, 'node_modules'));
+    symlinkSync(fileURLToPath(new URL('../node_modules/what-framework', import.meta.url)), join(root, 'node_modules/what-framework'), 'junction');
+    const write = (rel: string, contents: string) => {
+      mkdirSync(join(root, rel, '..'), { recursive: true });
+      writeFileSync(join(root, rel), contents);
+    };
+    write('package.json', JSON.stringify({ type: 'module' }) + '\n');
+    write('tsconfig.json', JSON.stringify({
+      compilerOptions: {
+        baseUrl: '.',
+        paths: { '@lib/*': ['src/lib-a/*'] },
+      },
+    }) + '\n');
+    write('src/components/Banner/index.tsx', `export function Banner() { return <header>banner-dir</header>; }\n`);
+    write('src/lib-a/msg.ts', `export const msg = 'from-lib-a';\n`);
+    write('src/lib-b/msg.ts', `export const msg = 'from-lib-b';\n`);
+    write('src/pages/index.tsx', `
+      import { Banner } from '../components/Banner';
+      import { msg } from '@lib/msg';
+      export const page = { mode: 'hybrid', title: 'Resolve' };
+      export default function Home() { return <main><Banner /><p>{msg}</p></main>; }
+    `);
+
+    await runBuild(root);
+    expect(readFileSync(join(root, 'dist/static/index.html'), 'utf8')).toContain('banner-dir');
+    expect(readFileSync(join(root, 'dist/static/index.html'), 'utf8')).toContain('from-lib-a');
+
+    // Add a sibling file that shadows Banner/index.tsx without touching Banner/index.tsx or index.tsx.
+    write('src/components/Banner.tsx', `export function Banner() { return <header>banner-file</header>; }\n`);
+    const shadowCalls = await runBuild(root);
+    expect(shadowCalls.length).toBeGreaterThan(0);
+    expect(readFileSync(join(root, 'dist/static/index.html'), 'utf8')).toContain('banner-file');
+
+    // Change tsconfig.json paths from lib-a to lib-b without touching source files.
+    write('tsconfig.json', JSON.stringify({
+      compilerOptions: {
+        baseUrl: '.',
+        paths: { '@lib/*': ['src/lib-b/*'] },
+      },
+    }) + '\n');
+    const tsconfigCalls = await runBuild(root);
+    expect(tsconfigCalls.length).toBeGreaterThan(0);
+    expect(readFileSync(join(root, 'dist/static/index.html'), 'utf8')).toContain('from-lib-b');
+  }, 60_000);
 });

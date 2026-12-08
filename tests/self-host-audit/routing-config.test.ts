@@ -217,7 +217,7 @@ it('dispatches packed Vite API routes under a colliding api directory and keeps 
   } finally {
     await vite.kill();
   }
-});
+}, 120_000);
 
 it.each(['api', 'src/api'])('serves public API assets before handlers with api.dir=%s in packed production and Vite', async (apiDir) => {
   const dir = mkdtempSync(join(tmpdir(), 'vura-public-api-'));

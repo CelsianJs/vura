@@ -370,7 +370,15 @@ describe('A1.4 success metric', () => {
     //   document.ts (+20) takes `lang` and `dir`, escapes lang and writes dir
     //   only for ltr, rtl or auto; pages.ts and static-render.ts pass them
     //   through (+6). Measured: 12777. Ceiling 12785.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12785);
+    // PR #218 hardening and cache invalidation (2026-12-08): +57 across
+    //   runtime/server.ts (+3) and streaming.ts (+5) for bounded file streams
+    //   and 0-byte responses, build-cache.ts (+28) for tsconfig/lockfile meta
+    //   and project file-tree fingerprinting plus atomic cache restore,
+    //   match.ts (+13) for RFC 9112 absolute-form and OPTIONS * targets,
+    //   precompress.ts (+7) for atomic sibling temp-file rename, and
+    //   enqueue.ts (+1) / runtime/tasks.ts for VURA_TASK_SECRET fallback.
+    //   Measured: 12834. Ceiling 12845 (11 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12845);
 
   });
 });

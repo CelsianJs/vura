@@ -389,6 +389,18 @@ describe('streamFile', () => {
     expect(res._headers['content-length']).toBe(content.length);
   });
 
+  it('serves zero-byte files cleanly with Content-Length 0', async () => {
+    const filePath = createTempFile('empty.txt', '');
+    const req = createMockRequest();
+    const res = createMockResponse();
+
+    await streamFile(req, res, filePath);
+
+    expect(res._status).toBe(200);
+    expect(res._headers['content-length']).toBe(0);
+    expect(res._chunks.join('')).toBe('');
+  });
+
   it('handles range requests', async () => {
     const content = 'ABCDEFGHIJ'; // 10 bytes
     const filePath = createTempFile('range.txt', content);

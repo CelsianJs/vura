@@ -535,7 +535,8 @@ function walkVersionPagesSync(dir, routeBase, ctx) {
       const slug = entry.name.replace(/\.md$/, '');
       const unprefixedRoute = slug === 'index' ? (routeBase || '/') : `${routeBase}/${slug}`;
       const outRoute = withPrefix(ctx.routePrefix, unprefixedRoute);
-      const { description, body: src } = pageDescription(readFileSync(join(dir, entry.name), 'utf8'));
+      const raw = readFileSync(join(dir, entry.name), 'utf8');
+      const { description, body: src } = pageDescription(raw);
       headingIds = new Map();
       const titleMatch = src.match(/^#\s+(.+)$/m);
       const title = titleMatch ? titleMatch[1].trim() : unprefixedRoute.split('/').pop() || 'Vura';
@@ -555,7 +556,7 @@ function walkVersionPagesSync(dir, routeBase, ctx) {
         searchScript: ctx.searchScript,
       });
       writePage(outRoute, html, `${ctx.sourcePrefix}${unprefixedRoute}.md`);
-      writeStaticFile(`${outRoute.replace(/^\//, '')}.md`, src);
+      writeStaticFile(`${outRoute.replace(/^\//, '')}.md`, raw);
       count++;
       console.log(`  ✓ ${outRoute}`);
     }

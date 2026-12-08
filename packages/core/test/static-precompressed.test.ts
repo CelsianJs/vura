@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, request, type Server } from 'node:http';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, lstatSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { brotliCompressSync, brotliDecompressSync, constants as zlibConstants, gunzipSync } from 'node:zlib';
@@ -48,6 +48,7 @@ beforeAll(async () => {
   writeFileSync(join(staticDir, 'edited.js'), bundleSource);
   writeFileSync(join(staticDir, 'linked.js'), bundleSource);
   writeFileSync(join(publicDir, 'data.csv'), 'a,b\n1,2\n');
+  writeFileSync(join(publicDir, 'empty.txt'), '');
   writeFileSync(join(publicDir, 'notes.md'), '# Notes\n');
   writeFileSync(join(publicDir, 'logo.svg'), `<svg xmlns="http://www.w3.org/2000/svg">${'<g/>'.repeat(500)}</svg>`);
   // Outside every static dir: must never be served, under any name.
@@ -194,6 +195,34 @@ describe('precompressed static assets', () => {
     const res = await get('/leak.txt');
     expect(res.status).toBe(404);
     expect(res.body.toString()).not.toContain('sibling secret');
+  });
+
+  it('serves empty zero-byte files cleanly with Content-Length 0', async () => {
+    const res = await get('/empty.txt');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-length']).toBe('0');
+    expect(res.body.length).toBe(0);
+  });
+
+  it('atomically replaces a pre-existing symlink target during precompression instead of writing through it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vura-precompress-symlink-'));
+    try {
+      const staticDir = join(dir, 'static');
+      mkdirSync(staticDir, { recursive: true });
+      const victim = join(dir, 'victim.txt');
+      writeFileSync(victim, 'untouched-victim');
+      const content = `export const data = ${JSON.stringify('z'.repeat(4000))};\n`;
+      writeFileSync(join(staticDir, 'app.js'), content);
+      symlinkSync(victim, join(staticDir, 'app.js.br'));
+
+      await precompressStaticAssets([staticDir]);
+
+      expect(readFileSync(victim, 'utf8')).toBe('untouched-victim');
+      expect(lstatSync(join(staticDir, 'app.js.br')).isSymbolicLink()).toBe(false);
+      expect(brotliDecompressSync(readFileSync(join(staticDir, 'app.js.br'))).toString()).toBe(content);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('extends a Vary already on the response instead of replacing it', async () => {

@@ -10,6 +10,7 @@
 //       into `docs-site/versions/<prev-minor>/`, marks the outgoing entry archived,
 //       prepends the new latest minor entry to `docs-site/versions.json`, updates
 //       vercel.json redirects, and regenerates `docs-site/llms.txt`.
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -59,6 +60,55 @@ function buildVersionRedirects(versionsData) {
   return redirects;
 }
 
+function hasGitTagWithDocs(rootDir, tag) {
+  try {
+    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    if (resolve(top) !== resolve(rootDir)) return false;
+    execFileSync('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`], {
+      cwd: rootDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    execFileSync('git', ['cat-file', '-e', `${tag}:docs-site/nav.mjs`], {
+      cwd: rootDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function exportDocsFromGitTag(rootDir, tag, targetSnapshotDir) {
+  const navBuf = execFileSync('git', ['show', `${tag}:docs-site/nav.mjs`], {
+    cwd: rootDir,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  writeFileSync(join(targetSnapshotDir, 'nav.mjs'), navBuf);
+
+  const treeOut = execFileSync('git', ['ls-tree', '-r', '-z', '--name-only', tag, 'docs-site/pages'], {
+    cwd: rootDir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  for (const repoRel of treeOut.split('\0').filter(Boolean)) {
+    if (!repoRel.startsWith('docs-site/pages/')) continue;
+    const dest = join(targetSnapshotDir, repoRel.slice('docs-site/'.length));
+    mkdirSync(dirname(dest), { recursive: true });
+    const content = execFileSync('git', ['show', `${tag}:${repoRel}`], {
+      cwd: rootDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    writeFileSync(dest, content);
+  }
+}
+
 function updateVercelRedirects(vercelPath, versionsData, dryRun) {
   if (!existsSync(vercelPath)) return false;
   const config = JSON.parse(readFileSync(vercelPath, 'utf8'));
@@ -103,6 +153,7 @@ export async function snapshotDocs(options = {}) {
 
   let mode;
   let frozenMinor = null;
+  let archivedFrom = null;
   let next;
 
   if (parsed.minorLine === prevMinor) {
@@ -128,11 +179,21 @@ export async function snapshotDocs(options = {}) {
     if (existsSync(targetSnapshotDir) && !force) {
       throw new Error(`Snapshot directory already exists: ${targetSnapshotDir} (pass --force to replace)`);
     }
+    const sourceTag = prevLatestEntry.tag || `v${prevLatestEntry.exact}`;
+    const useTag = hasGitTagWithDocs(rootDir, sourceTag);
+    archivedFrom = useTag ? sourceTag : 'working-tree';
+    if (!useTag) {
+      console.warn(`Warning: git tag ${sourceTag} not found (or missing docs-site/); archiving v${prevMinor} from working tree.`);
+    }
     if (!dryRun) {
       if (existsSync(targetSnapshotDir)) rmSync(targetSnapshotDir, { recursive: true, force: true });
       mkdirSync(targetSnapshotDir, { recursive: true });
-      cpSync(join(docsSiteDir, 'pages'), join(targetSnapshotDir, 'pages'), { recursive: true });
-      cpSync(join(docsSiteDir, 'nav.mjs'), join(targetSnapshotDir, 'nav.mjs'));
+      if (useTag) {
+        exportDocsFromGitTag(rootDir, sourceTag, targetSnapshotDir);
+      } else {
+        cpSync(join(docsSiteDir, 'pages'), join(targetSnapshotDir, 'pages'), { recursive: true });
+        cpSync(join(docsSiteDir, 'nav.mjs'), join(targetSnapshotDir, 'nav.mjs'));
+      }
     }
 
     const updatedOlder = current.versions
@@ -173,6 +234,7 @@ export async function snapshotDocs(options = {}) {
   return {
     mode,
     frozenMinor,
+    archivedFrom,
     latest: next.latest,
     latestExact: next.latestExact,
     dryRun,
