@@ -139,11 +139,20 @@ loaders on those targets. See the [target limitations](https://vura.io/self-host
 - `@celsian/vura-contract` — dependency-free legacy/v1 manifest validation and capability evaluation ([contract and rollout guide](packages/contract/README.md)); introduced in 0.8.2 and used by Node build/server-entry readers from 0.8.3.
 - `@celsian/vura-core` — manifest scanning, build pipeline, generated production server, and runtime helpers.
 - `@celsian/vura-cli` — `vura` command-line interface (historically named `then`/`thenjs`; only `vura` ships as a bin).
+- `create-vura`: project scaffolder (`npm create vura@latest my-app`).
 - `@celsian/vura-adapter-lambda` — AWS Lambda/API Gateway deployment artifacts.
 - `@celsian/vura-adapter-cloudflare` — Cloudflare Workers deployment artifacts.
 - `@celsian/vura-adapter-vura` — managed Vura preview and production deployment.
 - `@celsian/vura-vite-plugin` — Vite integration.
-- `@celsian/vura-compiler` — pure JavaScript compiler fallback.
+- `@celsian/vura-compiler` — pure JavaScript static route/page scanner and JSX import prepender.
+- `@celsian/vura-compiler-native` (private prototype): SWC-based Rust route scanner and native watcher (unpublished, source-only).
+
+## Community and governance
+
+- [CONTRIBUTING.md](./CONTRIBUTING.md)
+- [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md)
+- [SECURITY.md](./SECURITY.md)
+- [GOVERNANCE.md](./GOVERNANCE.md)
 
 ## Release checks
 

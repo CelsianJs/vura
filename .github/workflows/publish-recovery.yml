@@ -16,6 +16,7 @@ on:
         type: string
 permissions:
   contents: read
+  id-token: write
 concurrency:
   group: recover-tagged-publication
   cancel-in-progress: false
@@ -46,6 +47,7 @@ jobs:
           VURA_RELEASE_TAG: ${{ inputs.release_tag }}
           VURA_RELEASE_COMMIT: ${{ inputs.release_commit }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_PROVENANCE: '1'
         run: |
           node scripts/assert-release-payload.mjs
           node scripts/publish-packages.mjs

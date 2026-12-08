@@ -28,6 +28,10 @@ export default defineConfig({
       ...configDefaults.exclude,
       '**/.claude/**',
       'packages/compiler-native/test/**',
+      // Self-host audit runs in its own dedicated CI job via
+      // `pnpm test:selfhost-audit` (vitest.selfhost.config.mts) so the
+      // 4-Node verify matrix does not pack and install all tarballs 4 extra times.
+      'tests/self-host-audit/**',
     ],
   },
 });

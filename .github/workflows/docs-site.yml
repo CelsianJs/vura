@@ -29,7 +29,7 @@ jobs:
           node-version: 22
 
       - name: Install docs-site dependencies
-        run: npm --prefix docs-site install
+        run: npm --prefix docs-site ci
 
       - name: Build docs site
         run: npm --prefix docs-site run build

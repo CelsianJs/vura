@@ -1,0 +1,25 @@
+name: Feature request
+description: Propose a capability or improvement for Vura
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What workflow or use case is blocked or awkward today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the API, CLI, or runtime behavior you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: selfhost
+    attributes:
+      label: Self-hosting impact
+      description: How should this behave on self-hosted Node, Cloudflare Workers, and AWS Lambda?
+    validations:
+      required: false
