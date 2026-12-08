@@ -57,6 +57,7 @@ only with a row here; a row needs a command someone else can run, or it's cut.
 | 49 | Configured route directories and defaults apply across CLI scans and development | `docs-site/pages/reference/config.md` | `pnpm exec vitest run tests/self-host-audit/routing-config.test.ts packages/vite-plugin/test/dev-runtime-parity.test.ts` verifies packed manifests, production HTTP, task discovery, directory watching and Vite source protection. | Packed Node and local Vite |
 | 50 | Authored public gzip and brotli downloads retain their bytes, while the Node server negotiates generated copies for the base asset | `docs-site/pages/reference/config.md`, `docs-site/pages/reference/page-modes.md` | `pnpm exec vitest run tests/self-host-audit/build-integrity.test.ts --maxWorkers=1` | Raw HTTP and output byte comparisons against installed tarballs |
 | 51 | Page and API routes accept a final slash in standalone dev, Vite and the built Node server | `docs-site/pages/reference/page-modes.md` | `pnpm exec vitest run tests/self-host-audit/routing-config.test.ts -t "ordinary trailing-slash" --maxWorkers=1` | Packed end-to-end test checks named route precedence, decoded parameters, repeated query values and public asset precedence |
+| 52 | "A page sets its document `lang` and `dir`; the default stays `lang="en"`" | `docs-site/pages/reference/page-modes.md` | `pnpm exec vitest run packages/core/test/streaming-ssr.test.ts` covers the default, escaping and rejected directions. `pnpm test:selfhost-audit` builds a packed app and asserts `<html lang="ar" dir="rtl">` on a prerendered page (S3 in `static-output.test.ts`), `lang="de" dir="ltr"` on a buffered server page (`loaders.test.ts`) and `lang="fr"` on a streamed page (`streaming.test.ts`). The client-page shells that `vura dev` and the Vite plugin build themselves are asserted in `packages/cli/test/dev-reload-standalone.test.ts` and `packages/vite-plugin/test/dev-runtime-parity.test.ts`. With the change removed, each of these fails. | verified by execution 2026-12-07 (ENG-4915) |
 
 ---
 
@@ -128,6 +129,13 @@ tarball measured 8,932 bytes on main at `69328bb` and 9,922 bytes with #162
 left 78 bytes under the old 10,000-byte ceiling. The ceiling moves to 11,500
 bytes, about 16% above the measurement, so the next scaffold text change does
 not need its own ledger entry. Every other ceiling is unchanged.
+
+Page `lang` and `dir` (ENG-4915, #216) move the core ceiling. Packed alone
+with Node 22.23.5, core measured 218,564 bytes on main at `1c836e7` and
+219,094 bytes with #216: +530 bytes for the two document options, their
+validation and the call sites, which put it 94 bytes over the old 219,000-byte
+ceiling. The ceiling moves to 220,000 bytes, 906 above the measurement. Every
+other ceiling is unchanged.
 
 ### 0.8.3 publication verification — 2026-09-07
 

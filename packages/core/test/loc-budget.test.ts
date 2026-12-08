@@ -366,7 +366,11 @@ describe('A1.4 success metric', () => {
     // precompress.ts (move promisify inside precompressStaticAssets so server
     // bundles tree-shake unused node:crypto/zlib/fs imports).
     // Measured: 12755.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12756);
+    // Page lang and dir (ENG-4915, 2026-12-07, merged from origin/main #216):
+    //   document.ts (+20) takes `lang` and `dir`, escapes lang and writes dir
+    //   only for ltr, rtl or auto; pages.ts and static-render.ts pass them
+    //   through (+6). Measured: 12777. Ceiling 12785.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12785);
 
   });
 });

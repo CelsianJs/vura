@@ -64,6 +64,11 @@ describe('L1: a layered loader chain in a built server app', () => {
     expect(html).toContain('<li>beta</li>');
   });
 
+  it('writes the lang and dir a page sets on a server-rendered document', async () => {
+    const html = await (await fetch(`${base()}/loaders/nested`)).text();
+    expect(html).toContain('<html lang="de" dir="ltr">');
+  });
+
   it('serializes every segment into the document for hydration', async () => {
     const payload = payloadOf(await (await fetch(`${base()}/loaders/nested`)).text());
     expect(Object.keys(payload).sort()).toEqual(['layout:0', 'layout:1', 'page']);

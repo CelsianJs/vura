@@ -427,6 +427,14 @@ body.has-version-banner .content :is(h2, h3, h4, h5, h6)[id] {
   color: var(--accent);
 }
 
+/* A long run of inline code in prose, such as `waitForTask`/`sleep`/…, has no
+   break opportunity and widened /ladder/5-tasks/ to 410px at 390px. Tables
+   keep their own horizontal scroll, so this applies to prose only. */
+.content p > code,
+.content li > code {
+  overflow-wrap: anywhere;
+}
+
 .content pre code {
   color: var(--text);
   background: none;
@@ -753,7 +761,9 @@ html.ds-locked { overflow: hidden; }
 /* ─── The one-line change ─── */
 .code-compare {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* minmax(0, …): a bare 1fr track grows to its longest code line, which made
+     the homepage 462px wide at 390px. Code scrolls inside its own block. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 20px;
   margin: 24px 0;
 }
@@ -853,6 +863,6 @@ ol.ladder strong { color: var(--text); }
 
 @media (max-width: 900px) {
   .hero { padding-top: 64px; }
-  .code-compare { grid-template-columns: 1fr; }
+  .code-compare { grid-template-columns: minmax(0, 1fr); }
   .pillars { grid-template-columns: 1fr; }
 }

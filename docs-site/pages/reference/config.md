@@ -1,3 +1,4 @@
+<!-- description: Complete reference for vura.config.ts, with the default for every option when no config file is present. -->
 # vura.config reference
 
 Place the config in the project root. If more than one file exists, Vura uses the first in this order: `vura.config.js`, `vura.config.mjs`, `vura.config.ts`. When none exists, Vura uses the defaults below.

@@ -1,3 +1,4 @@
+<!-- description: Vura API route kinds and compute classes: HTTP endpoints versus tasks, and function versus dedicated execution with memory sizes. -->
 # Route kinds and compute classes
 
 Every file in `src/api/` has two independent concerns:

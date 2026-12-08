@@ -404,6 +404,8 @@ async function serveClientShell(ctx: DevContext, scope: DevRequest, page: PageRo
     styles: pageConfig.styles ?? [],
     scripts: [...(pageConfig.scripts ?? []), browserScriptPath(page), scope.reloadScript],
     head: pageConfig.head ?? '',
+    lang: pageConfig.lang,
+    dir: pageConfig.dir,
     bodyEnd: await clientLayoutPayload(page, layoutModules),
   });
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });

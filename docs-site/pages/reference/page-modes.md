@@ -1,3 +1,4 @@
+<!-- description: The four Vura page modes, static, server, client and hybrid: when each renders, what the browser receives, and how to choose. -->
 # Page modes
 
 Pages live in `src/pages/` by default. The `mode` field of the `page` export controls when rendering happens, what the browser receives, and how Vura's build splits the work.
@@ -229,6 +230,23 @@ In production, hybrid pages are served by the unified server's static layer: the
 Concrete-path hybrid pages (e.g. `/landing`) do not warn — they work end-to-end.
 
 **When to use:** pages that benefit from both prerendered HTML (SEO, initial paint) and client-side interactivity (animations, reactive state). Good for landing pages with interactive sections.
+
+---
+
+## Document language and direction
+
+Every mode writes `<html lang="en">` unless the page says otherwise. Set `lang` and `dir` on the `page` export to change them:
+
+```ts
+export const page = { mode: 'static', title: 'مرحبا', lang: 'ar', dir: 'rtl' };
+```
+
+| Field | Default | Written as |
+|---|---|---|
+| `lang` | `'en'` | `<html lang="…">`, HTML-escaped |
+| `dir` | not written | `<html dir="…">`, only for `'ltr'`, `'rtl'` or `'auto'`, in any case |
+
+Both apply to static, server, streamed, client and hybrid pages. They are per page: a layout does not set them for the pages under it.
 
 ---
 

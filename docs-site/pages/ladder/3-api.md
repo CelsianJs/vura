@@ -1,3 +1,4 @@
+<!-- description: Add a backend endpoint to a Vura app: a file in src/api/ becomes a URL, and each exported HTTP method handles a request. -->
 # Rung 3 — API route: a backend endpoint
 
 You need a backend endpoint.

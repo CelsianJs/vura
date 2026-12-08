@@ -1,3 +1,4 @@
+<!-- description: Vura build adapters: the built-in Node adapter, and the published Cloudflare, Lambda and Vura Platform adapters with their support matrix. -->
 # Adapters reference
 
 Adapters tell `vura build` what to emit. The built-in Node adapter requires no configuration. The three published adapters target Cloudflare Workers, AWS Lambda, and the Vura managed platform.

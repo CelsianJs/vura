@@ -1,3 +1,4 @@
+<!-- description: Hot routes run on a persistent process, so a Vura API route can hold websockets, in-memory state and long jobs with no timeout. -->
 # Rung 4 — Hot routes: websockets, state, and no timeout
 
 You need a websocket. Or presence. Or an AI agent loop that streams for four

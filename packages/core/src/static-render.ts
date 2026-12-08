@@ -318,6 +318,8 @@ async function renderOnePage(
     scripts,
     preloads,
     head: pageConfig.head ?? '',
+    lang: pageConfig.lang,
+    dir: pageConfig.dir,
     bodyEnd: loaderPayload,
   });
 

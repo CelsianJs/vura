@@ -1,3 +1,4 @@
+<!-- description: Take a Vura app to production: self-host the dist/ output on Node, Docker, Fly.io, Railway, Cloudflare or Lambda, or deploy to Vura. -->
 # Rung 6 — Deploy: getting to production
 
 You need production.

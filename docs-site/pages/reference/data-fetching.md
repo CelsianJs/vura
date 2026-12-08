@@ -1,3 +1,4 @@
+<!-- description: Fetch data in Vura pages: What Framework hooks such as useFetch in the browser, and loaders that run on the server. -->
 # Data fetching
 
 Vura pages are What Framework components, so they get What's data-fetching hooks for free. These hooks run **in the browser** — they fetch after the page mounts or hydrates. They are the right tool for `client` and `hybrid` pages that talk to your `/api/*` routes or any HTTP endpoint.

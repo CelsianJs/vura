@@ -170,8 +170,10 @@ describe('standalone dev automatic full-page reload', () => {
       'src/pages/streamed.ts': `export const page = { mode: 'server', streaming: true }; export default function Page() { return 'streamed'; }`,
       'src/pages/streamed-404.ts': `export const page = { mode: 'server', streaming: true }; export function loader(ctx) { throw ctx.notFound(); } export default function Page() { return 'unreachable'; }`,
       'src/pages/buffered-404.ts': `export const page = { mode: 'server' }; export function loader(ctx) { throw ctx.notFound(); } export default function Page() { return 'unreachable'; }`,
-      'src/pages/client.ts': `export const page = { mode: 'client' }; export default function Page() { return 'client'; }`,
+      'src/pages/client.ts': `export const page = { mode: 'client', lang: 'he', dir: 'rtl' }; export default function Page() { return 'client'; }`,
     });
+    // vura dev builds the client-page shell itself, not through the production renderer.
+    expect(await (await fetch(base + '/client')).text()).toContain('<html lang="he" dir="rtl">');
     for (const [path, status] of [['/', 200], ['/client', 200], ['/streamed', 200], ['/streamed-404', 404], ['/buffered-404', 404]] as const) {
       const response = await fetch(base + path);
       expect(response.status).toBe(status);

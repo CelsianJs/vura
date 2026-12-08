@@ -184,3 +184,13 @@ describe('S3: with build.splitting, a page preloads exactly the modules its bund
     expect(chunks).toBeGreaterThan(0);
   });
 });
+
+describe('S3: a page sets its document language and direction', () => {
+  it('a prerendered page writes its own lang and dir on <html>', () => {
+    expect(staticPage('loaders', 'prebuilt', 'index.html')).toContain('<html lang="ar" dir="rtl">');
+  });
+
+  it('a page that sets neither keeps lang="en" and writes no dir', () => {
+    expect(staticPage('index.html')).toContain('<html lang="en">');
+  });
+});

@@ -58,7 +58,7 @@ export const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 — Not Found<
 export type PageComponent = Component<Record<string, unknown>>;
 
 /** The `export const page` fields the runtime reads at request time. */
-export interface PageModuleConfig extends Partial<Pick<DocumentOptions, 'title' | 'meta' | 'styles' | 'scripts' | 'head'>> {
+export interface PageModuleConfig extends Partial<Pick<DocumentOptions, 'title' | 'meta' | 'styles' | 'scripts' | 'head' | 'lang' | 'dir'>> {
   streaming?: boolean;
   [key: string]: unknown;
 }
@@ -322,6 +322,8 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
       styles: pageConfig.styles ?? [],
       scripts: [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(page) ?? [])],
       head: pageConfig.head ?? '',
+      lang: pageConfig.lang,
+      dir: pageConfig.dir,
       bodyEnd: serializeLoaderPayload(byId),
     });
 
@@ -420,6 +422,8 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
         styles: pageConfig.styles ?? [],
         scripts: [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(p) ?? [])],
         head: pageConfig.head ?? '',
+        lang: pageConfig.lang,
+        dir: pageConfig.dir,
         bodyEnd: serializeLoaderPayload(byId),
       });
 

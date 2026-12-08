@@ -1,3 +1,4 @@
+<!-- description: Create a Vura app with npm create vura@latest, start the dev server, and see the files the scaffold gives you. Needs Node 20 or 22. -->
 # Rung 0 — Create: your first running app
 
 You need a working app.

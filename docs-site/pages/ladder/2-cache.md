@@ -1,3 +1,4 @@
+<!-- description: Render a Vura page on the server per request, then cache it with revalidate and tags so content stays fresh without a rebuild. -->
 # Rung 2 — Server + cache: fresh content without rebuilding
 
 You need fresh content without rebuilding.

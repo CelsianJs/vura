@@ -123,6 +123,11 @@ describe('S2: streaming composes with the rest of the page contract', () => {
     expect(html).toContain('id="__VURA_LOADER__"');
   }, 30_000);
 
+  it('opens the streamed document with the lang the page sets', async () => {
+    const html = await (await fetch(`${base()}/streamed-loader`)).text();
+    expect(html).toContain('<html lang="fr">');
+  }, 30_000);
+
   it('honours the page title from `export const page`', async () => {
     const res = await fetch(`${base()}/streamed`);
     const html = await res.text();

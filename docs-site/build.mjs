@@ -330,16 +330,42 @@ const LITTLE_FRIEND = `<script>
 // ---------------------------------------------------------------------------
 // <head> template
 // ---------------------------------------------------------------------------
+function escapeAttr(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+// A page's description is the `<!-- description: ... -->` comment on its first
+// line. Without one, the first paragraph stands in, cut at a word near 160
+// characters, so a new page never ships without a description.
+const DESCRIPTION_COMMENT = /^<!--\s*description:\s*([\s\S]*?)\s*-->[ \t]*\r?\n?/;
+function pageDescription(src) {
+  const comment = src.match(DESCRIPTION_COMMENT);
+  if (comment) return { description: comment[1].replace(/\s+/g, ' '), body: src.slice(comment[0].length) };
+  const paragraph = marked.lexer(src).find((token) => token.type === 'paragraph');
+  let text = paragraph ? marked.parseInline(paragraph.text).replace(/<[^>]*>/g, '') : '';
+  text = text
+    .replace(/&(amp|lt|gt|quot|#39);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e])
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (text.length > 160) text = `${text.slice(0, 157).replace(/\s+\S*$/, '')}...`;
+  return { description: text || null, body: src };
+}
+
 function headHtml(title, { description, canonical, robots, searchScript = '/search.js' } = {}) {
   const pageTitle = title ? `${title} - Vura` : 'Vura';
   const descTag = description
-    ? `\n  <meta name="description" content="${description}">`
+    ? `\n  <meta name="description" content="${escapeAttr(description)}">`
     : '';
   const robotsTag = robots
     ? `\n  <meta name="robots" content="${robots}">`
     : '';
   const canonicalTag = canonical
-    ? `\n  <link rel="canonical" href="${canonical}">`
+    ? `\n  <link rel="canonical" href="${escapeAttr(canonical)}">`
     : '';
   return `<head>
   <meta charset="UTF-8">
@@ -359,7 +385,7 @@ ${LITTLE_FRIEND}
 // ---------------------------------------------------------------------------
 // Page render via What's renderToString
 // ---------------------------------------------------------------------------
-function renderDocPage({ title, route, contentHtml, activeVersion, latestVersion, allVersions, routePrefix, searchScript }) {
+function renderDocPage({ title, route, contentHtml, description, activeVersion, latestVersion, allVersions, routePrefix, searchScript }) {
   const nav = renderToString(
     h('nav', {
       class: 'site-nav',
@@ -385,6 +411,7 @@ function renderDocPage({ title, route, contentHtml, activeVersion, latestVersion
   );
   const isArchived = activeVersion.status === 'archived';
   const head = headHtml(title, {
+    description,
     canonical: isArchived ? undefined : canonicalUrlFor(route),
     robots: isArchived ? 'noindex, follow' : undefined,
     searchScript,
@@ -508,7 +535,7 @@ function walkVersionPagesSync(dir, routeBase, ctx) {
       const slug = entry.name.replace(/\.md$/, '');
       const unprefixedRoute = slug === 'index' ? (routeBase || '/') : `${routeBase}/${slug}`;
       const outRoute = withPrefix(ctx.routePrefix, unprefixedRoute);
-      const src = readFileSync(join(dir, entry.name), 'utf8');
+      const { description, body: src } = pageDescription(readFileSync(join(dir, entry.name), 'utf8'));
       headingIds = new Map();
       const titleMatch = src.match(/^#\s+(.+)$/m);
       const title = titleMatch ? titleMatch[1].trim() : unprefixedRoute.split('/').pop() || 'Vura';
@@ -520,6 +547,7 @@ function walkVersionPagesSync(dir, routeBase, ctx) {
         title,
         route: unprefixedRoute,
         contentHtml,
+        description,
         activeVersion: ctx.activeVersion,
         latestVersion: ctx.latestVersion,
         allVersions: ctx.allVersions,
