@@ -1,18 +1,17 @@
 // The docs search step at the end of build.mjs.
 //
 // 1. Builds the records from the pages the build just wrote (records.mjs).
-// 2. Writes /search.js: the search box (../search.js) with its config inlined:
-//    the search key (production builds only have one), the host, the index and
-//    the title filter's entries.
-// 3. On a Vercel production build with VURA_DOCS_ADMIN_KEY, or when
-//    DOCS_SEARCH_SYNC=1 asks for it, syncs the index on Headband (sync.mjs).
-//    Every other build skips the sync with one line.
+// 2. Writes <prefix>/search-index.json (scoped to this version only) and
+//    <prefix>/search.js (../search.js with its version-scoped config inlined).
+// 3. On a Vercel production build for the latest unprefixed docs with
+//    VURA_DOCS_ADMIN_KEY, or when DOCS_SEARCH_SYNC=1 asks for it, syncs the
+//    index on Headband (sync.mjs). Archived versions never touch Headband.
 //
 // Nothing here fails the build. Records that do not look whole leave the live
 // index as it is, and a failed sync warns: the box then still searches the
 // index it had, and the title filter still works.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DOCS_SEARCH_DEFAULT_HOST, DOCS_SEARCH_INDEX } from './config.mjs';
@@ -61,16 +60,51 @@ export function renderSearchScript(config) {
   return src.replace(CONFIG_MARKER, () => json);
 }
 
+function prefixGroups(groups, routePrefix) {
+  if (!routePrefix) return groups;
+  const cleanPrefix = routePrefix.replace(/\/+$/, '');
+  return groups.map((group) => ({
+    label: group.label,
+    items: group.items.map(([route, label]) => [
+      route === '/' ? `${cleanPrefix}/` : `${cleanPrefix}${route}`,
+      label,
+    ]),
+  }));
+}
+
 /**
- * @param {{ staticDir: string, groups: { label: string, items: [string, string][] }[],
- *           env?: Record<string, string | undefined>, fetch?: typeof fetch,
- *           log?: (msg: string) => void, warn?: (msg: string) => void }} opts
+ * @param {{
+ *   staticDir: string,
+ *   groups: { label: string, items: [string, string][] }[],
+ *   routePrefix?: string,
+ *   versionId?: string,
+ *   versionExact?: string,
+ *   syncHeadband?: boolean,
+ *   useHeadbandKey?: boolean,
+ *   env?: Record<string, string | undefined>,
+ *   fetch?: typeof fetch,
+ *   log?: (msg: string) => void,
+ *   warn?: (msg: string) => void,
+ * }} opts
  */
 export async function runDocsSearch(opts) {
   const env = opts.env ?? process.env;
   const log = opts.log ?? ((m) => console.log(`[docs-search] ${m}`));
   const warn = opts.warn ?? ((m) => console.warn(`[docs-search] warning: ${m}`));
-  const pages = docsPagesFromNav(opts.groups);
+  const routePrefix = (opts.routePrefix ?? '').replace(/\/+$/, '');
+  const versionId = opts.versionId ?? '';
+  const isDefaultLatest = routePrefix === '';
+  const allowSync = opts.syncHeadband ?? isDefaultLatest;
+  const allowKey = opts.useHeadbandKey ?? isDefaultLatest;
+  const outSubdir = routePrefix ? routePrefix.replace(/^\//, '') : '';
+  const scriptRel = outSubdir ? `${outSubdir}/search.js` : 'search.js';
+  const indexRel = outSubdir ? `${outSubdir}/search-index.json` : 'search-index.json';
+  const indexUrl = `/${indexRel}`;
+  const indexUid = isDefaultLatest
+    ? DOCS_SEARCH_INDEX
+    : `${DOCS_SEARCH_INDEX}-v${(versionId || outSubdir).replace(/[^A-Za-z0-9_-]/g, '_')}`;
+
+  const pages = docsPagesFromNav(prefixGroups(opts.groups, routePrefix));
 
   let records = [];
   let problem = null;
@@ -83,33 +117,55 @@ export async function runDocsSearch(opts) {
     problem = err instanceof Error ? err.message : String(err);
   }
   const withBody = records.filter((r) => r.body.length > 0).length;
-  log(`${records.length} records from ${pages.length} pages, ${withBody} with body text`);
+  const scopeLabel = routePrefix ? ` (${routePrefix})` : '';
+  log(`${records.length} records from ${pages.length} pages${scopeLabel}, ${withBody} with body text`);
 
   // The title filter: every record's title when the records are whole, else the sidebar.
   const titles = problem
     ? pages.map((p) => ({ p: p.id, a: '', t: p.title, s: p.group }))
     : titleEntries(records);
-  const key = searchKey(env);
+  const key = allowKey ? searchKey(env) : '';
+
+  const indexDest = join(opts.staticDir, indexRel);
+  mkdirSync(dirname(indexDest), { recursive: true });
   writeFileSync(
-    join(opts.staticDir, 'search.js'),
+    indexDest,
+    JSON.stringify({
+      version: versionId || 'latest',
+      exact: opts.versionExact || undefined,
+      prefix: routePrefix || '/',
+      records: problem ? [] : records,
+    })
+  );
+
+  const scriptDest = join(opts.staticDir, scriptRel);
+  writeFileSync(
+    scriptDest,
     renderSearchScript({
       key,
       host: env.VURA_DOCS_SEARCH_URL?.trim() || DOCS_SEARCH_DEFAULT_HOST,
-      index: DOCS_SEARCH_INDEX,
+      index: indexUid,
+      indexUrl,
+      ...(versionId ? { version: versionId } : {}),
       titles,
     })
   );
-  log(`search.js written: ${titles.length} title entries, ${key ? 'searches Headband' : 'title filter only (no search key)'}`);
+  log(`${scriptRel} written: ${titles.length} title entries, ${key ? 'searches Headband' : `local index (${indexUrl}) + title filter`}`);
+
+  if (!allowSync) {
+    if (problem) warn(`the built docs${scopeLabel} do not look whole: ${problem}`);
+    return { records, problem, synced: false, scriptRel, indexRel };
+  }
 
   const plan = syncPlan(env);
   if (!plan.run) {
     if (problem) warn(`the built docs do not look whole: ${problem}`);
     log(`sync skipped: ${plan.reason}`);
-    return { records, problem, synced: false };
+    return { records, problem, synced: false, scriptRel, indexRel };
   }
   if (problem) {
     warn(`the docs search index was not updated: the built docs do not look whole, so the index is left as it is: ${problem}`);
-    return { records, problem, synced: false };
+    return { records, problem, synced: false, scriptRel, indexRel };
   }
 
   const version = buildVersion();
@@ -134,13 +190,13 @@ export async function runDocsSearch(opts) {
     ]);
     if (result.skipped) {
       log(`index ${DOCS_SEARCH_INDEX} left as it is: ${result.skipped}`);
-      return { records, problem, synced: false };
+      return { records, problem, synced: false, scriptRel, indexRel };
     }
     log(`index ${DOCS_SEARCH_INDEX} at version ${version}: ${result.written} written, ${result.deleted} stale removed`);
-    return { records, problem, synced: true };
+    return { records, problem, synced: true, scriptRel, indexRel };
   } catch (err) {
     warn(`the docs search index was not updated: ${err instanceof Error ? err.message : String(err)}`);
-    return { records, problem, synced: false };
+    return { records, problem, synced: false, scriptRel, indexRel };
   } finally {
     clearTimeout(timer);
   }

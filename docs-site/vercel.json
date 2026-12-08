@@ -73,6 +73,66 @@
       "source": "/docs/:path*/",
       "destination": "/reference/:path*",
       "permanent": false
+    },
+    {
+      "source": "/v/latest",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/v/latest/",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/v/latest/:path*",
+      "destination": "/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/v/latest/:path*/",
+      "destination": "/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.10.0",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.10.0/",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.10.0/:path*",
+      "destination": "/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.10.0/:path*/",
+      "destination": "/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.9.0",
+      "destination": "/v/0.9/",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.9.0/",
+      "destination": "/v/0.9/",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.9.0/:path*",
+      "destination": "/v/0.9/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.9.0/:path*/",
+      "destination": "/v/0.9/:path*",
+      "permanent": false
     }
   ]
 }
