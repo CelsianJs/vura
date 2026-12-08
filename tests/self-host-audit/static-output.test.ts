@@ -136,3 +136,13 @@ describe('S2: the build ships only the bundles it emitted', () => {
     expect(orphans, `orphaned bundles left in dist: ${orphans.join(', ')}`).toEqual([]);
   });
 });
+
+describe('S3: a page sets its document language and direction', () => {
+  it('a prerendered page writes its own lang and dir on <html>', () => {
+    expect(staticPage('loaders', 'prebuilt', 'index.html')).toContain('<html lang="ar" dir="rtl">');
+  });
+
+  it('a page that sets neither keeps lang="en" and writes no dir', () => {
+    expect(staticPage('index.html')).toContain('<html lang="en">');
+  });
+});

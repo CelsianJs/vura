@@ -687,6 +687,8 @@ export function thenPlugin(options: ThenPluginOptions = {}): Plugin {
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(matched.page)],
               head: pageConfig.head ?? '',
+              lang: pageConfig.lang,
+              dir: pageConfig.dir,
             });
             res.statusCode = 200;
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
