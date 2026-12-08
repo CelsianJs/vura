@@ -2,7 +2,7 @@
 
 > Vura is a full-stack TypeScript framework: file-routed What Framework pages that render at build time, per request, in the browser or both, file-based API routes on Celsian, server actions and background tasks. `vura build` turns a project into one Node server, or into output for Cloudflare Workers, AWS Lambda or the Vura Platform.
 
-Current release: Vura v0.10.0 (minor line 0.10, released 2026-12-08). Start a project with `npm create vura@latest my-app`. It writes an AGENTS.md with the project's commands, layout and rules. Pages live in `src/pages/` and set `export const page = { mode }` (static, server, client or hybrid), API routes live in `src/api/`, and server actions in `src/actions/`. In a production build every page, layout, API route and action file is its own bundle, so module-level state is not shared between them. The links below are the Markdown sources of the docs at https://vura.io.
+Current release: Vura v0.11.0 (minor line 0.11, released 2026-12-08). Start a project with `npm create vura@latest my-app`. It writes an AGENTS.md with the project's commands, layout and rules. Pages live in `src/pages/` and set `export const page = { mode }` (static, server, client or hybrid), API routes live in `src/api/`, and server actions in `src/actions/`. In a production build every page, layout, API route and action file is its own bundle, so module-level state is not shared between them. The links below are the Markdown sources of the docs at https://vura.io.
 
 ## Build an app
 
@@ -47,6 +47,7 @@ Current release: Vura v0.10.0 (minor line 0.10, released 2026-12-08). Start a pr
 
 ## Versions
 
-- [Full latest documentation (v0.10.0)](https://vura.io/llms-full.txt): complete concatenated Markdown for every v0.10.0 docs page
-- [v0.10 (Latest, v0.10.0)](https://vura.io/v/0.10/llms.txt): version-prefixed Markdown index for latest v0.10.0 (released 2026-12-08)
+- [Full latest documentation (v0.11.0)](https://vura.io/llms-full.txt): complete concatenated Markdown for every v0.11.0 docs page
+- [v0.11 (Latest, v0.11.0)](https://vura.io/v/0.11/llms.txt): version-prefixed Markdown index for latest v0.11.0 (released 2026-12-08)
+- [v0.10 (Archived, v0.10.0)](https://vura.io/v/0.10/llms.txt): archived Markdown index for v0.10.0 (released 2026-12-08)
 - [v0.9 (Archived, v0.9.0)](https://vura.io/v/0.9/llms.txt): archived Markdown index for v0.9.0 (released 2026-10-13)

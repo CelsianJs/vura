@@ -378,7 +378,13 @@ describe('A1.4 success metric', () => {
     //   precompress.ts (+7) for atomic sibling temp-file rename, and
     //   enqueue.ts (+1) / runtime/tasks.ts for VURA_TASK_SECRET fallback.
     //   Measured: 12834. Ceiling 12845 (11 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12845);
+    // Vura 0.11.0 compatibility with @celsian/core 0.8.0 and what-framework 0.16.0 (2026-12-08):
+    //   auth.ts (+8) for header proxy Reflect.set target compatibility with Reply.header,
+    //   runtime/api-app.ts (+26) for 400 validation and MALFORMED_URI cross-target parity,
+    //   runtime/cache.ts (+2) for what-framework 0.16.0 revalidate return/handler types,
+    //   cookie-header.ts (+1) for RFC 6265 first-wins cookie parsing.
+    //   Measured: 12871. Ceiling 12885 (14 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12885);
 
   });
 });

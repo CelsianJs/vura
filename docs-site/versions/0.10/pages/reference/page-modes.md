@@ -1,0 +1,224 @@
+# Page modes
+
+Pages live in `src/pages/`. The `mode` field of the `page` export controls when rendering happens, what the browser receives, and how Vura's build splits the work.
+
+```ts
+export const page = { mode: 'static' };
+```
+
+If no `page` export is present, `mode` defaults to `'static'` (or whatever `pages.defaultMode` is set to in `vura.config.ts`).
+
+---
+
+## `static`
+
+Rendered at build time to a plain HTML file. No JavaScript is shipped to the browser unless the page imports it explicitly.
+
+**When `vura build` runs:**
+```
+dist/static/about/index.html    ← self-contained HTML
+```
+No `_then/` script bundle. The file can be served by any static host with no Node process.
+
+**Hydration:** none. The browser receives HTML and CSS only.
+
+**When to use:** marketing pages, documentation, pricing tables, blog posts from a CMS snapshot — any page whose content does not change between deploys.
+
+```ts
+export const page = { mode: 'static' };
+
+export default function About() {
+  return <main><h1>About us</h1></main>;
+}
+```
+
+---
+
+## `server`
+
+Rendered on each request by the Node server (or equivalent). Fresh data on every request.
+
+**When `vura build` runs:**
+```
+dist/server/entry.js    ← the unified server handles this route at request time
+```
+No prerendered HTML file for server-mode pages. The server calls What Framework's `createRequestHandler` to render on demand.
+
+**With `revalidate`:** when a `revalidate` value (seconds) is set on the `page` config, what-isr caches the response and stale-while-revalidate serves it. This is ISR.
+
+```ts
+export const page = {
+  mode: 'server',
+  revalidate: 60,          // seconds; omit for pure server-mode (no cache)
+  tags: ['posts'],         // array of cache tags; revalidateTag('posts') purges
+};
+
+export async function getServerData({ params, url, query }) {
+  const data = await fetchSomething(params.id);
+  return { data };
+}
+
+export default function Post({ data }) {
+  return <article>{data.title}</article>;
+}
+```
+
+**`getServerData` contract:** exported async function called before rendering on each request (or on cache miss for ISR). Receives `{ params, url, query }`. Its return value is spread as props into the page component. Absent on static/client pages — they have no server context.
+
+**`revalidate` and `tags`:**
+- `revalidate: 60` — cache the rendered HTML for 60 seconds, then revalidate in the background (stale-while-revalidate)
+- `tags: ['posts', 'featured']` — tag this entry so `revalidateTag('posts')` or `revalidateTag('featured')` purges it on demand. Tags may be an array of strings or a comma-separated string; both are normalized to an array at runtime.
+- Combined: `revalidate` controls the background revalidation interval; `tags` enable on-demand purge at any time.
+
+**Without `revalidate`:** the page renders fresh on every request. `Cache-Control: private, no-store` is set by What Framework's request handler — Vura does not override it.
+
+### Request-specific data and cache variants
+
+Prefer `mode: 'server'` without `revalidate` for authenticated or personalized
+pages. With `revalidate`, public output can be cached. Reading `ctx.request`
+in any page or layout loader makes that render private and prevents an ISR write,
+even when every header it reads appears in `vary`. Repeated requests rerun the loader.
+
+When an origin-cached page intentionally varies by a request header or cookie,
+declare every source that affects its output:
+
+```ts
+export const page = {
+  mode: 'server',
+  revalidate: 60,
+  vary: ['cookie:session', 'accept-language'],
+};
+```
+
+`vary` accepts a string or an array of strings. Cookie sources use
+`cookie:<name>`; header sources use the header name or `header:<name>`. For cacheable renders,
+these declarations separate origin entries. Varied responses send `Cache-Control: private,
+no-store` with `Vary`, so a shared CDN must not store them. Ordinary query
+parameters participate in the cache key, including the order of repeated values.
+Tracking parameters (`utm_*`, `fbclid`, `gclid`, `_`, `mc_cid`, `mc_eid`) are
+excluded: do not make cached output or identity depend on them. `query:<name>`
+is not a supported `vary` source. An omitted, null or empty-array declaration
+means no variants. Other unsupported declaration shapes or source kinds bypass
+caching rather than silently sharing a render. This policy
+does not authenticate a caller: loaders must still verify access to protected
+data before returning it.
+
+On upgrade, clear or isolate any persistent ISR entries created before this
+policy was preserved. Previously shared entries cannot be reconstructed into
+their original user-specific variants.
+
+**Hydration:** none. Server-rendered HTML arrives complete. If you need client-side interactivity on a server-rendered page, use `hybrid` instead.
+
+**When to use:** pages that need data from a database or API, pages with per-user content, any page where content changes between deploys.
+
+**Streaming:** add `streaming: true` and the page sends its `<head>` and
+everything above the first `<Suspense>` boundary before the body has finished
+rendering. Worth it when a page waits on something slow and the shell is cheap.
+It cannot be combined with `revalidate`: a streamed response skips the ISR cache.
+See [Streaming](/reference/streaming).
+
+---
+
+## `client`
+
+A client-only shell. The server emits a minimal HTML page with an `#app` div; the page component is bundled for the browser and mounts client-side.
+
+**When `vura build` runs:**
+```
+dist/static/dashboard/index.html        ← shell HTML with #app and <script>
+dist/static/_then/pages/dashboard.js    ← bundled client entry
+```
+
+The HTML file contains `<div id="app">Loading...</div>` until the browser boots the component and calls `mount()`. The generated client entry (from `generateClientPageEntry`) does this automatically — no manual mount call needed.
+
+**Hydration:** client mounts fresh (no prerendered content to attach to).
+
+**When to use:** fully interactive dashboards, authenticated pages, canvas/WebGL apps, anything that cannot be server-rendered. Every route under this page loads the framework JS.
+
+```ts
+export const page = { mode: 'client' };
+
+export default function Dashboard() {
+  // useState, useEffect, event handlers all work here
+  return <main>...</main>;
+}
+```
+
+---
+
+## `hybrid`
+
+Prerendered at build time _and_ hydrated in the browser. The server emits a fully-rendered HTML file; the browser then attaches the component to that DOM and makes it interactive.
+
+**When `vura build` runs:**
+```
+dist/static/landing/index.html          ← prerendered HTML (same content as static)
+dist/static/_then/pages/landing.js      ← hydration entry
+```
+
+The generated client entry calls `hydrate()` instead of `mount()`, attaching to the existing DOM without discarding it.
+
+In production, hybrid pages are served by the unified server's static layer: the prerendered HTML and the hydration bundle both live under `dist/static/`, and the server returns them like any other static file (this is verified end-to-end by the self-host audit, assertion A12). The HTML is re-generated on each build, not on each request — for per-request rendering, use `server` mode.
+
+**Known limitation — dynamic params:** a hybrid page whose route contains dynamic params (`:param` or `*rest`) has no per-request SSR — only the literal pattern path is prerendered, so param-bearing requests have nothing to serve. If such a page is present, `vura build` emits:
+
+```
+[vura] hybrid pages with dynamic params are not SSR'd at runtime — only the literal prerendered path is served (use mode: 'server' for per-request rendering): src/pages/post.tsx
+```
+
+Concrete-path hybrid pages (e.g. `/landing`) do not warn — they work end-to-end.
+
+**When to use:** pages that benefit from both prerendered HTML (SEO, initial paint) and client-side interactivity (animations, reactive state). Good for landing pages with interactive sections.
+
+---
+
+## Choosing a mode
+
+| Need | Mode |
+|---|---|
+| No JavaScript, pure content | `static` |
+| Data from a database or API at request time | `server` |
+| ISR (stale content is fine, purge on mutation) | `server` + `revalidate` + `tags` |
+| Fast first byte while waiting on slow data | `server` + `streaming` |
+| Fully interactive, authenticated | `client` |
+| Prerendered for SEO + client-side interactivity | `hybrid` |
+
+## Who serves what in production
+
+The unified Node server (`dist/server/entry.js`) dispatches application HTTP requests through these layers in order. The table shows caching for paths outside the middleware matcher. A matched path sends `private, no-store` across all four layers, including assets and redirects.
+
+| Order | Layer | Serves | Cache-Control |
+|---|---|---|---|
+| 1 | `dist/public/` | user assets copied from `public/` | `public, max-age=31536000, immutable` |
+| 2 | API routes | `/api/*` and `/__vura/*` (Celsian app) | per-route |
+| 3 | `dist/static/` | prerendered pages + `_then/` bundles (with `index.html` fallback) | `public, max-age=0, must-revalidate` |
+| 4 | SSR pages handler | `server`-mode pages, rendered per request | `private, no-store`, or ISR headers with `revalidate` |
+
+Per mode, that means:
+
+| Mode | Served in production by | Rendered |
+|---|---|---|
+| `static` | static layer (3) — `dist/static/<path>/index.html` | at build time |
+| `client` | static layer (3) — shell HTML + `_then/pages/*.js` bundle | in the browser (`mount()`) |
+| `hybrid` | static layer (3) — prerendered HTML + `_then/pages/*.js` bundle | at build time, hydrated in the browser (`hydrate()`) |
+| `server` | SSR pages handler (4) | per request (eligible public renders can use ISR with `revalidate`) |
+
+This dispatch order is locked in by the self-host audit (`tests/self-host-audit/`, assertions A10–A12): one booted entry serves a static `/`, a client shell + bundle, and a prerendered hybrid page, alongside the API/ISR/WebSocket/task assertions A0–A9.
+
+## Build output summary (v0.4)
+
+```
+dist/
+  static/           ← static, client, and hybrid pages
+    about/index.html
+    dashboard/index.html   (client — shell only)
+    landing/index.html     (hybrid — prerendered + hydration bundle)
+    _then/pages/
+      dashboard.js          (client bundle)
+      landing.js            (hybrid hydration bundle)
+  server/
+    entry.js         ← unified server handles server-mode pages at request time
+  manifest.json
+  Dockerfile         ← emitted only when hot routes are present
+  fly.toml           ← emitted only when hot routes are present
+```

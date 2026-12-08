@@ -5,8 +5,9 @@
  * CSRF check all read cookies through it, so they agree on every header
  * shape. It matches `@celsian/core`'s `parseCookies` (held to it by
  * `test/signed-cookie.test.ts`), so a Vura page and a Celsian route agree too:
- * the last of two same-named cookies wins, a malformed percent-escape keeps
- * the raw value, and a pair with no `=` or an empty name is skipped.
+ * the first of two same-named cookies wins (RFC 6265), a malformed
+ * percent-escape keeps the raw value, and a pair with no `=` or an empty name
+ * is skipped.
  */
 
 /** Keys a cookie jar must never carry onto an object. */
@@ -21,7 +22,7 @@ export function parseCookieHeader(header: string | null | undefined): Record<str
     if (idx === -1) continue;
     const key = pair.slice(0, idx).trim();
     const value = pair.slice(idx + 1).trim();
-    if (!key || BLOCKED_COOKIE_KEYS.has(key)) continue;
+    if (!key || BLOCKED_COOKIE_KEYS.has(key) || key in cookies) continue;
     try {
       cookies[key] = decodeURIComponent(value);
     } catch {

@@ -94,23 +94,43 @@
       "permanent": false
     },
     {
-      "source": "/v/0.10.0",
+      "source": "/v/0.11.0",
       "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.11.0/",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.11.0/:path*",
+      "destination": "/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.11.0/:path*/",
+      "destination": "/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.10.0",
+      "destination": "/v/0.10/",
       "permanent": false
     },
     {
       "source": "/v/0.10.0/",
-      "destination": "/",
+      "destination": "/v/0.10/",
       "permanent": false
     },
     {
       "source": "/v/0.10.0/:path*",
-      "destination": "/:path*",
+      "destination": "/v/0.10/:path*",
       "permanent": false
     },
     {
       "source": "/v/0.10.0/:path*/",
-      "destination": "/:path*",
+      "destination": "/v/0.10/:path*",
       "permanent": false
     },
     {

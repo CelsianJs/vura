@@ -69,7 +69,7 @@ export async function revalidatePath(path: string, options?: Record<string, unkn
   if (!hasBoundCache()) {
     console.warn('[vura] revalidatePath/Tag called before createVuraCache() — no cache is bound; this is a no-op');
   }
-  return _whatRevalidatePath(path, options);
+  await _whatRevalidatePath(path, options);
 }
 
 /**
@@ -83,7 +83,7 @@ export async function revalidateTag(tag: string, options?: Record<string, unknow
   if (!hasBoundCache()) {
     console.warn('[vura] revalidatePath/Tag called before createVuraCache() — no cache is bound; this is a no-op');
   }
-  return _whatRevalidateTag(tag, options);
+  await _whatRevalidateTag(tag, options);
 }
 
 // ---------------------------------------------------------------------------
@@ -175,8 +175,10 @@ export function createVuraCache(config: VuraCacheConfig) {
     console.warn('[vura] a cache was already bound to revalidatePath/revalidateTag; the previous one no longer receives invalidations');
   }
   setRevalidationHandler({
-    revalidatePath: engine.revalidatePath,
-    revalidateTag: engine.revalidateTag,
+    revalidatePath: (path, options) =>
+      engine.revalidatePath(path, options as Parameters<typeof engine.revalidatePath>[1]),
+    revalidateTag: (tag, options) =>
+      engine.revalidateTag(tag, options as Parameters<typeof engine.revalidateTag>[1]),
   });
 
   // --- webhook ---

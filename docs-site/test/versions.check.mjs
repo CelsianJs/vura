@@ -128,8 +128,8 @@ test('archived /v/0.9 pages emit noindex, follow and sticky outdated-version ban
 
 test('accessible version switcher renders in nav and preserves route slugs across versions', () => {
   const latestCli = readFileSync(join(vercelOut, 'reference/cli/index.html'), 'utf8');
-  assert.match(latestCli, /<details class="version-switcher" data-current-version="0\.10"/);
-  assert.match(latestCli, /v0\.10 \(Latest\)/);
+  assert.match(latestCli, new RegExp(`<details class="version-switcher" data-current-version="${versions.latest.replace('.', '\\.')}"`));
+  assert.ok(latestCli.includes(`v${versions.latest} (Latest)`), `expected v${versions.latest} (Latest) in switcher`);
   assert.match(latestCli, /href="\/v\/0\.9\/reference\/cli"/);
   assert.doesNotMatch(latestCli, /<span class="logo-badge">/);
 
