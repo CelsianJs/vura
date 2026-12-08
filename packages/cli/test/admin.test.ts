@@ -341,7 +341,7 @@ describe('vura admin routes, one request each', () => {
       'content-type': 'application/json',
       'cache-control': 'no-store',
       'access-control-allow-methods': 'GET, POST, OPTIONS',
-      'access-control-allow-headers': 'Content-Type, X-Then-Admin-Token',
+      'access-control-allow-headers': 'Content-Type, X-Vura-Admin-Token, X-Then-Admin-Token',
     };
     const same = await send('OPTIONS', '/__admin/api/env', { token: false });
     expect(same.status).toBe(204);

@@ -56,8 +56,8 @@ describe('generateServerEntry — thin wiring file structure', () => {
     const entry = generateServerEntry(manifest, '/project');
     expect(entry).toContain('await startVuraServer({');
     expect(entry).toContain('apiRoutes: [');
-    expect(entry).toContain("urlPattern: '/api/hello'");
-    expect(entry).toContain("urlPattern: '/api/users'");
+    expect(entry).toContain('urlPattern: "/api/hello"');
+    expect(entry).toContain('urlPattern: "/api/users"');
   });
 
   it('includes port from PORT env var', () => {
@@ -141,7 +141,7 @@ describe('generateServerEntry — pages and layouts wiring', () => {
     const entry = generateServerEntry(manifest, '/project');
     expect(entry).toContain('pages: [');
     expect(entry).toContain('layoutModules:');
-    expect(entry).toContain("urlPattern: '/'");
+    expect(entry).toContain('urlPattern: "/"');
   });
 });
 

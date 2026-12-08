@@ -97,7 +97,7 @@ describe('server entry with page routes', () => {
 
     // Thin entry: pages passed to startVuraServer, not inline code
     expect(entry).toContain('pages: [');
-    expect(entry).toContain("urlPattern: '/dashboard'");
+    expect(entry).toContain('urlPattern: "/dashboard"');
     expect(entry).toContain("import { startVuraServer } from '@celsian/vura-core'");
     // NOT inline renderers — those live in @celsian/vura-core runtime
     expect(entry).not.toContain('function renderToString');
@@ -128,7 +128,7 @@ describe('server entry with page routes', () => {
 
     // Thin entry imports the page module and passes it as `module`
     expect(entry).toMatch(/import \* as page_blog from/);
-    expect(entry).toContain("urlPattern: '/blog'");
+    expect(entry).toContain('urlPattern: "/blog"');
     expect(entry).toContain('module: page_blog');
   });
 

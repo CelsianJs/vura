@@ -57,7 +57,7 @@ export async function POST(req: { body: unknown; parsedBody: unknown }) {
       expect(
         JSON.parse(readFileSync(join(outDir, 'cloudflare', 'package.json'), 'utf-8')),
       ).toEqual({ type: 'module' });
-      expect(readFileSync(entryPath, 'utf-8')).toContain("from './routes/src_api_echo.js'");
+      expect(readFileSync(entryPath, 'utf-8')).toContain('from "./routes/src_api_echo.js"');
       const bundledRoute = readFileSync(bundledRoutePath, 'utf-8');
       expect(bundledRoute).not.toContain('req: {');
       expect(bundledRoute).not.toContain("from '@celsian/vura-core'");

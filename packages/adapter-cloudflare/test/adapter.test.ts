@@ -172,7 +172,7 @@ describe('generateWorkerEntry', () => {
       const filePath = 'src/api/v1.0/[id]/[...rest].ts';
       const route = makeRoute({ filePath, urlPattern: fileToUrlPattern('v1.0/[id]/[...rest].ts', '/api') });
       const entry = generateWorkerEntry([route], root, root);
-      const modulePath = entry.match(/from '\.\/routes\/([^']+)'/)![1];
+      const modulePath = entry.match(/from "\.\/routes\/([^"]+)"/)![1];
       writeFileSync(join(root, 'routes', modulePath), 'export function GET(req) { return req.params; }');
       const entryPath = join(root, 'entry.js');
       writeFileSync(entryPath, entry);
@@ -206,10 +206,10 @@ console.log(JSON.stringify(results));`);
     // Self-contained — no @celsian/core dependency
     expect(entry).not.toContain('@celsian/core');
     // Route table with patterns
-    expect(entry).toContain("pattern: '/api/hello'");
-    expect(entry).toContain("pattern: '/api/users'");
-    expect(entry).toContain("'GET'");
-    expect(entry).toContain("'POST'");
+    expect(entry).toContain('pattern: "/api/hello"');
+    expect(entry).toContain('pattern: "/api/users"');
+    expect(entry).toContain('"GET"');
+    expect(entry).toContain('"POST"');
     // Inline route matching and body parsing
     expect(entry).toContain('function matchRoute');
     expect(entry).toContain('function parseBody');
@@ -239,7 +239,7 @@ console.log(JSON.stringify(results));`);
     const entry = generateWorkerEntry(routes, '/project', '/project/dist/cloudflare');
 
     expect(entry).toContain('import * as route_api_hello');
-    expect(entry).toContain("from './routes/src_api_hello.js'");
+    expect(entry).toContain('from "./routes/src_api_hello.js"');
   });
 
   it('exposes both body and parsedBody to generated route handlers', () => {
@@ -271,7 +271,7 @@ console.log(JSON.stringify(results));`);
         tempRoot,
         workerDir,
       );
-      expect(entry).toContain("from './routes/src_api_echo.js'");
+      expect(entry).toContain('from "./routes/src_api_echo.js"');
       expect(entry).not.toMatch(/from ['\"].*\.tsx?['\"]/);
       const entryPath = join(workerDir, 'entry.mjs');
       writeFileSync(entryPath, entry);
