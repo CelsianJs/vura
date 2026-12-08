@@ -304,6 +304,14 @@ nav.site-nav {
   color: var(--accent);
 }
 
+/* A long run of inline code in prose, such as `waitForTask`/`sleep`/…, has no
+   break opportunity and widened /ladder/5-tasks/ to 410px at 390px. Tables
+   keep their own horizontal scroll, so this applies to prose only. */
+.content p > code,
+.content li > code {
+  overflow-wrap: anywhere;
+}
+
 .content pre code {
   color: var(--text);
   background: none;

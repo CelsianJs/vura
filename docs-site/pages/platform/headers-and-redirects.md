@@ -1,4 +1,4 @@
-<!-- description: Set response headers, redirects and a custom 404 page for sites served from the Vura edge, configured in vura.json. -->
+<!-- description: Set response headers and redirects in vura.json, and serve your own 404 page, for sites served from the Vura edge. -->
 # Headers, redirects and 404 pages
 
 Vura serves the static files of static sites, Vite apps and the prerendered pages of Vura apps from its edge. You can set response headers, add redirects and use your own 404 page. Headers and redirects go in `vura.json`, in your project's root directory.

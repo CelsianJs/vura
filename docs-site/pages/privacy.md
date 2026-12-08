@@ -1,4 +1,4 @@
-<!-- description: How ZVN DEV collects, uses and shares information about Vura customers who use the dashboard, API, hosting and CLI. -->
+<!-- description: How ZVN DEV collects, uses and shares information when you use Vura: the dashboard, API, hosting, CLI and analytics on vura.io. -->
 # Privacy Policy
 
 **Version 1.2.0** · Effective date: October 6, 2026
