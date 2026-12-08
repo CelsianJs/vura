@@ -1,6 +1,6 @@
 {
   "name": "@celsian/vura-core",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -46,14 +46,14 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@celsian/core": "^0.7.0",
-    "@celsian/jwt": "^0.7.0",
-    "@celsian/vura-compiler": "workspace:0.10.0",
-    "@celsian/vura-contract": "workspace:0.10.0",
+    "@celsian/core": "^0.8.0",
+    "@celsian/jwt": "^0.8.0",
+    "@celsian/vura-compiler": "workspace:0.11.0",
+    "@celsian/vura-contract": "workspace:0.11.0",
     "@noble/hashes": "^2.4.0",
     "esbuild": "^0.28.2",
-    "what-framework": "^0.15.0",
-    "what-isr": "^0.15.0"
+    "what-framework": "^0.16.0",
+    "what-isr": "^0.16.0"
   },
   "publishConfig": {
     "access": "public"

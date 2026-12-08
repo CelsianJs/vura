@@ -570,7 +570,7 @@ export default function DashboardPage() {
   // loading, error, and data are reactive getters, so there's no manual
   // lifecycle + fetch + signal wiring to maintain. See the data-fetching docs
   // for useQuery / useSWR / createResource and when to reach for each.
-  const hello = useFetch('/api/hello');
+  const hello = useFetch<{ message: string }>('/api/hello');
 
   return (
     <div class="dashboard">

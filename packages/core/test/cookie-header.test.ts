@@ -19,8 +19,8 @@ describe('parseCookieHeader', () => {
     expect({ ...parseCookieHeader('a=%ZZ; b=%20x%3D') }).toEqual({ a: '%ZZ', b: ' x=' });
   });
 
-  it('trims, lets the last duplicate win, and skips pairs with no name or no =', () => {
-    expect({ ...parseCookieHeader(' a = 1 ; a=2; =x; flag; b=') }).toEqual({ a: '2', b: '' });
+  it('trims, lets the first duplicate win (RFC 6265), and skips pairs with no name or no =', () => {
+    expect({ ...parseCookieHeader(' a = 1 ; a=2; =x; flag; b=') }).toEqual({ a: '1', b: '' });
   });
 });
 

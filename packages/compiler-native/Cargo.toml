@@ -1,6 +1,6 @@
 [package]
 name = "vura-compiler-native"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 description = "Native Rust compiler for Vura: route scanning, JSX import prepending, and file watching"
 license = "MIT"

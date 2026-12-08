@@ -17,11 +17,11 @@ importers:
   .:
     dependencies:
       what-core:
-        specifier: ^0.15.0
-        version: 0.15.1
+        specifier: ^0.16.0
+        version: 0.16.0
       what-framework:
-        specifier: ^0.15.0
-        version: 0.15.1(what-compiler@0.15.1)
+        specifier: ^0.16.0
+        version: 0.16.0(what-compiler@0.16.0)
     devDependencies:
       '@types/node':
         specifier: 26.4.0
@@ -45,8 +45,8 @@ importers:
         specifier: ^4.1.12
         version: 4.1.12(@types/node@26.4.0)(happy-dom@21.0.4)(vite@8.4.1(@types/node@26.4.0)(esbuild@0.28.2))
       what-compiler:
-        specifier: ^0.15.0
-        version: 0.15.1(@babel/core@7.29.7)(what-core@0.15.1)(what-framework@0.15.1)
+        specifier: ^0.16.0
+        version: 0.16.0(@babel/core@7.29.7)(what-core@0.16.0)(what-framework@0.16.0)
       wrangler:
         specifier: ^4.127.1
         version: 4.171.0(@types/node@26.4.0)(vitest@4.1.12(@types/node@26.4.0)(happy-dom@21.0.4)(vite@8.4.1(@types/node@26.4.0)(esbuild@0.28.2)))
@@ -74,8 +74,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
       what-framework:
-        specifier: ^0.15.0
-        version: 0.15.1(what-compiler@0.15.1)
+        specifier: ^0.16.0
+        version: 0.16.0(what-compiler@0.16.0)
 
   examples/hot-server: {}
 
@@ -88,15 +88,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/core
       what-framework:
-        specifier: ^0.15.0
-        version: 0.15.1(what-compiler@0.15.1)
+        specifier: ^0.16.0
+        version: 0.16.0(what-compiler@0.16.0)
 
   examples/stress-test: {}
 
   packages/adapter-cloudflare:
     dependencies:
       '@celsian/vura-core':
-        specifier: workspace:0.10.0
+        specifier: workspace:0.11.0
         version: link:../core
       esbuild:
         specifier: ^0.28.2
@@ -105,7 +105,7 @@ importers:
   packages/adapter-lambda:
     dependencies:
       '@celsian/vura-core':
-        specifier: workspace:0.10.0
+        specifier: workspace:0.11.0
         version: link:../core
       esbuild:
         specifier: ^0.28.2
@@ -114,23 +114,23 @@ importers:
   packages/adapter-vura:
     dependencies:
       '@celsian/vura-core':
-        specifier: workspace:0.10.0
+        specifier: workspace:0.11.0
         version: link:../core
 
   packages/cli:
     dependencies:
       '@celsian/vura-core':
-        specifier: workspace:0.10.0
+        specifier: workspace:0.11.0
         version: link:../core
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
       what-framework:
-        specifier: ^0.15.0
-        version: 0.15.1(what-compiler@0.15.1)
+        specifier: ^0.16.0
+        version: 0.16.0(what-compiler@0.16.0)
     devDependencies:
       '@celsian/vura-adapter-vura':
-        specifier: workspace:0.10.0
+        specifier: workspace:0.11.0
         version: link:../adapter-vura
       '@types/ws':
         specifier: ^8.18.1
@@ -152,16 +152,16 @@ importers:
   packages/core:
     dependencies:
       '@celsian/core':
-        specifier: ^0.7.0
-        version: 0.7.0(ws@8.23.1)
+        specifier: ^0.8.0
+        version: 0.8.0(ws@8.23.1)
       '@celsian/jwt':
-        specifier: ^0.7.0
-        version: 0.7.0(ws@8.23.1)
+        specifier: ^0.8.0
+        version: 0.8.0(@celsian/core@0.8.0(ws@8.23.1))
       '@celsian/vura-compiler':
-        specifier: workspace:0.10.0
+        specifier: workspace:0.11.0
         version: link:../compiler
       '@celsian/vura-contract':
-        specifier: workspace:0.10.0
+        specifier: workspace:0.11.0
         version: link:../contract
       '@noble/hashes':
         specifier: ^2.4.0
@@ -170,11 +170,11 @@ importers:
         specifier: ^0.28.2
         version: 0.28.2
       what-framework:
-        specifier: ^0.15.0
-        version: 0.15.1(what-compiler@0.15.1)
+        specifier: ^0.16.0
+        version: 0.16.0(what-compiler@0.16.0)
       what-isr:
-        specifier: ^0.15.0
-        version: 0.15.1(what-server@0.15.1(what-core@0.15.1)(what-router@0.15.1(what-core@0.15.1)))
+        specifier: ^0.16.0
+        version: 0.16.0(what-server@0.16.0(what-core@0.16.0)(what-router@0.16.0(what-core@0.16.0)))
     devDependencies:
       '@types/ws':
         specifier: ^8.18.1
@@ -195,7 +195,7 @@ importers:
   packages/vite-plugin:
     dependencies:
       '@celsian/vura-core':
-        specifier: workspace:0.10.0
+        specifier: workspace:0.11.0
         version: link:../core
       esbuild:
         specifier: ^0.28.2
@@ -204,8 +204,8 @@ importers:
         specifier: ^6.0.0 || ^7.0.0 || ^8.0.0
         version: 8.4.1(@types/node@26.4.0)(esbuild@0.28.2)
       what-framework:
-        specifier: ^0.15.0
-        version: 0.15.1(what-compiler@0.15.1)
+        specifier: ^0.16.0
+        version: 0.16.0(what-compiler@0.16.0)
     devDependencies:
       '@types/ws':
         specifier: ^8.18.1
@@ -283,8 +283,8 @@ packages:
     resolution: {integrity: sha512-kzo3lZUbI0gARA4QvhmOTH/aws2SrZ880ECQRIjPPSrdfBM0bZCkj1U7UN2fB0GNeXayqCiLVXa2+1jAhn377Q==}
     engines: {node: '>=6.9.0'}
 
-  '@celsian/core@0.7.0':
-    resolution: {integrity: sha512-CPrLIqDTQut089lUXM/hMTjYmKXqZh3DFIUHrqd/8quJEdHN/fpvQAQTOAZEMJHNVqFp008mLuRh0T33CF86Hg==}
+  '@celsian/core@0.8.0':
+    resolution: {integrity: sha512-d6siOnJEESkwgmZYFg90KaAqI4hoTFWh6aBQaC3beLi+KEE+sLVp/ZY0Fvk6uB4P4o/pZT7ebD9J5N3rnruppg==}
     engines: {node: '>=20'}
     peerDependencies:
       ws: ^8.23.1
@@ -292,12 +292,14 @@ packages:
       ws:
         optional: true
 
-  '@celsian/jwt@0.7.0':
-    resolution: {integrity: sha512-8K2QTIOAfb7h/ZKCRF4JK/CXmy8coh6309byaZ2y0+vap1zq8iYSD0rYkFPB20q/ijoCpgrG4wkQhuZuVYlb2g==}
+  '@celsian/jwt@0.8.0':
+    resolution: {integrity: sha512-XTS98oXTLAJwl5mg3pIwLvgNW1ytCPD4mzJbGqudZ5R0yapxz/BFTX/PrsITrokg8ODHGXqzddIqLNV8Twaffw==}
     engines: {node: '>=20'}
+    peerDependencies:
+      '@celsian/core': ^0.8.0
 
-  '@celsian/schema@0.7.0':
-    resolution: {integrity: sha512-JYDuMXIbfe62LFrpAho57auTwySqppOi7LXV9v/u8K7po+smJoi9VrPYo9xs/mCmJ043G9P4unR35ML27NZdkQ==}
+  '@celsian/schema@0.8.0':
+    resolution: {integrity: sha512-rBLErvh3VzTTiZGYkZazKOS7rB/z87z5PrxM2IweNr2Kweg527DoxCA4Z+xnhT0lxqJ/A8FTbxAfymNUOI90yw==}
     engines: {node: '>=20'}
     peerDependencies:
       '@sinclair/typebox': '>=0.30.0'
@@ -2035,48 +2037,48 @@ packages:
   webidl-conversions@3.0.1:
     resolution: {integrity: sha512-2JAn3z8AR6rjK8Sm8orRC0h/bcl/DqL7tRPdGZ4I1CjdF+EaMLmYxBHyXuKL849eucPFhvBoxMsflfOb8kxaeQ==}
 
-  what-compiler@0.15.1:
-    resolution: {integrity: sha512-siImRTKqWmmoDoR7dAX/nfHtyJ2p0WuMXqrBscsPeKJfLhdA+asEBDXu1FK9SFBUj1NfPyqUJu93KmU518+vag==}
+  what-compiler@0.16.0:
+    resolution: {integrity: sha512-Ktui/6fgiCaEcgUlbXsPkGmC4+f5l5Y9WSxmp6CGwabpPjducvGo1s6V7SF/3rr/cpENHv3nWT4N8AKyIiv0fA==}
     engines: {node: '>=20'}
     peerDependencies:
       '@babel/core': ^7.0.0
-      what-core: ^0.15.1
-      what-framework: ^0.15.1
+      what-core: ^0.16.0
+      what-framework: ^0.16.0
     peerDependenciesMeta:
       what-framework:
         optional: true
 
-  what-core@0.15.1:
-    resolution: {integrity: sha512-ETqtV1r96YS4QF23eSxxHAT3X8s+QVtYwHox1FxFYrivGHB5uH7mP+CI/SGd4opxrzxtkcK0nFMaeNRwcmZgxA==}
+  what-core@0.16.0:
+    resolution: {integrity: sha512-IeCIrL6r5galngqk3WQKVvi6qQxpo2HUwjr6PIzrit45XkUs6y27iiM0xqlnD7NG77zIZnIrAOCymjT4avfqqg==}
     engines: {node: '>=20'}
 
-  what-framework@0.15.1:
-    resolution: {integrity: sha512-XuMvA29m2Gizd4uTjq7tdTaET8fyeVZgED1vf7ro3QcXwj5zzDE+QeUXuHPXq0NkkG1JY98rJV8wxyaJozLBFw==}
+  what-framework@0.16.0:
+    resolution: {integrity: sha512-Z9evjjORmwG8bCfvILIIzDQOIEiv9hrrJCUzRq1yatmKzFkoQbMWn5ZE+SFelY4RFgSPsfTsrRy/Ycn6XcrF/A==}
     engines: {node: '>=20'}
     peerDependencies:
-      what-compiler: ^0.15.1
+      what-compiler: ^0.16.0
 
-  what-isr@0.15.1:
-    resolution: {integrity: sha512-9mOp+fjyXGS7f+op0ZUNaUAnlAhLxd1rb/+DrntPzOqAiRX4Nno/k3reVpM9MA1l2teUZChxwPn0SqisSvx9ZQ==}
+  what-isr@0.16.0:
+    resolution: {integrity: sha512-WB9kb6r09IsrfFSl+Ajwmykn8V45/4IuDpN7N34ei0QSs7dCCFwhoz9OAfijl3YwFv4QyLupPfvoPgz0I/MKjg==}
     engines: {node: '>=20'}
     peerDependencies:
-      what-server: ^0.15.1
+      what-server: ^0.16.0
     peerDependenciesMeta:
       what-server:
         optional: true
 
-  what-router@0.15.1:
-    resolution: {integrity: sha512-GOmvNaQxWGlIfFGfROeN8+4/dO756K/KoXJxMunvlL9CmSgo5fY1xY3+jcRZzmfXxYM3/RzWMKMdOr1Jx6G0mg==}
+  what-router@0.16.0:
+    resolution: {integrity: sha512-iQQnkdzTyYoWl5Lq+UTTPpujYBHeq0esDwyZEItr35ukjZZjoQBoqlaM3PZy8BKvNXS+JGRy3vg3bTOTvQyTzA==}
     engines: {node: '>=20'}
     peerDependencies:
-      what-core: ^0.15.1
+      what-core: ^0.16.0
 
-  what-server@0.15.1:
-    resolution: {integrity: sha512-O3k21Ng7JARUQxM5RSRPWrsPrOicgdGnmb0nskHTEfr/YMI3UvAxNjrg53fXct5FQQWjySlRjlBtlrsoKuQAjQ==}
+  what-server@0.16.0:
+    resolution: {integrity: sha512-JY2OSbl54EfXBJTPErk/mZn10qL5xOblLVwY3lLD+/c3tfMEgGlHz1v2eDRo5EuxUX8rbM9J0iF/vhmgQ5v7BA==}
     engines: {node: '>=20'}
     peerDependencies:
-      what-core: ^0.15.1
-      what-router: ^0.15.1
+      what-core: ^0.16.0
+      what-router: ^0.16.0
 
   whatwg-mimetype@3.0.0:
     resolution: {integrity: sha512-nt+N2dzIutVRxARx1nghPKGv1xHikU7HKdfafKkLNLindmPU/ch3U31NOCGGA/dmPcmb1VlofO0vnKAcsm0o/Q==}
@@ -2228,9 +2230,9 @@ snapshots:
       '@babel/helper-string-parser': 7.29.17
       '@babel/helper-validator-identifier': 7.29.17
 
-  '@celsian/core@0.7.0(ws@8.23.1)':
+  '@celsian/core@0.8.0(ws@8.23.1)':
     dependencies:
-      '@celsian/schema': 0.7.0
+      '@celsian/schema': 0.8.0
     optionalDependencies:
       ws: 8.23.1
     transitivePeerDependencies:
@@ -2238,17 +2240,12 @@ snapshots:
       - valibot
       - zod
 
-  '@celsian/jwt@0.7.0(ws@8.23.1)':
+  '@celsian/jwt@0.8.0(@celsian/core@0.8.0(ws@8.23.1))':
     dependencies:
-      '@celsian/core': 0.7.0(ws@8.23.1)
+      '@celsian/core': 0.8.0(ws@8.23.1)
       jose: 6.3.0
-    transitivePeerDependencies:
-      - '@sinclair/typebox'
-      - valibot
-      - ws
-      - zod
 
-  '@celsian/schema@0.7.0': {}
+  '@celsian/schema@0.8.0': {}
 
   '@cloudflare/kv-asset-handler@0.5.1': {}
 
@@ -3634,34 +3631,34 @@ snapshots:
 
   webidl-conversions@3.0.1: {}
 
-  what-compiler@0.15.1(@babel/core@7.29.7)(what-core@0.15.1)(what-framework@0.15.1):
+  what-compiler@0.16.0(@babel/core@7.29.7)(what-core@0.16.0)(what-framework@0.16.0):
     dependencies:
       '@babel/core': 7.29.7
-      what-core: 0.15.1
+      what-core: 0.16.0
     optionalDependencies:
-      what-framework: 0.15.1(what-compiler@0.15.1)
+      what-framework: 0.16.0(what-compiler@0.16.0)
 
-  what-core@0.15.1: {}
+  what-core@0.16.0: {}
 
-  what-framework@0.15.1(what-compiler@0.15.1):
+  what-framework@0.16.0(what-compiler@0.16.0):
     dependencies:
-      what-compiler: 0.15.1(@babel/core@7.29.7)(what-core@0.15.1)(what-framework@0.15.1)
-      what-core: 0.15.1
-      what-router: 0.15.1(what-core@0.15.1)
-      what-server: 0.15.1(what-core@0.15.1)(what-router@0.15.1(what-core@0.15.1))
+      what-compiler: 0.16.0(@babel/core@7.29.7)(what-core@0.16.0)(what-framework@0.16.0)
+      what-core: 0.16.0
+      what-router: 0.16.0(what-core@0.16.0)
+      what-server: 0.16.0(what-core@0.16.0)(what-router@0.16.0(what-core@0.16.0))
 
-  what-isr@0.15.1(what-server@0.15.1(what-core@0.15.1)(what-router@0.15.1(what-core@0.15.1))):
+  what-isr@0.16.0(what-server@0.16.0(what-core@0.16.0)(what-router@0.16.0(what-core@0.16.0))):
     optionalDependencies:
-      what-server: 0.15.1(what-core@0.15.1)(what-router@0.15.1(what-core@0.15.1))
+      what-server: 0.16.0(what-core@0.16.0)(what-router@0.16.0(what-core@0.16.0))
 
-  what-router@0.15.1(what-core@0.15.1):
+  what-router@0.16.0(what-core@0.16.0):
     dependencies:
-      what-core: 0.15.1
+      what-core: 0.16.0
 
-  what-server@0.15.1(what-core@0.15.1)(what-router@0.15.1(what-core@0.15.1)):
+  what-server@0.16.0(what-core@0.16.0)(what-router@0.16.0(what-core@0.16.0)):
     dependencies:
-      what-core: 0.15.1
-      what-router: 0.15.1(what-core@0.15.1)
+      what-core: 0.16.0
+      what-router: 0.16.0(what-core@0.16.0)
 
   whatwg-mimetype@3.0.0: {}
 

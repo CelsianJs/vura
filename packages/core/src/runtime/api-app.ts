@@ -219,6 +219,32 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
         headers: { 'content-type': 'application/json; charset=utf-8' },
       });
     }
+    // Keep 400 validation and malformed-URI bodies identical across Node,
+    // generated functions, Lambda, and Cloudflare (no Node stack traces).
+    if (error instanceof CelsianValidationError) {
+      await runResponseHooks(req, reply, 400, true);
+      return new Response(JSON.stringify({
+        error: 'Validation failed',
+        message: error.message,
+        statusCode: 400,
+        code: error.code,
+        issues: error.issues,
+      }), {
+        status: 400,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+      });
+    }
+    if (error instanceof CelsianHttpError && error.code === 'MALFORMED_URI') {
+      await runResponseHooks(req, reply, error.statusCode, true);
+      return new Response(JSON.stringify({
+        error: error.message,
+        statusCode: error.statusCode,
+        code: error.code,
+      }), {
+        status: error.statusCode,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+      });
+    }
     await runResponseHooks(req, reply, celsianDefaultStatus(error), true);
     return undefined;
   }) as unknown as (err: Error, req: CelsianRequest, reply: CelsianReply) => void);

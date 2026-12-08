@@ -9,6 +9,15 @@ import { parseMinorLine, snapshotDocs } from './docs-snapshot.mjs';
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const tempDirs = [];
 
+const repoManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'docs-site', 'versions.json'), 'utf8'));
+const currentExact = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'core', 'package.json'), 'utf8')).version;
+const currentParsed = parseMinorLine(currentExact);
+const currentMinor = currentParsed.minorLine;
+const nextPatchExact = `${currentParsed.major}.${currentParsed.minor}.${currentParsed.patch + 1}`;
+const nextMinor = `${currentParsed.major}.${currentParsed.minor + 1}`;
+const nextMinorExact = `${currentParsed.major}.${currentParsed.minor + 1}.0`;
+const archivedIds = repoManifest.versions.filter((v) => v.status === 'archived').map((v) => v.id);
+
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
@@ -19,12 +28,11 @@ function createFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'vura-docs-snapshot-'));
   tempDirs.push(dir);
   mkdirSync(join(dir, 'packages', 'core'), { recursive: true });
-  mkdirSync(join(dir, 'docs-site', 'versions'), { recursive: true });
   cpSync(join(REPO_ROOT, 'packages', 'core', 'package.json'), join(dir, 'packages', 'core', 'package.json'));
   cpSync(join(REPO_ROOT, 'docs-site', 'versions.json'), join(dir, 'docs-site', 'versions.json'));
   cpSync(join(REPO_ROOT, 'docs-site', 'nav.mjs'), join(dir, 'docs-site', 'nav.mjs'));
   cpSync(join(REPO_ROOT, 'docs-site', 'pages'), join(dir, 'docs-site', 'pages'), { recursive: true });
-  cpSync(join(REPO_ROOT, 'docs-site', 'versions', '0.9'), join(dir, 'docs-site', 'versions', '0.9'), { recursive: true });
+  cpSync(join(REPO_ROOT, 'docs-site', 'versions'), join(dir, 'docs-site', 'versions'), { recursive: true });
   cpSync(join(REPO_ROOT, 'docs-site', 'vercel.json'), join(dir, 'docs-site', 'vercel.json'));
   cpSync(join(REPO_ROOT, 'vercel.json'), join(dir, 'vercel.json'));
   cpSync(join(REPO_ROOT, 'docs-site', 'llms.txt'), join(dir, 'docs-site', 'llms.txt'));
@@ -33,73 +41,77 @@ function createFixture() {
 
 describe('docs-snapshot', () => {
   it('parses valid semver and rejects invalid versions', () => {
-    expect(parseMinorLine('0.10.1')).toEqual({
-      major: 0,
-      minor: 10,
-      patch: 1,
-      minorLine: '0.10',
-      exact: '0.10.1',
+    expect(parseMinorLine(nextPatchExact)).toEqual({
+      major: currentParsed.major,
+      minor: currentParsed.minor,
+      patch: currentParsed.patch + 1,
+      minorLine: currentMinor,
+      exact: nextPatchExact,
     });
     expect(() => parseMinorLine('not-a-version')).toThrow(/Invalid semver/);
   });
 
   it('updates latestExact, vercel redirects, and llms.txt in place on a patch bump', async () => {
     const dir = createFixture();
-    const res = await snapshotDocs({ rootDir: dir, version: '0.10.1', date: '2026-12-15' });
+    const res = await snapshotDocs({ rootDir: dir, version: nextPatchExact, date: '2026-12-15' });
     expect(res.mode).toBe('patch');
     expect(res.frozenMinor).toBeNull();
-    expect(res.latest).toBe('0.10');
-    expect(res.latestExact).toBe('0.10.1');
-    expect(existsSync(join(dir, 'docs-site', 'versions', '0.10'))).toBe(false);
+    expect(res.latest).toBe(currentMinor);
+    expect(res.latestExact).toBe(nextPatchExact);
+    expect(existsSync(join(dir, 'docs-site', 'versions', currentMinor))).toBe(false);
 
     const manifest = JSON.parse(readFileSync(join(dir, 'docs-site', 'versions.json'), 'utf8'));
-    expect(manifest.latest).toBe('0.10');
-    expect(manifest.latestExact).toBe('0.10.1');
+    expect(manifest.latest).toBe(currentMinor);
+    expect(manifest.latestExact).toBe(nextPatchExact);
     expect(manifest.versions[0]).toMatchObject({
-      id: '0.10',
-      exact: '0.10.1',
-      tag: 'v0.10.1',
+      id: currentMinor,
+      exact: nextPatchExact,
+      tag: `v${nextPatchExact}`,
       status: 'latest',
       released: '2026-12-15',
     });
 
     const vercel = JSON.parse(readFileSync(join(dir, 'docs-site', 'vercel.json'), 'utf8'));
-    expect(vercel.redirects.some((r) => r.source === '/v/0.10.1/:path*' && r.destination === '/:path*')).toBe(true);
+    expect(vercel.redirects.some((r) => r.source === `/v/${nextPatchExact}/:path*` && r.destination === '/:path*')).toBe(true);
     expect(vercel.redirects.some((r) => r.source === '/v/latest/:path*' && r.destination === '/:path*')).toBe(true);
 
     const llms = readFileSync(join(dir, 'docs-site', 'llms.txt'), 'utf8');
-    expect(llms).toContain('Vura v0.10.1');
-    expect(llms).toContain('https://vura.io/v/0.9/llms.txt');
+    expect(llms).toContain(`Vura v${nextPatchExact}`);
+    for (const id of archivedIds) {
+      expect(llms).toContain(`https://vura.io/v/${id}/llms.txt`);
+    }
   });
 
   it('freezes the outgoing minor line on a minor bump and archives it cleanly', async () => {
     const dir = createFixture();
-    const res = await snapshotDocs({ rootDir: dir, version: '0.11.0', date: '2027-01-10' });
+    const res = await snapshotDocs({ rootDir: dir, version: nextMinorExact, date: '2027-01-10' });
     expect(res.mode).toBe('minor');
-    expect(res.frozenMinor).toBe('0.10');
-    expect(res.latest).toBe('0.11');
-    expect(res.latestExact).toBe('0.11.0');
+    expect(res.frozenMinor).toBe(currentMinor);
+    expect(res.latest).toBe(nextMinor);
+    expect(res.latestExact).toBe(nextMinorExact);
 
-    expect(existsSync(join(dir, 'docs-site', 'versions', '0.10', 'nav.mjs'))).toBe(true);
-    expect(existsSync(join(dir, 'docs-site', 'versions', '0.10', 'pages', 'reference', 'cli.md'))).toBe(true);
+    expect(existsSync(join(dir, 'docs-site', 'versions', currentMinor, 'nav.mjs'))).toBe(true);
+    expect(existsSync(join(dir, 'docs-site', 'versions', currentMinor, 'pages', 'reference', 'cli.md'))).toBe(true);
 
     const manifest = JSON.parse(readFileSync(join(dir, 'docs-site', 'versions.json'), 'utf8'));
-    expect(manifest.latest).toBe('0.11');
-    expect(manifest.latestExact).toBe('0.11.0');
+    expect(manifest.latest).toBe(nextMinor);
+    expect(manifest.latestExact).toBe(nextMinorExact);
     expect(manifest.versions.map((v) => [v.id, v.status])).toEqual([
-      ['0.11', 'latest'],
-      ['0.10', 'archived'],
-      ['0.9', 'archived'],
+      [nextMinor, 'latest'],
+      [currentMinor, 'archived'],
+      ...archivedIds.map((id) => [id, 'archived']),
     ]);
 
     const vercel = JSON.parse(readFileSync(join(dir, 'docs-site', 'vercel.json'), 'utf8'));
-    expect(vercel.redirects.some((r) => r.source === '/v/0.11.0/:path*' && r.destination === '/:path*')).toBe(true);
-    expect(vercel.redirects.some((r) => r.source === '/v/0.10.0/:path*' && r.destination === '/v/0.10/:path*')).toBe(true);
+    expect(vercel.redirects.some((r) => r.source === `/v/${nextMinorExact}/:path*` && r.destination === '/:path*')).toBe(true);
+    expect(vercel.redirects.some((r) => r.source === `/v/${currentExact}/:path*` && r.destination === `/v/${currentMinor}/:path*`)).toBe(true);
 
     const llms = readFileSync(join(dir, 'docs-site', 'llms.txt'), 'utf8');
-    expect(llms).toContain('Vura v0.11.0');
-    expect(llms).toContain('https://vura.io/v/0.10/llms.txt');
-    expect(llms).toContain('https://vura.io/v/0.9/llms.txt');
+    expect(llms).toContain(`Vura v${nextMinorExact}`);
+    expect(llms).toContain(`https://vura.io/v/${currentMinor}/llms.txt`);
+    for (const id of archivedIds) {
+      expect(llms).toContain(`https://vura.io/v/${id}/llms.txt`);
+    }
   });
 
   it('archives outgoing docs from git tag v<prev> when present instead of newer working-tree docs', async () => {
@@ -112,33 +124,33 @@ describe('docs-snapshot', () => {
       GIT_COMMITTER_EMAIL: 'test@example.com',
     };
     const cliDoc = join(dir, 'docs-site', 'pages', 'reference', 'cli.md');
-    writeFileSync(cliDoc, '# CLI v0.10.0\n\nv0.10.0-tagged-content\n');
+    writeFileSync(cliDoc, `# CLI v${currentExact}\n\nv${currentExact}-tagged-content\n`);
 
     execFileSync('git', ['init'], { cwd: dir, env: gitEnv, stdio: 'ignore' });
     execFileSync('git', ['add', '.'], { cwd: dir, env: gitEnv, stdio: 'ignore' });
-    execFileSync('git', ['commit', '-m', 'v0.10.0 release'], { cwd: dir, env: gitEnv, stdio: 'ignore' });
-    execFileSync('git', ['tag', 'v0.10.0'], { cwd: dir, env: gitEnv, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', `v${currentExact} release`], { cwd: dir, env: gitEnv, stdio: 'ignore' });
+    execFileSync('git', ['tag', `v${currentExact}`], { cwd: dir, env: gitEnv, stdio: 'ignore' });
 
-    // Edit working tree for 0.11.0 before running docs:snapshot.
-    writeFileSync(cliDoc, '# CLI v0.11.0\n\nv0.11.0-working-tree-content\n');
+    // Edit working tree for the next minor before running docs:snapshot.
+    writeFileSync(cliDoc, `# CLI v${nextMinorExact}\n\nv${nextMinorExact}-working-tree-content\n`);
 
-    const res = await snapshotDocs({ rootDir: dir, version: '0.11.0', date: '2027-01-10' });
+    const res = await snapshotDocs({ rootDir: dir, version: nextMinorExact, date: '2027-01-10' });
     expect(res.mode).toBe('minor');
-    expect(res.archivedFrom).toBe('v0.10.0');
+    expect(res.archivedFrom).toBe(`v${currentExact}`);
 
-    const archivedCli = readFileSync(join(dir, 'docs-site', 'versions', '0.10', 'pages', 'reference', 'cli.md'), 'utf8');
-    expect(archivedCli).toContain('v0.10.0-tagged-content');
-    expect(archivedCli).not.toContain('v0.11.0-working-tree-content');
-    expect(readFileSync(cliDoc, 'utf8')).toContain('v0.11.0-working-tree-content');
+    const archivedCli = readFileSync(join(dir, 'docs-site', 'versions', currentMinor, 'pages', 'reference', 'cli.md'), 'utf8');
+    expect(archivedCli).toContain(`v${currentExact}-tagged-content`);
+    expect(archivedCli).not.toContain(`v${nextMinorExact}-working-tree-content`);
+    expect(readFileSync(cliDoc, 'utf8')).toContain(`v${nextMinorExact}-working-tree-content`);
   });
 
   it('makes no disk changes under --dry-run', async () => {
     const dir = createFixture();
     const before = readFileSync(join(dir, 'docs-site', 'versions.json'), 'utf8');
     writeFileSync(join(dir, 'docs-site', 'versions.json'), before);
-    const res = await snapshotDocs({ rootDir: dir, version: '0.11.0', dryRun: true });
+    const res = await snapshotDocs({ rootDir: dir, version: nextMinorExact, dryRun: true });
     expect(res.dryRun).toBe(true);
-    expect(existsSync(join(dir, 'docs-site', 'versions', '0.10'))).toBe(false);
+    expect(existsSync(join(dir, 'docs-site', 'versions', currentMinor))).toBe(false);
     expect(readFileSync(join(dir, 'docs-site', 'versions.json'), 'utf8')).toBe(before);
   });
 });

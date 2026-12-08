@@ -248,26 +248,34 @@ export function cookieSession(opts: CookieSessionOpts): (req: SessionRequest, re
         },
 
         has(target, key) {
-          if (key === 'set-cookie') return computeSetCookie() !== undefined;
+          if (key === 'set-cookie') return computeSetCookie() !== undefined || Reflect.has(target, key);
           return Reflect.has(target, key);
         },
 
         get(target, key, receiver) {
-          if (key === 'set-cookie') return computeSetCookie();
+          if (key === 'set-cookie') {
+            const sc = computeSetCookie();
+            return sc !== undefined ? sc : Reflect.get(target, key, receiver);
+          }
           return Reflect.get(target, key, receiver);
         },
 
         getOwnPropertyDescriptor(target, key) {
           if (key === 'set-cookie') {
             const sc = computeSetCookie();
-            if (sc === undefined) return undefined;
-            return { value: sc, enumerable: true, configurable: true, writable: true };
+            if (sc !== undefined) {
+              return { value: sc, enumerable: true, configurable: true, writable: true };
+            }
+            return Reflect.getOwnPropertyDescriptor(target, key);
           }
           return Reflect.getOwnPropertyDescriptor(target, key);
         },
 
-        set(target, key, value, receiver) {
-          return Reflect.set(target, key, value, receiver);
+        set(target, key, value) {
+          // Do not forward `receiver`: when getOwnPropertyDescriptor synthesizes
+          // a virtual 'set-cookie' entry, OrdinarySet on the proxy would define a
+          // non-configurable property on `target` via defineOwnProperty({ value }).
+          return Reflect.set(target, key, value);
         },
 
         deleteProperty(target, key) {

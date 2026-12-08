@@ -242,10 +242,12 @@ describe('A7: every gate runs before the action does', () => {
     },
   );
 
-  it('reads the CSRF cookie with the shared parser: the last of two same-named cookies wins', async () => {
+  it('reads the CSRF cookie with the shared parser: the first of two same-named cookies wins', async () => {
     const stale = 'b'.repeat(64);
-    const outcome = await dispatchAction(req({ headers: { cookie: `vura-csrf=${stale}; vura-csrf=${TOKEN}` } }));
+    const outcome = await dispatchAction(req({ headers: { cookie: `vura-csrf=${TOKEN}; vura-csrf=${stale}` } }));
     expect(outcome.status).toBe(200);
+    const shadowed = await dispatchAction(req({ headers: { cookie: `vura-csrf=${stale}; vura-csrf=${TOKEN}` } }));
+    expect(shadowed.status).toBe(403);
   });
 
   it('still accepts a valid percent-encoded token cookie', async () => {

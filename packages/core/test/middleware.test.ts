@@ -65,10 +65,10 @@ describe('parseCookies', () => {
   });
 
   it('reads cookies the way cookieSession and Celsian do', () => {
-    // One parser for the whole framework: the last same-named cookie wins and
-    // prototype keys are never cookies, here as in readSession and the CSRF check.
+    // One parser for the whole framework: the first same-named cookie wins (RFC 6265)
+    // and prototype keys are never cookies, here as in readSession and the CSRF check.
     const jar = parseCookies('a=1; a=2; __proto__=x; constructor=y; toString=z');
-    expect(jar.get('a')).toBe('2');
+    expect(jar.get('a')).toBe('1');
     expect(jar.has('__proto__')).toBe(false);
     expect(jar.get('constructor')).toBeUndefined();
     expect(jar.get('toString')).toBe('z');
