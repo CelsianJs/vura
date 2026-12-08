@@ -338,7 +338,7 @@ export default function InnerLayout({ children }: { children?: unknown }) {
 /** src/pages/loaders/nested/index.tsx — the leaf of the chain. */
 const LOADER_NESTED_PAGE = `import { useLoaderData } from '@celsian/vura-core';
 
-export const page = { mode: 'server', title: 'Loader chain' };
+export const page = { mode: 'server', title: 'Loader chain', lang: 'de', dir: 'ltr' };
 
 export async function loader() {
   const startedAt = Date.now();
@@ -432,7 +432,7 @@ export default function StreamedPage() {
 /** src/pages/streamed-loader.tsx — streaming composed with an RFC 0001 loader. */
 const STREAMED_LOADER_PAGE = `import { useLoaderData, type LoaderContext } from '@celsian/vura-core';
 
-export const page = { mode: 'server', streaming: true, title: 'Streamed loader' };
+export const page = { mode: 'server', streaming: true, title: 'Streamed loader', lang: 'fr' };
 
 export async function loader(ctx: LoaderContext) {
   return { via: 'STREAM-LOADER-DATA', query: ctx.query };
@@ -465,7 +465,7 @@ export default function StreamedNotFoundPage() {
 /** src/pages/loaders/prebuilt.tsx — a build-time loader (static mode). */
 const LOADER_STATIC_PAGE = `import { useLoaderData } from '@celsian/vura-core';
 
-export const page = { mode: 'static', title: 'Prebuilt' };
+export const page = { mode: 'static', title: 'Prebuilt', lang: 'ar', dir: 'rtl' };
 
 export async function loader() {
   return { builtAt: 'BUILD-TIME-DATA' };

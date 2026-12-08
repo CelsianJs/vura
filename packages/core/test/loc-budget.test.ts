@@ -253,7 +253,13 @@ describe('A1.4 success metric', () => {
     //   Measured on the rebased branch, with pages, auth and the library swap
     //   all in the tree: actual 11052 (11114 − 62). Ceiling 11110 leaves ~58
     //   headroom.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11110);
+    // Page lang and dir (ENG-4915, 2026-12-07): the document shell hardcoded
+    //   <html lang="en">, so no Vura page could declare another language or
+    //   a right-to-left direction. document.ts (+20) takes `lang` and `dir`,
+    //   escapes lang and writes dir only for ltr, rtl or auto; the four render
+    //   call sites in pages.ts and static-render.ts pass them through (+6).
+    //   main measured 11108 before the change, 11134 after. Ceiling 11160.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(11160);
 
   });
 });

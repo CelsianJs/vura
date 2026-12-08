@@ -251,6 +251,7 @@ describe('real Vite dev runtime parity', () => {
     expect(response.status).toBe(200);
     const html = await response.text();
     expect(html).toContain('id="loading"');
+    expect(html).toContain('<html lang="he" dir="rtl">');
     expect(html).not.toContain('browser-only-page');
     for (const path of ['client', 'nested/loader']) {
       const bundle = await fetch(`${base}/_then/pages/${path}.js`);

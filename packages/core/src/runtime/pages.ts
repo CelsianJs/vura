@@ -324,6 +324,8 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
       styles: pageConfig.styles ?? [],
       scripts: [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(page) ?? [])],
       head: pageConfig.head ?? '',
+      lang: pageConfig.lang,
+      dir: pageConfig.dir,
       bodyEnd: serializeLoaderPayload(byId),
     });
 
@@ -422,6 +424,8 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
         styles: pageConfig.styles ?? [],
         scripts: [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(p) ?? [])],
         head: pageConfig.head ?? '',
+        lang: pageConfig.lang,
+        dir: pageConfig.dir,
         bodyEnd: serializeLoaderPayload(byId),
       });
 

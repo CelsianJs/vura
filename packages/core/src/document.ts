@@ -28,6 +28,26 @@ export interface DocumentOptions {
    * and an extra child the client tree does not produce is a mismatch.
    */
   bodyEnd?: string;
+  /**
+   * The document language, written to `<html lang>`. A page sets it with
+   * `export const page = { lang: 'fr' }`. Defaults to `en`.
+   */
+  lang?: string;
+  /**
+   * Text direction, written to `<html dir>`. Only `ltr`, `rtl` and `auto`, in any
+   * case, are written; anything else is left off, and the browser's default is `ltr`.
+   */
+  dir?: string;
+}
+
+const DIRECTIONS = new Set(['ltr', 'rtl', 'auto']);
+
+/** The attributes on `<html>`: lang always, dir only when it is a real direction. */
+function htmlAttributes(lang: unknown, dir: unknown): string {
+  const value = typeof lang === 'string' ? lang : 'en';
+  const d = typeof dir === 'string' ? dir.toLowerCase() : '';
+  const direction = DIRECTIONS.has(d) ? ` dir="${d}"` : '';
+  return `lang="${escapeHtml(value)}"${direction}`;
 }
 
 /**
@@ -52,7 +72,7 @@ export function documentShell(opts: DocumentOptions): { open: string; close: str
     .join('\n    ');
 
   const open = `<!DOCTYPE html>
-<html lang="en">
+<html ${htmlAttributes(opts.lang, opts.dir)}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">

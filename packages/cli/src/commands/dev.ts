@@ -817,6 +817,8 @@ export async function startStandaloneServer(
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(pageMatch.page), reloadScript],
               head: pageConfig.head ?? '',
+              lang: pageConfig.lang,
+              dir: pageConfig.dir,
             });
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
             res.end(method === 'HEAD' ? '' : html);

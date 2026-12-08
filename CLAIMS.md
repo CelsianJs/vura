@@ -50,6 +50,7 @@ only with a row here; a row needs a command someone else can run, or it's cut.
 | 42 | Scanner-created named catch-alls and dotted names retain route identity in runtime and generated artifacts | routing implementation and adapter output | `pnpm exec vitest run packages/core/test/scanner-pattern-parity.test.ts packages/core/test/match.test.ts packages/core/test/named-catchall-streaming.test.ts tests/named-catchall-artifacts.test.ts tests/cloudflare-route-collisions.test.ts tests/lambda-route-collisions.test.ts --maxWorkers=2`. The emitted CF and Lambda handlers execute; restoring old scanner, matcher or name maps fails their assertions. | verified by execution 2026-10-13 for 0.9.0; restoring the old matcher or SAM name map turns the row's tests red |
 | 43 | Cloudflare and Lambda builds reject declared middleware or server actions they cannot execute | adapter READMEs | `pnpm exec vitest run tests/adapter-unsupported-surfaces.test.ts --maxWorkers=1` scans real declarations and requires rejection before target output exists. This does not add middleware/action support or certify provider deployment. | verified by execution 2026-10-13 for 0.9.0; removing the Cloudflare refusal turns all three Cloudflare assertions red |
 | 44 | Tasks without an optional input schema build without a misleading missing-export warning while schema validation remains active | generated task build | `pnpm exec vitest run packages/core/test/task-entry.test.ts --maxWorkers=1` captures actual esbuild warnings and executes bundled schema-free/schema-bearing tasks, retries, memoized steps and suspension. No warning filter is disabled. | verified by execution 2026-10-13 for 0.9.0 |
+| 45 | "A page sets its document `lang` and `dir`; the default stays `lang="en"`" | `docs-site/pages/reference/page-modes.md` | `pnpm exec vitest run packages/core/test/streaming-ssr.test.ts` covers the default, escaping and rejected directions. `pnpm test:selfhost-audit` builds a packed app and asserts `<html lang="ar" dir="rtl">` on a prerendered page (S3 in `static-output.test.ts`), `lang="de" dir="ltr"` on a buffered server page (`loaders.test.ts`) and `lang="fr"` on a streamed page (`streaming.test.ts`). The client-page shells that `vura dev` and the Vite plugin build themselves are asserted in `packages/cli/test/dev-reload-standalone.test.ts` and `packages/vite-plugin/test/dev-runtime-parity.test.ts`. With the change removed, each of these fails. | verified by execution 2026-12-07 (ENG-4915) |
 
 ---
 
@@ -121,6 +122,13 @@ tarball measured 8,932 bytes on main at `69328bb` and 9,922 bytes with #162
 left 78 bytes under the old 10,000-byte ceiling. The ceiling moves to 11,500
 bytes, about 16% above the measurement, so the next scaffold text change does
 not need its own ledger entry. Every other ceiling is unchanged.
+
+Page `lang` and `dir` (ENG-4915, #216) move the core ceiling. Packed alone
+with Node 22.23.5, core measured 218,564 bytes on main at `1c836e7` and
+219,094 bytes with #216: +530 bytes for the two document options, their
+validation and the call sites, which put it 94 bytes over the old 219,000-byte
+ceiling. The ceiling moves to 220,000 bytes, 906 above the measurement. Every
+other ceiling is unchanged.
 
 ### 0.8.3 publication verification — 2026-09-07
 

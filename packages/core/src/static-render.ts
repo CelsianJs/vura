@@ -187,6 +187,8 @@ async function renderOnePage(
       styles: pageConfig.styles ?? [],
       scripts,
       head: pageConfig.head ?? '',
+      lang: pageConfig.lang,
+      dir: pageConfig.dir,
       bodyEnd: loaderPayload,
     });
 

@@ -45,6 +45,22 @@ describe('documentShell', () => {
     expect(close).toContain('<script id="p">1</script>');
     expect(open).not.toContain('<script id="p">');
   });
+
+  it('defaults to lang="en" and writes no dir', () => {
+    expect(documentShell(shellOpts as any).open).toContain('<html lang="en">\n');
+  });
+
+  it('writes the lang and dir it is given', () => {
+    const { open } = documentShell({ ...shellOpts, lang: 'ar', dir: 'rtl' } as any);
+    expect(open).toContain('<html lang="ar" dir="rtl">');
+  });
+
+  it('escapes lang and writes only a real direction', () => {
+    const { open } = documentShell({ ...shellOpts, lang: '"><script>x</script>', dir: 'rtl" onload="x' } as any);
+    expect(open).toContain('<html lang="&quot;&gt;&lt;script&gt;x&lt;/script&gt;">');
+    expect(documentShell({ ...shellOpts, dir: 'sideways' } as any).open).toContain('<html lang="en">\n');
+    expect(documentShell({ ...shellOpts, dir: 'RTL' } as any).open).toContain('<html lang="en" dir="rtl">');
+  });
 });
 
 describe('isStreamingPage', () => {

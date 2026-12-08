@@ -9,6 +9,7 @@ Upgrade all nine Vura JavaScript packages together. What Framework, core, compil
 - **Node HTTP middleware makes matched responses private**, including static assets, API responses and redirects. Matcherless middleware covers all application HTTP paths, including public assets. Narrow the matcher where shared caching is intended. WebSocket upgrades follow the separate hot-route handshake and require application authorization.
 - **WebSocket consumers require ws 8.23.1 or later in the 8.x line.** The previous optional peer ranges admitted affected versions, and hot production artifacts pinned 8.18.0. Refresh app locks, rebuild and reinstall the emitted production dependencies. Apps without WebSocket routes can continue to omit the optional peer. [Upstream advisory](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
 - Generated Lambda handlers preserve content-encoded response bytes through API Gateway base64 serialization.
+- Pages can set `lang` and `dir` on `export const page` to change `<html lang>` and `<html dir>`. The default is still `lang="en"`.
 
 ## 0.9.0 - 2026-10-13
 
