@@ -130,4 +130,10 @@ describe('transformJsx', () => {
     const result = transformJsx('<div/>', { jsxImportSource: '@celsian/vura-core' });
     expect(result.code).toContain("from '@celsian/vura-core/jsx-runtime'");
   });
+
+  it('escapes quotes and newlines in jsxImportSource', () => {
+    const result = transformJsx('<div/>', { jsxImportSource: "pkg';\nalert(1)//\\" });
+    expect(result.code).toContain("from 'pkg\\';alert(1)//\\\\/jsx-runtime'");
+    expect(result.code).not.toContain('\nalert(1)');
+  });
 });

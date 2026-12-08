@@ -1,7 +1,7 @@
 {
   "name": "@celsian/vura-cli",
   "version": "0.10.0",
-  "description": "Vura CLI \u2014 build and deploy full-stack apps",
+  "description": "Vura CLI — build and deploy full-stack apps",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -24,7 +24,8 @@
   "scripts": {
     "build": "tsc -b",
     "dev": "tsc -b --watch",
-    "prepack": "pnpm run build"
+    "prepack": "pnpm run build",
+    "test": "vitest run"
   },
   "dependencies": {
     "@celsian/vura-core": "workspace:0.10.0",
@@ -54,7 +55,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CelsianJs/vura.git"
+    "url": "git+https://github.com/CelsianJs/vura.git",
+    "directory": "packages/cli"
   },
   "homepage": "https://github.com/CelsianJs/vura#readme",
   "bugs": {

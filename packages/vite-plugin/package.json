@@ -35,7 +35,8 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "prepack": "pnpm run build"
+    "prepack": "pnpm run build",
+    "test": "vitest run"
   },
   "publishConfig": {
     "access": "public"
@@ -44,7 +45,8 @@
   "description": "Vite integration for Vura routes and pages",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CelsianJs/vura.git"
+    "url": "git+https://github.com/CelsianJs/vura.git",
+    "directory": "packages/vite-plugin"
   },
   "homepage": "https://github.com/CelsianJs/vura#readme",
   "bugs": {

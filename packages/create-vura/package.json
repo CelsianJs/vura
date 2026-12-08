@@ -13,7 +13,8 @@
   "scripts": {
     "build": "tsc -b",
     "prepack": "pnpm run build",
-    "prepublishOnly": "pnpm run build"
+    "prepublishOnly": "pnpm run build",
+    "test": "vitest run"
   },
   "keywords": [
     "vura",
@@ -28,7 +29,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CelsianJs/vura.git"
+    "url": "git+https://github.com/CelsianJs/vura.git",
+    "directory": "packages/create-vura"
   },
   "homepage": "https://github.com/CelsianJs/vura#readme",
   "bugs": {

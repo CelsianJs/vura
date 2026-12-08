@@ -37,17 +37,18 @@ pub struct WatcherHandle {
 impl WatcherHandle {
     #[napi]
     pub fn stop(&self) -> Result<()> {
-        let mut guard = self.watcher.lock().map_err(|e| {
-            Error::from_reason(format!("Failed to acquire lock: {}", e))
-        })?;
+        let mut guard = self
+            .watcher
+            .lock()
+            .map_err(|e| Error::from_reason(format!("Failed to acquire lock: {}", e)))?;
         *guard = None;
         Ok(())
     }
 }
 
 pub fn watch(path: &str, callback: WatchCallback) -> anyhow::Result<WatcherHandle> {
-    let mut watcher = notify::recommended_watcher(move |res: std::result::Result<Event, notify::Error>| {
-        match res {
+    let mut watcher = notify::recommended_watcher(
+        move |res: std::result::Result<Event, notify::Error>| match res {
             Ok(event) => {
                 let event_type = match event.kind {
                     EventKind::Create(_) => "create",
@@ -65,10 +66,10 @@ pub fn watch(path: &str, callback: WatchCallback) -> anyhow::Result<WatcherHandl
                 }
             }
             Err(e) => {
-                eprintln!("[then/compiler-native] Watch error: {:?}", e);
+                eprintln!("[vura/compiler-native] Watch error: {:?}", e);
             }
-        }
-    })?;
+        },
+    )?;
 
     watcher.watch(Path::new(path), RecursiveMode::Recursive)?;
 

@@ -1,16 +1,19 @@
 {
   "name": "@celsian/vura-compiler-native",
-  "version": "0.8.0",
-  "description": "Unpublished native Rust compiler prototype for Vura \u2014 source-only until platform binaries are released",
+  "version": "0.10.0",
+  "description": "Unpublished native Rust compiler prototype for Vura (source-only until platform binaries are released)",
   "main": "index.js",
   "types": "index.d.ts",
   "napi": {
     "binaryName": "compiler-native",
     "targets": [
+      "x86_64-apple-darwin",
       "aarch64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
       "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
       "aarch64-unknown-linux-musl",
-      "x86_64-unknown-linux-musl"
+      "x86_64-pc-windows-msvc"
     ]
   },
   "files": [
@@ -22,11 +25,17 @@
     "artifacts": "napi artifacts",
     "build": "napi build --platform --release",
     "build:debug": "napi build --platform",
+    "test": "cargo test --locked --offline",
     "prepublishOnly": "napi prepublish -t npm",
     "version": "napi version"
   },
   "devDependencies": {
     "@napi-rs/cli": "^3.8.6"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CelsianJs/vura.git",
+    "directory": "packages/compiler-native"
   },
   "engines": {
     "node": ">=20"

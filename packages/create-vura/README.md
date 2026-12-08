@@ -6,7 +6,7 @@ Scaffold a new [Vura](https://vura.io) project.
 
 ## What it does
 
-`create-vura` writes a ready-to-run Vura scaffold and installs dependencies. Dependency installation is part of a successful scaffold: if `npm install` fails (e.g. the `@celsian/` scope is not yet accessible to you), the command exits non-zero so the problem is not silently swallowed. Pass `--no-install` to write the files without installing.
+`create-vura` writes a ready-to-run Vura scaffold and installs dependencies (exiting non-zero if installation fails). Pass `--no-install` to write files without installing.
 
 ## Usage
 

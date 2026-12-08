@@ -728,7 +728,10 @@ export function transformJsx(
   source: string,
   options: { jsxImportSource?: string; production?: boolean } = {},
 ): TransformResult {
-  const importSource = options.jsxImportSource ?? 'what-framework';
+  const importSource = (options.jsxImportSource ?? 'what-framework')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/[\r\n\u2028\u2029]/g, '');
   const importLine = options.production
     ? `import { template, insert, createComponent } from '${importSource}/server';\n`
     : `import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from '${importSource}/jsx-runtime';\n`;
