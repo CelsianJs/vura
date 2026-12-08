@@ -39,6 +39,7 @@ import { QUERY_FROM_URL_SOURCE, ROUTE_PARAMS_SOURCE } from './match.js';
 import { PARSE_BODY_SOURCE } from './body-parser.js';
 import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
+import { hashKey, type BuildCache } from './build-cache.js';
 
 
 const CORE_PACKAGE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -338,15 +339,17 @@ async function bundleServerEntry(
   thinSourcePath: string,
   outfile: string,
   projectRoot: string,
-): Promise<void> {
+  collectInputs = false,
+): Promise<string[]> {
   const { build: esbuild } = await import('esbuild');
-  await esbuild({
+  const res = await esbuild({
     entryPoints: [thinSourcePath],
     bundle: true,
     format: 'esm',
     platform: 'node',
     target: 'node20',
     outfile,
+    metafile: collectInputs,
     // esbuild anchors every path it touches to its working directory, which
     // defaults to the cwd captured when the module was first loaded — not the
     // cwd at call time. buildProject takes projectRoot precisely because the
@@ -360,6 +363,7 @@ async function bundleServerEntry(
       join(process.cwd(), 'node_modules'),
     ],
   });
+  return collectInputs && res.metafile ? Object.keys(res.metafile.inputs) : [];
 }
 
 // ─── Serverless Function Generator ───
@@ -600,11 +604,12 @@ export async function build(
   config: VuraConfig,
   projectRoot: string,
   outDir = join(projectRoot, 'dist'),
-  options: { publicVariantsDir?: string; beforeAdapter?: Promise<unknown> } = {},
+  options: { publicVariantsDir?: string; beforeAdapter?: Promise<unknown>; cache?: BuildCache } = {},
 ): Promise<BuildResult> {
   // Refuse invalid/unsupported artifacts before mkdir, writes, source bundling,
   // pruning, or adapter dispatch. Validation preserves the full input object.
   manifest = readNodeManifest(manifest);
+  const cache = options.cache?.enabled ? options.cache : undefined;
   const serverDir = join(outDir, 'server');
   const functionsDir = join(outDir, 'functions');
 
@@ -624,26 +629,25 @@ export async function build(
   await writeFile(join(functionsDir, 'package.json'), JSON.stringify({ type: 'module' }, null, 2) + '\n');
   functionsWritten.add(join(functionsDir, 'package.json'));
 
-  // Bundle API modules, server-mode page and layout modules, middleware and
-  // server actions into dist/server. They share one set of esbuild options, so
-  // they are one esbuild call with an entry point per module. Without
-  // `splitting` each entry still becomes its own self-contained file with its
-  // own copy of the vura-core shim, exactly as one call per module produced.
-  //
-  // The page modules must exist before bundleServerEntry runs: the thin server
-  // entry imports them at `./pages/...`.
-  //
-  // API modules are imported by the server entry, which bundles what-framework,
-  // so it stays external here; the same holds for pages, middleware and
-  // actions. The actions stub plugin is deliberately absent: this is the server
-  // side, where the real implementation is the point.
   const serverModuleJobs = [
     ...serverApiModuleJobs(manifest, projectRoot, serverDir),
     ...serverPageModuleJobs(manifest, projectRoot, serverDir),
     ...middlewareModuleJobs(manifest, projectRoot, serverDir),
     ...serverActionModuleJobs(manifest, projectRoot, serverDir),
   ];
-  await bundleRouteModules(serverModuleJobs, projectRoot, 'node', true);
+  const serverModRels = [...new Set(serverModuleJobs.map(j => relative(serverDir, j.outfile).split(sep).join('/')))];
+  const serverModKey = cache
+    ? hashKey([cache.envKey, 'server-modules', ...serverModuleJobs.map(j => `${j.filePath}->${relative(serverDir, j.outfile)}`)])
+    : '';
+  const serverModHit = cache && serverModuleJobs.length > 0
+    ? await cache.tryRestoreStage('server-modules', serverModKey, serverDir, outDir)
+    : null;
+  if (!serverModHit) {
+    const inputs = await bundleRouteModules(serverModuleJobs, projectRoot, 'node', true, Boolean(cache));
+    if (cache && serverModuleJobs.length > 0) {
+      await cache.saveStage('server-modules', serverModKey, inputs, serverDir, outDir, serverModRels);
+    }
+  }
   for (const job of serverModuleJobs) serverWritten.add(job.outfile);
 
   // Generated route/page artifacts use ESM .js output. Make the dist/server
@@ -662,25 +666,27 @@ export async function build(
   const thinSourcePath = join(serverDir, 'entry.source.mjs');
   await writeFile(thinSourcePath, serverEntryCode);
   const serverEntryPath = join(serverDir, 'entry.js');
-  await bundleServerEntry(thinSourcePath, serverEntryPath, projectRoot);
+  const serverEntryKey = cache ? hashKey([cache.envKey, 'server-entry', serverEntryCode]) : '';
+  const serverEntryHit = cache ? await cache.tryRestoreStage('server-entry', serverEntryKey, serverDir, outDir) : null;
+  if (!serverEntryHit) {
+    const inputs = await bundleServerEntry(thinSourcePath, serverEntryPath, projectRoot, Boolean(cache));
+    if (cache) await cache.saveStage('server-entry', serverEntryKey, inputs, serverDir, outDir, ['entry.js']);
+  }
   serverWritten.add(thinSourcePath);
   serverWritten.add(serverEntryPath);
 
-  // 2. Generate function entries for serverless routes
+  // 2. Generate function entries for serverless routes and task entries for task routes
   const functions: BuildResult['functions'] = [];
   const serverlessRoutes = manifest.api.filter(r => r.kind === 'serverless');
-  let globalHooksBundle: Buffer | undefined;
-  if (globalHooksFile && serverlessRoutes.length > 0) {
-    const bundledHooksPath = join(functionsDir, '_global-hooks.js');
-    await bundleRouteModules([{ filePath: globalHooksFile, outfile: bundledHooksPath }], projectRoot, 'neutral');
-    globalHooksBundle = await readFile(bundledHooksPath);
-    await rm(bundledHooksPath, { force: true });
-  }
-
-  // route.js for every serverless and task route is one esbuild call, and the
-  // task entries (which import their sibling ./route.js) are a second one.
+  const taskEntries: BuildResult['taskEntries'] = [];
+  const taskRoutes = manifest.api.filter(r => r.kind === 'task');
   const routeJobs: RouteModuleJob[] = [];
-  const fileWrites: Array<() => Promise<void>> = [];
+  const taskEntryJobs: Array<{ sourcePath: string; outfile: string }> = [];
+  const fnCacheOutputs: string[] = [];
+  const staticFnWrites: Array<() => Promise<void>> = [];
+  const hookWriteTargets: string[] = [];
+  const taskSources: string[] = [];
+
   for (const route of serverlessRoutes) {
     const funcName = route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
     const funcDir = join(functionsDir, funcName);
@@ -688,41 +694,40 @@ export async function build(
     const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile, config.security);
     const entryPath = join(funcDir, 'index.js');
     routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
+    fnCacheOutputs.push(`${funcName}/route.js`);
     functionsWritten.add(entryPath);
     functionsWritten.add(join(funcDir, 'route.js'));
-    if (globalHooksBundle) functionsWritten.add(join(funcDir, 'hooks.js'));
-    fileWrites.push(async () => {
+    if (globalHooksFile) {
+      functionsWritten.add(join(funcDir, 'hooks.js'));
+      fnCacheOutputs.push(`${funcName}/hooks.js`);
+      hookWriteTargets.push(join(funcDir, 'hooks.js'));
+    }
+    staticFnWrites.push(async () => {
       await mkdir(funcDir, { recursive: true });
-      await Promise.all([
-        writeFile(entryPath, entryCode),
-        ...(globalHooksBundle ? [writeFile(join(funcDir, 'hooks.js'), globalHooksBundle)] : []),
-      ]);
+      await writeFile(entryPath, entryCode);
     });
 
     functions.push({ route, entryPath });
   }
-
-  // 3. Generate task entries for task routes
-  const taskEntries: BuildResult['taskEntries'] = [];
-  const taskRoutes = manifest.api.filter(r => r.kind === 'task');
-  const taskEntryJobs: Array<{ sourcePath: string; outfile: string }> = [];
 
   for (const route of taskRoutes) {
     const funcName = 'task_' + route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
     const funcDir = join(functionsDir, funcName);
 
     routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
+    fnCacheOutputs.push(`${funcName}/route.js`, `${funcName}/index.js`);
 
     // Thin source delegating to core runTaskOnce (written for inspection, like
     // entry.source.mjs), then esbuild-bundled self-contained for Workers.
     const entryCode = generateTaskEntry(route, projectRoot, config.security);
+    taskSources.push(entryCode);
     const sourcePath = join(funcDir, 'index.source.mjs');
     const entryPath = join(funcDir, 'index.js');
     taskEntryJobs.push({ sourcePath, outfile: entryPath });
     functionsWritten.add(join(funcDir, 'route.js'));
     functionsWritten.add(sourcePath);
     functionsWritten.add(entryPath);
-    fileWrites.push(async () => {
+    staticFnWrites.push(async () => {
       await mkdir(funcDir, { recursive: true });
       await writeFile(sourcePath, entryCode);
     });
@@ -730,17 +735,55 @@ export async function build(
     taskEntries.push({ route, entryPath });
   }
 
-  if (fileWrites.length > 0) {
+  const runWrites = async (tasks: Array<() => Promise<void>>) => {
+    if (tasks.length === 0) return;
     let nextWrite = 0;
-    await Promise.all(Array.from({ length: Math.min(16, fileWrites.length) }, async () => {
-      while (nextWrite < fileWrites.length) await fileWrites[nextWrite++]!();
+    await Promise.all(Array.from({ length: Math.min(16, tasks.length) }, async () => {
+      while (nextWrite < tasks.length) await tasks[nextWrite++]!();
     }));
-  }
+  };
 
-  await bundleRouteModules(routeJobs, projectRoot, 'neutral');
-  // route.js must exist before the task entries are bundled (each thin source
-  // imports its sibling).
-  await bundleTaskEntries(taskEntryJobs, projectRoot);
+  await runWrites(staticFnWrites);
+
+  const fnKey = cache
+    ? hashKey([
+        cache.envKey,
+        'functions',
+        globalHooksFile ?? '',
+        ...serverlessRoutes.map(r => `${r.filePath}->${r.urlPattern}`),
+        ...taskRoutes.map(r => `${r.filePath}->${r.urlPattern}`),
+        ...taskSources,
+      ])
+    : '';
+  const fnHit = cache && fnCacheOutputs.length > 0
+    ? await cache.tryRestoreStage('functions', fnKey, functionsDir, outDir)
+    : null;
+
+  if (!fnHit) {
+    const fnInputs = new Set<string>();
+    if (globalHooksFile && serverlessRoutes.length > 0) {
+      const bundledHooksPath = join(functionsDir, '_global-hooks.js');
+      for (const inp of await bundleRouteModules([{ filePath: globalHooksFile, outfile: bundledHooksPath }], projectRoot, 'neutral', false, Boolean(cache))) {
+        fnInputs.add(inp);
+      }
+      const globalHooksBundle = await readFile(bundledHooksPath);
+      await rm(bundledHooksPath, { force: true });
+      await runWrites(hookWriteTargets.map(target => () => writeFile(target, globalHooksBundle)));
+    }
+    for (const inp of await bundleRouteModules(routeJobs, projectRoot, 'neutral', false, Boolean(cache))) {
+      fnInputs.add(inp);
+    }
+    // route.js must exist before the task entries are bundled (each thin source
+    // imports its sibling).
+    const fnPrefix = relative(projectRoot, functionsDir).split(sep).join('/') + '/';
+    for (const inp of await bundleTaskEntries(taskEntryJobs, projectRoot, Boolean(cache))) {
+      const norm = inp.split(sep).join('/');
+      if (!norm.startsWith(fnPrefix) && !inp.startsWith(functionsDir + sep)) fnInputs.add(inp);
+    }
+    if (cache && fnCacheOutputs.length > 0) {
+      await cache.saveStage('functions', fnKey, fnInputs, functionsDir, outDir, [...new Set(fnCacheOutputs)]);
+    }
+  }
 
   // 4. Write manifest
   await writeFile(
@@ -815,8 +858,9 @@ function commonDir(paths: string[]): string {
 async function buildEntries(
   entries: Array<{ in: string; outfile: string }>,
   options: Record<string, unknown>,
-): Promise<void> {
-  if (entries.length === 0) return;
+  collectInputs = false,
+): Promise<string[]> {
+  if (entries.length === 0) return [];
   // A later entry for the same output path replaced the earlier one when each
   // was its own call; keep that rather than letting esbuild refuse the build.
   const byOutfile = new Map<string, string>();
@@ -833,15 +877,19 @@ async function buildEntries(
   }
 
   const { build: esbuild } = await import('esbuild');
+  const inputs: string[] = [];
   for (const [ext, group] of byExtension) {
     const outdir = commonDir(group.map(e => e.outfile));
-    await esbuild({
+    const res = await esbuild({
       ...options,
+      metafile: collectInputs,
       entryPoints: group.map(e => ({ in: e.in, out: relative(outdir, e.outfile).slice(0, -ext.length) })),
       outdir,
       outExtension: { '.js': ext },
     });
+    if (collectInputs && res.metafile) inputs.push(...Object.keys(res.metafile.inputs));
   }
+  return inputs;
 }
 
 async function bundleRouteModules(
@@ -850,7 +898,8 @@ async function bundleRouteModules(
   platform: 'node' | 'neutral' = 'node',
   /** When true, what-framework is kept external (caller bundles it). Default: false. */
   keepWhatFwExternal = false,
-): Promise<void> {
+  collectInputs = false,
+): Promise<string[]> {
   const entries = jobs.map(job => {
     const absPath = join(projectRoot, job.filePath);
     if (!existsSync(absPath)) {
@@ -861,7 +910,7 @@ async function bundleRouteModules(
   const externalList = keepWhatFwExternal
     ? ['what-framework', 'what-framework/*', ...NODE_EXTERNAL_BUILTINS]
     : [...NODE_EXTERNAL_BUILTINS];
-  await buildEntries(entries, {
+  return buildEntries(entries, {
     bundle: true,
     format: 'esm',
     target: 'es2022',
@@ -873,7 +922,7 @@ async function bundleRouteModules(
     plugins: [vuraCoreSelfResolvePlugin()],
     external: externalList,
     ...(platform === 'neutral' ? { banner: { js: 'const process = globalThis.process || { env: {} };' } } : {}),
-  });
+  }, collectInputs);
 }
 
 /**
@@ -886,8 +935,9 @@ async function bundleRouteModules(
 async function bundleTaskEntries(
   jobs: Array<{ sourcePath: string; outfile: string }>,
   projectRoot: string,
-): Promise<void> {
-  await buildEntries(jobs.map(job => ({ in: job.sourcePath, outfile: job.outfile })), {
+  collectInputs = false,
+): Promise<string[]> {
+  return buildEntries(jobs.map(job => ({ in: job.sourcePath, outfile: job.outfile })), {
     bundle: true,
     format: 'esm',
     target: 'es2022',
@@ -897,7 +947,7 @@ async function bundleTaskEntries(
     plugins: [vuraCoreSelfResolvePlugin()],
     external: [...NODE_EXTERNAL_BUILTINS],
     banner: { js: 'const process = globalThis.process || { env: {} };' },
-  });
+  }, collectInputs);
 }
 
 /** API modules, plus the optional global hooks file, under dist/server/api. */

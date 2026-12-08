@@ -11,9 +11,11 @@ export { buildManifest, routingOptions } from './manifest.js';
 export { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl } from './config.js';
 export { checkSecurityConfig } from './security-headers.js';
 export { build, pruneStaleOutputs } from './build.js';
+export { createBuildCache, hashKey } from './build-cache.js';
 export { precompressStaticAssets } from './precompress.js';
 export { vuraBrowserResolvePlugin } from './runtime-shim.js';
 export { renderStaticPages, layoutExportsLoader, generateClientPageEntry } from './static-render.js';
 export { vuraActionsStubPlugin } from './actions-build.js';
 
+export type { BuildCache, BuildCacheOptions } from './build-cache.js';
 export type { VuraConfig, ThenConfig } from './config.js';

@@ -1,4 +1,4 @@
-import { buildManifest, build, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets } from '@celsian/vura-core/build';
+import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets } from '@celsian/vura-core/build';
 import type { Plugin } from 'esbuild';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -238,7 +238,8 @@ async function buildInto(
   console.log(`  Found ${plural(manifest.pages.length, 'page')}`);
 
   // Shared esbuild helpers
-  const { build: esbuild } = await import('esbuild');
+  const esbuildMod = await import('esbuild');
+  const esbuild = esbuildMod.build;
 
   const cliRequire = createRequire(import.meta.url);
   const projectRequire = createRequire(join(root, 'package.json'));
@@ -254,6 +255,14 @@ async function buildInto(
   } catch {
     console.log('  Using built-in JSX runtime');
   }
+
+  const cache = await createBuildCache(root, {
+    esbuildVersion: esbuildMod.version ?? '',
+    jsxImportSource,
+    whatVersion: resolveWhatFrameworkVersion(root),
+    config,
+    publicVariantsDir,
+  });
 
   // Plugin to help esbuild resolve ESM-only package exports.
   // Searches from the project root first (the user's installed copy), then
@@ -404,98 +413,114 @@ async function buildInto(
     });
 
     const splitting = config.build?.splitting === true;
-    const result = await esbuild({
-      entryPoints: entries.map((entry, index) => ({
-        in: clientEntryPoint(index),
-        out: entry.outFile.replace(/\.js$/, ''),
-      })),
-      outdir: clientPagesDir,
-      write: false,
-      bundle: true,
-      format: 'esm',
-      ...(splitting
-        ? { splitting: true, metafile: true, entryNames: '[dir]/[name].[hash]', chunkNames: '_chunks/[name].[hash]' }
-        : {}),
-      target: 'es2022',
-      platform: 'browser',
-      // Production output. What's contract for a production build: define
-      // `__WHAT_DEV__` as false so the minifier drops every development
-      // branch, and resolve the `production` condition. `module` is listed
-      // because esbuild only adds it by default when `conditions` is unset.
-      minify: config.build?.minify !== false,
-      define: { __WHAT_DEV__: 'false' },
-      conditions: ['production', 'module'],
-      jsx: 'automatic',
-      jsxImportSource,
-      absWorkingDir: root,
-      // Browser-resolve first: a page that imports `@celsian/vura-core` for
-      // useLoaderData must get the pure client module here, not the package
-      // root, which reaches node:fs and cannot be bundled for a browser.
-      //
-      // The actions stub plugin is the security boundary for `src/actions/`:
-      // it answers onResolve, so esbuild never opens an action file for this
-      // bundle and nothing inside one can reach the browser.
-      plugins: [
-        clientEntriesPlugin(entries),
-        vuraBrowserResolvePlugin(),
-        vuraActionsStubPlugin({ projectRoot: root }),
-        browserEsmResolvePlugin,
-      ],
-      external: [],
-    });
-    if (splitting) {
-      const urlOf = (absPath: string) => `/_then/pages/${relative(clientPagesDir, absPath).replace(/\\/g, '/')}`;
-      // esbuild named every file after its content, so each is written as it
-      // came out. Only JavaScript: a CSS file a page imports was never written
-      // and nothing references it.
-      const jsFiles = result.outputFiles.filter((file) => file.path.endsWith('.js'));
-      const dirs = new Set(jsFiles.map((file) => dirname(file.path)));
-      await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
-      await Promise.all(jsFiles.map((file) => writeFile(file.path, file.contents)));
-      const metaOutputs = result.metafile!.outputs;
-      // The chunks an output loads before it runs: its static imports and
-      // theirs. A dynamic import() is fetched when it runs, not preloaded.
-      const staticImports = (output: string, seen: Set<string>): Set<string> => {
-        for (const imported of metaOutputs[output]?.imports ?? []) {
-          if (imported.kind !== 'import-statement' || imported.external || seen.has(imported.path)) continue;
-          seen.add(imported.path);
-          staticImports(imported.path, seen);
-        }
-        return seen;
-      };
-      for (const [output, meta] of Object.entries(metaOutputs)) {
-        const index = Number(meta.entryPoint?.match(/\?(\d+)$/)?.[1]);
-        const entry = entries[index];
-        if (!entry || !output.endsWith('.js')) continue;
-        const scriptPath = urlOf(resolve(root, output));
-        clientScripts[entry.page.filePath] = scriptPath;
-        clientPreloads[entry.page.filePath] = [...staticImports(output, new Set())].map((chunk) => urlOf(resolve(root, chunk)));
-        console.log(`    ◇ ${entry.page.urlPattern} → dist/static${scriptPath}`);
-      }
+    const minify = config.build?.minify !== false;
+    const browserKey = hashKey([
+      cache.envKey, 'browser', splitting, minify,
+      ...entries.map((e) => `${e.page.filePath}|${e.page.mode}|${e.contents}`),
+      JSON.stringify(manifest.actions ?? []),
+    ]);
+    type BrowserMeta = { scripts: Record<string, string>; preloads: Record<string, string[]>; chunks: number };
+    const browserHit = await cache.tryRestoreStage<BrowserMeta>('browser', browserKey, clientPagesDir, outDir);
+    if (browserHit) {
+      Object.assign(clientScripts, browserHit.meta.scripts);
+      Object.assign(clientPreloads, browserHit.meta.preloads);
       for (const entry of entries) {
-        if (!clientScripts[entry.page.filePath]) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
+        console.log(`    ◇ ${entry.page.urlPattern} → dist/static${clientScripts[entry.page.filePath]}`);
       }
-      const chunks = result.outputFiles.filter((file) => file.path.startsWith(join(clientPagesDir, '_chunks') + sep) && file.path.endsWith('.js')).length;
-      console.log(`    ◇ ${chunks} shared chunk${chunks === 1 ? '' : 's'} → dist/static/_then/pages/_chunks/`);
+      if (splitting) {
+        const chunks = browserHit.meta.chunks;
+        console.log(`    ◇ ${chunks} shared chunk${chunks === 1 ? '' : 's'} → dist/static/_then/pages/_chunks/`);
+      }
     } else {
-      const outputs = new Map(result.outputFiles.map((file) => [file.path, file.contents]));
-      const writes: Array<{ hashedPath: string; bundle: Buffer; page: (typeof entries)[number]['page']; scriptPath: string }> = [];
-      const dirs = new Set<string>();
-      for (const [index, entry] of entries.entries()) {
-        const contents = outputs.get(join(clientPagesDir, entry.outFile));
-        if (contents === undefined) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
-        const bundle = clientEntryBuffer(contents, index);
-        const bundleHash = createHash('sha256').update(bundle).digest('hex').slice(0, 12);
-        const hashedOutFile = entry.outFile.replace(/\.js$/, `.${bundleHash}.js`);
-        const hashedPath = join(clientPagesDir, hashedOutFile);
-        dirs.add(dirname(hashedPath));
-        writes.push({ hashedPath, bundle, page: entry.page, scriptPath: `/_then/pages/${hashedOutFile.replace(/\\/g, '/')}` });
+      const result = await esbuild({
+        entryPoints: entries.map((entry, index) => ({
+          in: clientEntryPoint(index),
+          out: entry.outFile.replace(/\.js$/, ''),
+        })),
+        outdir: clientPagesDir,
+        write: false,
+        bundle: true,
+        format: 'esm',
+        metafile: splitting || cache.enabled,
+        ...(splitting
+          ? { splitting: true, entryNames: '[dir]/[name].[hash]', chunkNames: '_chunks/[name].[hash]' }
+          : {}),
+        target: 'es2022',
+        platform: 'browser',
+        minify,
+        define: { __WHAT_DEV__: 'false' },
+        conditions: ['production', 'module'],
+        jsx: 'automatic',
+        jsxImportSource,
+        absWorkingDir: root,
+        plugins: [
+          clientEntriesPlugin(entries),
+          vuraBrowserResolvePlugin(),
+          vuraActionsStubPlugin({ projectRoot: root }),
+          browserEsmResolvePlugin,
+        ],
+        external: [],
+      });
+      const writtenRels: string[] = [];
+      let chunks = 0;
+      if (splitting) {
+        const urlOf = (absPath: string) => `/_then/pages/${relative(clientPagesDir, absPath).replace(/\\/g, '/')}`;
+        const jsFiles = result.outputFiles.filter((file) => file.path.endsWith('.js'));
+        const dirs = new Set(jsFiles.map((file) => dirname(file.path)));
+        await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
+        await Promise.all(jsFiles.map((file) => writeFile(file.path, file.contents)));
+        for (const file of jsFiles) writtenRels.push(relative(clientPagesDir, file.path).split(sep).join('/'));
+        const metaOutputs = result.metafile!.outputs;
+        const staticImports = (output: string, seen: Set<string>): Set<string> => {
+          for (const imported of metaOutputs[output]?.imports ?? []) {
+            if (imported.kind !== 'import-statement' || imported.external || seen.has(imported.path)) continue;
+            seen.add(imported.path);
+            staticImports(imported.path, seen);
+          }
+          return seen;
+        };
+        for (const [output, meta] of Object.entries(metaOutputs)) {
+          const index = Number(meta.entryPoint?.match(/\?(\d+)$/)?.[1]);
+          const entry = entries[index];
+          if (!entry || !output.endsWith('.js')) continue;
+          const scriptPath = urlOf(resolve(root, output));
+          clientScripts[entry.page.filePath] = scriptPath;
+          clientPreloads[entry.page.filePath] = [...staticImports(output, new Set())].map((chunk) => urlOf(resolve(root, chunk)));
+          console.log(`    ◇ ${entry.page.urlPattern} → dist/static${scriptPath}`);
+        }
+        for (const entry of entries) {
+          if (!clientScripts[entry.page.filePath]) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
+        }
+        chunks = jsFiles.filter((file) => file.path.startsWith(join(clientPagesDir, '_chunks') + sep)).length;
+        console.log(`    ◇ ${chunks} shared chunk${chunks === 1 ? '' : 's'} → dist/static/_then/pages/_chunks/`);
+      } else {
+        const outputs = new Map(result.outputFiles.map((file) => [file.path, file.contents]));
+        const writes: Array<{ hashedPath: string; rel: string; bundle: Buffer; page: (typeof entries)[number]['page']; scriptPath: string }> = [];
+        const dirs = new Set<string>();
+        for (const [index, entry] of entries.entries()) {
+          const contents = outputs.get(join(clientPagesDir, entry.outFile));
+          if (contents === undefined) throw new Error(`esbuild emitted no bundle for ${entry.page.filePath}`);
+          const bundle = clientEntryBuffer(contents, index);
+          const bundleHash = createHash('sha256').update(bundle).digest('hex').slice(0, 12);
+          const hashedOutFile = entry.outFile.replace(/\.js$/, `.${bundleHash}.js`);
+          const hashedPath = join(clientPagesDir, hashedOutFile);
+          dirs.add(dirname(hashedPath));
+          writes.push({ hashedPath, rel: hashedOutFile.replace(/\\/g, '/'), bundle, page: entry.page, scriptPath: `/_then/pages/${hashedOutFile.replace(/\\/g, '/')}` });
+        }
+        await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
+        await Promise.all(writes.map((w) => writeFile(w.hashedPath, w.bundle)));
+        for (const w of writes) {
+          writtenRels.push(w.rel);
+          clientScripts[w.page.filePath] = w.scriptPath;
+          console.log(`    ◇ ${w.page.urlPattern} → dist/static${w.scriptPath}`);
+        }
       }
-      await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
-      await Promise.all(writes.map((w) => writeFile(w.hashedPath, w.bundle)));
-      for (const w of writes) {
-        clientScripts[w.page.filePath] = w.scriptPath;
-        console.log(`    ◇ ${w.page.urlPattern} → dist/static${w.scriptPath}`);
+      if (cache.enabled && result.metafile) {
+        await cache.saveStage<BrowserMeta>('browser', browserKey, Object.keys(result.metafile.inputs), clientPagesDir, outDir, writtenRels, {
+          scripts: { ...clientScripts },
+          preloads: { ...clientPreloads },
+          chunks,
+        });
       }
     }
 
@@ -530,21 +555,32 @@ async function buildInto(
       ...(page.mode === 'client' ? (page.layouts ?? []).filter(layoutHasLoader) : page.layouts ?? []),
     ]))];
     const prerenderOutputs = new Map(prerenderModules.map((filePath, index) => [filePath, join(tmpDir, `page-${index}.mjs`)]));
-    await esbuild({
-      entryPoints: prerenderModules.map((filePath, index) => ({ in: resolve(root, filePath), out: `page-${index}` })),
-      outdir: tmpDir,
-      outExtension: { '.js': '.mjs' },
-      bundle: true,
-      splitting: true,
-      format: 'esm',
-      target: 'es2022',
-      platform: 'node',
-      jsx: 'automatic',
-      jsxImportSource,
-      absWorkingDir: root,
-      plugins: [serverEsmResolvePlugin],
-      external: sharedRuntimeExternals,
-    });
+    const prerenderKey = hashKey([cache.envKey, 'prerender', ...prerenderModules]);
+    const prerenderHit = await cache.tryRestoreStage('prerender', prerenderKey, tmpDir, outDir);
+    if (!prerenderHit) {
+      const preRes = await esbuild({
+        entryPoints: prerenderModules.map((filePath, index) => ({ in: resolve(root, filePath), out: `page-${index}` })),
+        outdir: tmpDir,
+        outExtension: { '.js': '.mjs' },
+        bundle: true,
+        splitting: true,
+        metafile: cache.enabled,
+        format: 'esm',
+        target: 'es2022',
+        platform: 'node',
+        jsx: 'automatic',
+        jsxImportSource,
+        absWorkingDir: root,
+        plugins: [serverEsmResolvePlugin],
+        external: sharedRuntimeExternals,
+      });
+      if (cache.enabled && preRes.metafile) {
+        const emittedRels = Object.keys(preRes.metafile.outputs)
+          .map((o) => relative(tmpDir, resolve(root, o)).split(sep).join('/'))
+          .filter((r) => !r.startsWith('..'));
+        await cache.saveStage('prerender', prerenderKey, Object.keys(preRes.metafile.inputs), tmpDir, outDir, emittedRels);
+      }
+    }
     const loadedModules = new Map<string, Promise<Record<string, unknown>>>();
     const loadModule = (filePath: string): Promise<Record<string, unknown>> => {
       const outFile = prerenderOutputs.get(filePath);
@@ -586,6 +622,7 @@ async function buildInto(
   const coreBuild = build(manifest, config, root, outDir, {
     publicVariantsDir,
     beforeAdapter: staticAndPublic,
+    cache,
   });
   // Suppress unhandled rejection if coreBuild rejects before we settle it below.
   let coreFailed = false;
@@ -601,13 +638,14 @@ async function buildInto(
     ? precompressStaticAssets([
         join(outDir, 'static'),
         { dir: join(outDir, 'public'), variantsDir: join(outDir, publicVariantsDir) },
-      ])
+      ], cache.precompress)
     : Promise.resolve(0);
 
   console.log('  Building...');
   const [precompressed, built] = await Promise.allSettled([precompressing, coreBuild]);
   if (precompressed.status === 'rejected') throw precompressed.reason;
   if (built.status === 'rejected') throw built.reason;
+  await cache.flush();
   const result = built.value;
   if (precompressed.value > 0) console.log(`  Precompressed static assets (${precompressed.value} brotli and gzip files)`);
 

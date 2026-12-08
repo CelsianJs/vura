@@ -3,6 +3,7 @@
  * cost of quality 11 (0.4 s vs 6 s of CPU in a 300-page build).
  */
 
+import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
@@ -51,12 +52,21 @@ async function listFiles(dir: string): Promise<string[]> {
   return files;
 }
 
+export interface PrecompressCache {
+  restore(srcHash: string, encoding: 'br' | 'gzip', targetPath: string): Promise<'restored' | 'uncompressible' | null>;
+  store(srcHash: string, encoding: 'br' | 'gzip', writtenPath: string | null): Promise<void>;
+  flush(): Promise<void>;
+}
+
 /**
  * Return the number of smaller copies written. Remove stale copies for files
  * that no longer qualify. Use a separate variants directory for authored
  * assets so generated copies cannot overwrite downloadable archives.
  */
-export async function precompressStaticAssets(dirs: (string | { dir: string; variantsDir: string })[]): Promise<number> {
+export async function precompressStaticAssets(
+  dirs: (string | { dir: string; variantsDir: string })[],
+  cache?: PrecompressCache,
+): Promise<number> {
   const sources = (await Promise.all(dirs.map(async entry => {
     const dir = typeof entry === 'string' ? entry : entry.dir;
     const files = await listFiles(dir);
@@ -73,8 +83,14 @@ export async function precompressStaticAssets(dirs: (string | { dir: string; var
   const compressOne = async ({ file, dir, variantsDir }: (typeof sources)[number]) => {
     const size = (await stat(file)).size;
     const contents = size >= PRECOMPRESS_MIN_BYTES ? await readFile(file) : null;
+    const srcHash = contents && cache ? createHash('sha256').update(contents).digest('hex') : null;
     for (const { encoding, suffix } of PRECOMPRESSED_ENCODINGS) {
       const target = variantsDir ? join(variantsDir, encoding, relative(dir, file)) : file + suffix;
+      if (srcHash && cache) {
+        const hit = await cache.restore(srcHash, encoding, target);
+        if (hit === 'restored') { written++; continue; }
+        if (hit === 'uncompressible') { await rm(target, { force: true }); continue; }
+      }
       const compressed = contents === null
         ? null
         : encoding === 'br'
@@ -83,9 +99,11 @@ export async function precompressStaticAssets(dirs: (string | { dir: string; var
       if (compressed && compressed.length < size) {
         if (variantsDir) await ensureDir(dirname(target));
         await writeFile(target, compressed);
+        if (srcHash && cache) await cache.store(srcHash, encoding, target);
         written++;
       } else {
         await rm(target, { force: true });
+        if (srcHash && cache) await cache.store(srcHash, encoding, null);
       }
     }
   };
