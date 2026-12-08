@@ -48,7 +48,7 @@ This applies when Vura selects `vura.config.ts`. Node 20.6 and later can initial
 | `cache` | `VuraCacheConfig` | `undefined` | ISR/on-demand revalidation cache. See the cache sub-keys below. |
 | `build.minify` | `boolean` | `true` | Minify the browser bundles `vura build` writes. Set `false` to read or debug production bundles; they stay in What production mode either way. `vura dev` never minifies. |
 | `build.splitting` | `boolean` | `false` | Move modules that several pages' browser bundles share, What Framework first among them, into content-hashed chunks under `dist/static/_then/pages/_chunks/`, and list the chunks each page's bundle imports as `<link rel="modulepreload">` in its HTML. A visit downloads fewer bytes in total, but the first page makes one request per chunk instead of one, so turn it on when your server or CDN speaks HTTP/2 or HTTP/3. `vura dev` never splits. |
-| `build.precompress` | `boolean` | `true` | Generate smaller brotli and gzip copies of compressible files of 1 KiB or more. Copies for `dist/static` sit alongside their source files. Public copies go under `dist/precompressed-public` so authored archive downloads keep their bytes. The Node server uses the highest accepted encoding q-value, preferring brotli on a tie. With an adapter, Vura leaves compression to the adapter. |
+| `build.precompress` | `boolean` | `true` | Generate smaller brotli and gzip copies of compressible files of 1 KiB or more. Copies for `dist/static` sit alongside their source files. Public copies go under `dist/precompressed-public` so authored archive downloads keep their bytes. Brotli uses adaptive `lgwin` capped at 16 (64 KiB) with a 4-encoder concurrency limit and up to 16 parallel cache-restore workers. The Node server uses the highest accepted encoding q-value, preferring brotli on a tie. With an adapter, Vura leaves compression to the adapter. Set `VURA_NO_CACHE=1` to bypass `.vura/cache/build`. |
 
 ## Routing
 
@@ -58,8 +58,22 @@ when it limits which files TypeScript processes. Lifecycle hooks keep their conv
 `src/api/_hooks.*` or `src/hooks.*`. Middleware and actions continue to use
 `src/middleware.*` and `src/actions/`.
 
-When starting Vite directly, pass the same `pages` and `api` options to
-`vuraPlugin()`. The `vura dev` command passes them through automatically.
+When starting Vite directly, import `vuraPlugin` from `@celsian/vura-vite-plugin`
+(the older `thenPlugin` name remains exported as a deprecated alias) and pass
+the same `pages`, `api`, `bodyLimit`, and `security` options:
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite';
+import { vuraPlugin } from '@celsian/vura-vite-plugin';
+
+export default defineConfig({
+  plugins: [vuraPlugin({ pages: { dir: 'src/pages' }, api: { dir: 'src/api' } })],
+});
+```
+
+The `vura dev` command passes your `vura.config` routing, body-limit, and
+security settings to `vuraPlugin()` automatically.
 
 ## Security headers
 
@@ -123,7 +137,7 @@ A page or layout loader that reads `ctx.request` makes its render private, inclu
 
 ```ts
 // vura.config.ts
-import { defineConfig } from '@celsian/vura-core';
+import { defineConfig } from '@celsian/vura-core/config';
 
 export default defineConfig({
   pages: {
@@ -138,7 +152,7 @@ export default defineConfig({
   cache: {
     store: 'filesystem',
     dir: '.vura/cache',
-    // revalidateSecret / cdn.apiToken: do NOT put secrets here — the generated
+    // revalidateSecret / cdn.apiToken: do NOT put secrets here. The generated
     // entry reads VURA_REVALIDATE_SECRET / VURA_CDN_API_TOKEN at runtime.
   },
 });

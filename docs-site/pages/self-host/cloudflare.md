@@ -197,7 +197,16 @@ cloudflareAdapter({
 })
 ```
 
-The `__cf_env` and `__cf_ctx` fields are intentionally narrow — they expose CF-specific bindings without changing the shared `req` type used across all adapters.
+The `__cf_env` and `__cf_ctx` fields are intentionally narrow: they expose CF-specific bindings without changing the shared `req` type used across all adapters.
+
+## Request and response parity
+
+Cloudflare route handlers preserve the same request and response semantics as the Node server:
+
+- **Raw `Response` headers and `Set-Cookie`:** returning a raw `new Response(...)` merges headers and `Set-Cookie` values written through `reply.header()` or `cookieSession` without clobbering the response's own `Content-Type` or cookies.
+- **Repeated query parameters:** `?tag=a&tag=b` arrives as `['a', 'b']` (via `queryFromUrl`), matching Node, `vura dev`, and AWS Lambda.
+- **Scheduled tasks:** cron triggers run through the same retry, per-attempt timeout, and `ctx.step` runner as Node.
+- **Escaped `wrangler.toml` generation:** Worker names, bindings, and route strings are serialized with `JSON.stringify` to prevent TOML injection.
 
 ---
 

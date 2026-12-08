@@ -45,8 +45,9 @@ The `schedule` field takes a standard five-field cron expression:
 ```
 
 When the task has a schedule, the cron engine starts automatically with the
-production server. Scheduled runs receive `{ _cron: true }` as `ctx.input`.
-Manual triggers receive whatever JSON body was posted to `/__tasks/<name>`.
+production server. Scheduled runs receive `{ _cron: true, _schedule: '<cron>' }`
+as `ctx.input`. Manual triggers receive whatever JSON body was posted to
+`/__tasks/<name>`.
 
 ## Running a task manually
 
@@ -192,20 +193,22 @@ the platform's durable broker, which gives you at-least-once delivery and
 honours `delaySeconds` durably.
 
 **Self-hosted / local.** Without those env vars, `enqueue()` posts the payload
-directly to your app's own `/__tasks/<name>` endpoint (authorised with
-`THEN_TASK_SECRET`, or plain localhost in dev). This has **no durable queue**:
-`delaySeconds` becomes a best-effort in-process timer, and a process restart
-loses pending delayed runs. Set `VURA_LOCAL_TASK_URL` to override the target
-base URL if your app does not listen on `http://127.0.0.1:$PORT`.
+directly to your app's own `/__tasks/<name>` endpoint (passing `THEN_TASK_SECRET`
+when set, or plain localhost in dev; the server validates `VURA_TASK_SECRET` in
+constant time and accepts `THEN_TASK_SECRET` as a legacy fallback). This has
+**no durable queue**: `delaySeconds` becomes a best-effort in-process timer,
+and a process restart loses pending delayed runs. Set `VURA_LOCAL_TASK_URL` to
+override the target base URL if your app does not listen on
+`http://127.0.0.1:$PORT`.
 
 ## Manual HTTP trigger
 
 In production, POST to `/__tasks/<name>` with a `Bearer` token matching
-`THEN_TASK_SECRET`:
+`VURA_TASK_SECRET` (legacy `THEN_TASK_SECRET` is still accepted as a fallback):
 
 ```sh
 curl -s -X POST http://localhost:3000/__tasks/cleanup \
-  -H "Authorization: Bearer $THEN_TASK_SECRET" \
+  -H "Authorization: Bearer $VURA_TASK_SECRET" \
   -H "Content-Type: application/json" \
   -d '{"dryRun":true}'
 ```
@@ -220,8 +223,8 @@ If the task exports an `input` schema and the posted payload is
 invalid, the trigger responds `400` with the standard validation body and never
 starts a run.
 
-In development with no `THEN_TASK_SECRET` set, localhost requests are allowed
-without a token.
+In development with no `VURA_TASK_SECRET` (or `THEN_TASK_SECRET`) set, localhost
+requests are allowed without a token.
 
 ## Durable steps (`ctx.step`)
 
@@ -350,8 +353,11 @@ process — no external queue or separate worker process is required. The cron
 engine is the Celsian cron scheduler, which fires in-process.
 
 On Cloudflare Workers, task cron schedules are wired to the Worker's
-`scheduled` event via `wrangler.toml` cron triggers. The adapter generates
-this automatically when it detects scheduled task routes.
+`scheduled` event via `wrangler.toml` cron triggers. On AWS Lambda, task cron
+schedules are wired to EventBridge `Schedule` events in `template.yaml`. Both
+serverless adapters run scheduled handlers with the same retries, per-attempt
+timeouts, `ctx.step` API, and `{ _cron: true, _schedule }` input as the Node
+server.
 
 ## Next
 

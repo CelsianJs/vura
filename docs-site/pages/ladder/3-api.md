@@ -26,13 +26,17 @@ export async function POST(req: CelsianRequest, reply: CelsianReply) {
 
 `req.parsedBody` is the parsed JSON body. `req.query` is the querystring as
 a plain object: a key that appears once is a string, a repeated key
-(`?tag=a&tag=b`) is an array of strings in order, on every target.
-`req.params` has path params for dynamic routes, decoded
-(`src/api/orders/[id].ts` → `req.params.id`). A catch-all route gets the
+(`?tag=a&tag=b`) is an array of strings in order, on every target (Node,
+standalone `vura dev`, Vite, `dist/functions/`, Cloudflare Workers, and AWS
+Lambda). `req.params` has path params for dynamic routes, decoded
+(`src/api/orders/[id].ts` -> `req.params.id`). A catch-all route gets the
 rest of the path as one string: `src/api/files/[...path].ts` answers
 `/api/files/a/b` with `req.params.path` set to `'a/b'`. A malformed escape
 in a param, such as `%ZZ`, is answered with a 400 before the route and its
-`onRequest` hooks run. Both are the same on every target.
+`onRequest` hooks run. Handlers that return a raw `new Response(...)` also
+preserve headers and `Set-Cookie` values written via `reply.header()` or
+`cookieSession` without overwriting the response's own `Content-Type` or
+cookies, across every target.
 
 ## It runs on Function compute by default
 
@@ -112,10 +116,10 @@ schemas have Zod's `parse` and `safeParse`.
 ## Calling an API route from a page
 
 There is no generated RPC client. Call routes via `fetch` and share the
-TypeScript types by hand — this is the honest pattern in Vura 0.4:
+TypeScript types directly:
 
 ```ts
-// src/lib/api.ts  — shared types and thin fetch wrappers
+// src/lib/api.ts  (shared types and thin fetch wrappers)
 export interface Order {
   id: string;
   item: string;

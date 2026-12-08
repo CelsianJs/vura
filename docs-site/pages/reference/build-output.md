@@ -52,6 +52,32 @@ speaks HTTP/1.1.
 
 ---
 
+## Incremental build cache and parallel precompression
+
+`vura build` keeps a content-addressed build cache under `.vura/cache/build` so
+warm rebuilds skip unchanged esbuild stages and compression work:
+
+- **Content-addressed stage cache:** each build stage is keyed by a SHA-256 hash
+  of its actual esbuild metafile inputs (project source files hashed by content,
+  `node_modules` inputs fingerprinted by size/mtime/inode stat metadata),
+  combined with `package.json`, `vura.config.*`, Node/esbuild/What versions, and
+  core build-module signatures.
+- **Reflink restores and overlapped writes:** unchanged stage outputs restore
+  with copy-on-write reflinks (`COPYFILE_FICLONE`) when the filesystem supports
+  them. Background cache writes overlap with subsequent build phases and flush
+  before atomic `dist/` publication.
+- **Fresh build-time rendering:** static and hybrid page HTML rendering always
+  executes fresh so dynamic build-time loaders stay current.
+- **Parallel precompression:** compressible assets of 1 KiB or larger are
+  precompressed to `.br` (Brotli quality 9 with adaptive `BROTLI_PARAM_LGWIN`
+  capped at 16 / 64 KiB to keep encoder memory bounded) and `.gz` (level 9),
+  cached by source content hash. Up to 16 workers restore cached variants in
+  parallel while a 4-slot semaphore caps concurrent native encoders.
+- **Bypass the cache:** set `VURA_NO_CACHE=1` to force a cold build without
+  reading or writing `.vura/cache/build`.
+
+---
+
 ## Each server module is bundled separately
 
 This is worth knowing before you write anything that expects shared state.
@@ -169,7 +195,7 @@ The one that carries dependencies is **`dist/package.json`**:
 ```json
 {
   "type": "module",
-  "dependencies": { "what-framework": "0.13.3" }
+  "dependencies": { "what-framework": "0.15.0" }
 }
 ```
 

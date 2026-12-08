@@ -269,20 +269,29 @@ Per mode, that means:
 
 This dispatch order is locked in by the self-host audit (`tests/self-host-audit/`, assertions A10–A12): one booted entry serves a static `/`, a client shell + bundle, and a prerendered hybrid page, alongside the API/ISR/WebSocket/task assertions A0–A9.
 
-## Build output summary (v0.4)
+## Document shell escaping
+
+When Vura wraps prerendered and server-rendered pages in its HTML document shell (`documentShell`), all metadata and asset references are escaped by default:
+
+- Page `<title>`, stylesheet `href`, `<script type="module" src>`, and `<link rel="modulepreload" href>` attributes are HTML-escaped.
+- `<meta>` attribute names are validated against a strict identifier pattern (invalid attribute names throw) and all values are HTML-escaped.
+- Inline `<style>` blocks escape closing `</style` sequences (`<\/style`) so style strings cannot break out of the tag.
+
+## Build output summary
 
 ```
 dist/
-  static/           ← static, client, and hybrid pages
+  static/                  static, client, and hybrid pages
     about/index.html
-    dashboard/index.html   (client — shell only)
-    landing/index.html     (hybrid — prerendered + hydration bundle)
+    dashboard/index.html   (client: shell only)
+    landing/index.html     (hybrid: prerendered + hydration bundle)
     _then/pages/
-      dashboard.js          (client bundle)
-      landing.js            (hybrid hydration bundle)
+      dashboard.<hash>.js  (content-hashed client bundle)
+      landing.<hash>.js    (content-hashed hybrid hydration bundle)
+  precompressed-public/    generated .br/.gz copies for public/ assets
   server/
-    entry.js         ← unified server handles server-mode pages at request time
+    entry.js               unified server handles server-mode pages at request time
   manifest.json
-  Dockerfile         ← emitted only when hot routes are present
-  fly.toml           ← emitted only when hot routes are present
+  Dockerfile               emitted only when hot routes are present
+  fly.toml                 emitted only when hot routes are present
 ```

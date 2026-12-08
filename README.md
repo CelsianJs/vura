@@ -1,10 +1,12 @@
 # Vura
 
-Vura is an MIT full-stack meta-framework built on What Framework and CelsianJS — static pages, cached SSR, typed API routes, websocket hot routes, and background tasks in one project, self-hostable anywhere.
+Vura is an MIT full-stack meta-framework built on What Framework and CelsianJS: static pages, cached SSR, typed API routes, websocket hot routes, and background tasks in one project, self-hostable anywhere.
+
+Docs are versioned at [vura.io](https://vura.io) (defaulting to the latest `v0.10` release at canonical root URLs, with archived `v0.9` snapshots under `/v/0.9/` and agent feeds at `/llms.txt` and `/llms-full.txt`). See [docs/releases/v0.10.0.md](./docs/releases/v0.10.0.md) and [CHANGELOG.md](./CHANGELOG.md) for what changed in `v0.10.0`.
 
 ## License: MIT, forever
 
-Vura is MIT-licensed and will stay MIT-licensed — no relicensing, ever, and no
+Vura is MIT-licensed and will stay MIT-licensed: no relicensing, ever, and no
 framework feature will ever be moved behind the managed platform. Websockets,
 cache revalidation, ordinary tasks, and cron run in the self-hosted Node output. This
 commitment is written down in [GOVERNANCE.md](./GOVERNANCE.md) and enforced by
@@ -21,7 +23,7 @@ standalone durable execution remains a portability gap.
 pnpm add @celsian/vura-core @celsian/vura-cli @celsian/vura-adapter-vura
 ```
 
-The CLI exposes `vura` as the installed command. The package was historically named `then`/`thenjs`; `then` is a shell reserved word and was never a safe script name. Only `vura` ships as a bin — use it in all scripts.
+The CLI exposes `vura` as the installed command (supporting `--version`/`-v`, per-subcommand `vura <command> --help`, strict unknown-flag checks, and `vura mcp` for coding agents). The package was historically named `then`/`thenjs`; `then` is a shell reserved word and was never a safe script name. Only `vura` ships as a bin; use it in all scripts.
 
 ## Requirements
 
@@ -121,7 +123,7 @@ sam deploy --guided --template-file dist/template.yaml
 
 ## Page modes and build output
 
-`vura build` now emits deployable build-time output for every non-server page mode:
+`vura build` uses a content-addressed incremental build cache under `.vura/cache/build` (set `VURA_NO_CACHE=1` to bypass) with parallel Brotli/gzip precompression, atomic staging publication, and deployable build-time output for every non-server page mode:
 
 - `static` pages prerender to `dist/static/<route>/index.html` with no framework JavaScript added.
 - `client` pages prerender a loading shell and emit a browser module under `dist/static/_then/pages/*.js`; the HTML references that module.
@@ -130,21 +132,28 @@ sam deploy --guided --template-file dist/template.yaml
 
 The generated Node server serves API routes and server-mode runtime pages, then
 falls back to `dist/static` for static, client, and prerendered hybrid pages.
+All targets (Node, `dist/functions/`, Cloudflare Workers, and AWS Lambda) preserve
+raw `Response` headers and `Set-Cookie` values merged from `reply.header()` or
+`cookieSession`, pass repeated query parameters as arrays (`queryFromUrl`),
+escape HTML/URL/inline-`<style>` output in `documentShell`, and reject malformed
+`Host` headers and protocol-relative targets with `400 Bad Request`. Task admin
+and local admin endpoints validate secrets in constant time (`VURA_TASK_SECRET`,
+`X-Vura-Admin-Token`, with legacy `THEN_*` aliases supported).
 Cloudflare and Lambda support these page modes, but do not execute
 `src/middleware.ts` or server actions; enforce authorization inside handlers and
 loaders on those targets. See the [target limitations](https://vura.io/self-host/).
 
 ## Packages
 
-- `@celsian/vura-contract` — dependency-free legacy/v1 manifest validation and capability evaluation ([contract and rollout guide](packages/contract/README.md)); introduced in 0.8.2 and used by Node build/server-entry readers from 0.8.3.
-- `@celsian/vura-core` — manifest scanning, build pipeline, generated production server, and runtime helpers.
-- `@celsian/vura-cli` — `vura` command-line interface (historically named `then`/`thenjs`; only `vura` ships as a bin).
-- `create-vura`: project scaffolder (`npm create vura@latest my-app`).
-- `@celsian/vura-adapter-lambda` — AWS Lambda/API Gateway deployment artifacts.
-- `@celsian/vura-adapter-cloudflare` — Cloudflare Workers deployment artifacts.
-- `@celsian/vura-adapter-vura` — managed Vura preview and production deployment.
-- `@celsian/vura-vite-plugin` — Vite integration.
-- `@celsian/vura-compiler` — pure JavaScript static route/page scanner and JSX import prepender.
+- `@celsian/vura-contract`: dependency-free legacy/v1 manifest validation and capability evaluation ([contract and rollout guide](packages/contract/README.md)); introduced in 0.8.2 and used by Node build/server-entry readers from 0.8.3.
+- `@celsian/vura-core`: manifest scanning, incremental build pipeline, generated production server, and runtime helpers (`defineConfig` via `@celsian/vura-core/config`, build helpers via `@celsian/vura-core/build`).
+- `@celsian/vura-cli`: `vura` command-line interface with `--version`/`-v`, per-subcommand `--help`, `vura mcp`, and exported TypeScript types.
+- `create-vura`: project scaffolder (`npm create vura@latest my-app`, with `--version`/`-v` and strict flag validation).
+- `@celsian/vura-adapter-lambda`: AWS Lambda/API Gateway deployment artifacts with `realpath` asset containment, binary base64 handling, and EventBridge scheduled tasks.
+- `@celsian/vura-adapter-cloudflare`: Cloudflare Workers deployment artifacts with Workers Static Assets and scheduled tasks.
+- `@celsian/vura-adapter-vura`: managed Vura preview and production deployment with structured error throwing (`vura login`, `VURA_PROJECT_ID` / `vura projects create`).
+- `@celsian/vura-vite-plugin`: Vite integration exporting `vuraPlugin` (`thenPlugin` kept as a deprecated alias).
+- `@celsian/vura-compiler`: pure JavaScript static route/page scanner and JSX import prepender.
 - `@celsian/vura-compiler-native` (private prototype): SWC-based Rust route scanner and native watcher (unpublished, source-only).
 
 ## Community and governance

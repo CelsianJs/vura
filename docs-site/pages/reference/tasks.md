@@ -46,7 +46,7 @@ Export a `schedule` — a standard five-field cron expression — to run the tas
 export const schedule = '*/15 * * * *'; // every 15 minutes
 ```
 
-When a task has a schedule, the cron engine starts with the server. Scheduled runs receive `{ _cron: true }` as `ctx.input` and **skip input validation**. Set `VURA_DISABLE_IN_PROCESS_CRON=1` to turn off the in-process scheduler (e.g. when an external scheduler drives runs).
+When a task has a schedule, the cron engine starts with the server. Scheduled runs receive `{ _cron: true, _schedule: '<cron>' }` as `ctx.input` and **skip input validation**. On Cloudflare Workers and AWS Lambda, scheduled tasks run through the same retry, per-attempt timeout, and `ctx.step` runner, with `_schedule` set to the configured cron expression (including on Lambda EventBridge). Set `VURA_DISABLE_IN_PROCESS_CRON=1` to turn off the in-process scheduler (e.g. when an external scheduler drives runs).
 
 ---
 
@@ -72,8 +72,8 @@ Validation runs on every payload-bearing path — the CLI, the `/__tasks/<name>`
 ```ts
 export async function POST(ctx) {
   ctx.attempt; // 1-based attempt number
-  ctx.input;   // validated payload (or { _cron: true } for scheduled runs)
-  ctx.step;    // durable-execution API — see below
+  ctx.input;   // validated payload (or { _cron: true, _schedule } for scheduled runs)
+  ctx.step;    // durable-execution API (see below)
 }
 ```
 
@@ -104,7 +104,7 @@ enqueue(taskName: string, payload?: unknown, opts?: EnqueueOptions): Promise<Enq
 `enqueue()` returns the run record (`{ runId, status }`; extra fields preserved) and **throws** on a network or non-2xx failure — it never swallows errors.
 
 - **On the platform.** `VURA_TASK_ENQUEUE_URL` and `VURA_TASK_ENQUEUE_TOKEN` are injected automatically; `enqueue()` posts to the durable broker (at-least-once delivery, durable `delaySeconds`).
-- **Self-hosted / local.** Without those vars, `enqueue()` posts to your app's own `/__tasks/<name>` endpoint (authorized with `THEN_TASK_SECRET`, or plain localhost in dev). No durable queue: `delaySeconds` is a best-effort in-process timer that a restart loses. Set `VURA_LOCAL_TASK_URL` to override the target base URL.
+- **Self-hosted / local.** Without those vars, `enqueue()` posts to your app's own `/__tasks/<name>` endpoint (passing `THEN_TASK_SECRET` as a bearer token when set, or plain localhost in dev; the server accepts `VURA_TASK_SECRET` with `THEN_TASK_SECRET` as a legacy fallback). No durable queue: `delaySeconds` is a best-effort in-process timer that a restart loses. Set `VURA_LOCAL_TASK_URL` to override the target base URL.
 
 ---
 
@@ -190,11 +190,11 @@ Task names derive from the file path: `/api/report` → `report`, `/api/jobs/not
 | `POST /__tasks/<name>` | Enqueue a run; responds `202 { id, status: "running" }` immediately (does not wait). |
 | `GET /__tasks/<id>` | Poll a run's job — includes `ok`, `attempts`, and any `suspended` waitpoint. |
 
-In production, `/__tasks/*` requires `Authorization: Bearer $THEN_TASK_SECRET`. In dev with no secret set, localhost requests are allowed without a token.
+In production, `/__tasks` and `/__tasks/*` require `Authorization: Bearer $VURA_TASK_SECRET` (validated in constant time via `timingSafeStringEqual`; legacy `THEN_TASK_SECRET` is still accepted as a fallback). Prefix matching is exact, so paths like `/__tasks-other` are not treated as task admin routes. In dev with no secret set, localhost requests are allowed without a token.
 
 ```sh
 curl -s -X POST http://localhost:3000/__tasks/cleanup \
-  -H "Authorization: Bearer $THEN_TASK_SECRET" \
+  -H "Authorization: Bearer $VURA_TASK_SECRET" \
   -H "Content-Type: application/json" \
   -d '{"dryRun":true}'
 ```
@@ -227,8 +227,9 @@ Every execution produces an envelope carrying the full retry history:
 
 | Target | Behavior |
 |---|---|
-| Node / VPS, Docker, Fly, Railway | Tasks run inside the same server process. The in-process cron engine fires schedules. No external queue or worker needed. |
-| Cloudflare Workers | Cron schedules are wired to the Worker's `scheduled` event via generated `wrangler.toml` triggers. |
+| Node / VPS, Docker, Fly, Railway | Tasks run inside the same server process. The in-process cron engine fires schedules with `{ _cron: true, _schedule }`. No external queue or worker needed. |
+| Cloudflare Workers | Cron schedules are wired to the Worker's `scheduled` event via generated `wrangler.toml` triggers, applying retries, per-attempt timeouts, and `ctx.step`. |
+| AWS Lambda | Cron schedules are wired to EventBridge `Schedule` events in `template.yaml`, applying retries, per-attempt timeouts, `ctx.step`, and the configured cron expression in `input._schedule`. |
 | Vura Platform | Broker integration for at-least-once delivery, durable `delaySeconds`, and `ctx.step` suspend/resume; requires managed-service access. |
 
 See [Route kinds](/reference/route-kinds) and the [Adapters reference](/reference/adapters) for the full per-target picture.

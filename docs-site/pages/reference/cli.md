@@ -54,7 +54,9 @@ That is the default scaffold. With `vite` installed in the project, `vura dev` r
 
 File changes in the configured API and page directories are picked up without restart. Type changes to route config (e.g. changing `kind`) require a page reload.
 
-Without Vite, a save rebuilds only the bundles that import the changed file, and open pages reload once all of them build. Other modules keep their instance, and their module-level state, until a file they import changes. Adding, removing or reconfiguring a route rebuilds everything. While a save fails to build, the dev server keeps serving the last version that built and prints the error.
+Without Vite, a save rebuilds only the bundles that import the changed file, and open pages reload once all of them build. Other modules keep their instance, and their module-level state, until a file they import changes. Adding, removing or reconfiguring a route rebuilds everything. While a save fails to build, the dev server keeps serving the last version that built and prints the error. When a page or loader throws at request time, both standalone `vura dev` and the Vite plugin render an escaped HTML error overlay showing the error name, message, source location, and stack trace (production responses remain masked).
+
+Request URLs are parsed with the same `parseIncomingUrl` guard used in production, rejecting malformed `Host` headers and protocol-relative targets (`//evil.com`) with `400 Bad Request`. Repeated query parameters (`?tag=a&tag=b`) are passed as arrays to pages, API routes, and middleware, matching production. Set `VURA_CORS_ORIGIN` (legacy `THEN_CORS_ORIGIN` is still accepted) to enable automatic CORS headers and preflight responses during standalone development.
 
 Hot routes that export a `websocket()` handler accept WebSocket upgrades in dev (requires the `ws` package; `create-vura --hot` adds it). Edits to a hot route file apply on the next connection, and per-route `origins` allowlists are enforced just like in production.
 
@@ -107,6 +109,8 @@ No flags. Reads the first project config it finds in the current directory: `vur
 That is the default scaffold plus a task route and a `server` page. Function routes are counted as `serverless`, the manifest's name for them. The client page `/dashboard` is also rendered at build time: its HTML shell is static and its bundle hydrates it.
 
 `dist/Dockerfile` and `dist/fly.toml` are emitted only when hot routes are present in the project.
+
+Warm rebuilds reuse content-addressed stage artifacts and precompressed `.br`/`.gz` variants from `.vura/cache/build` (using `COPYFILE_FICLONE` reflinks when available) while still rendering build-time pages fresh. Set `VURA_NO_CACHE=1` to force a clean, uncached build. See [Build output](/reference/build-output/) for cache details.
 
 ---
 
@@ -201,7 +205,7 @@ vura admin [--port <n>] [--host <addr>]
 
 The dashboard scans your project with `buildManifest`, shows API routes and pages, reports which build artifacts exist under `dist/`, and lets you **edit `.env` and `.env.local`** in the browser.
 
-**Loopback only, by design.** Because the dashboard reads and writes local secrets, `vura admin` refuses to bind to a non-loopback host and exits with an error. Its API is additionally guarded by a per-session token and same-origin checks.
+**Loopback only, by design.** Because the dashboard reads and writes local secrets, `vura admin` refuses to bind to a non-loopback host and exits with an error. Its API validates the per-session token in constant time via `X-Vura-Admin-Token` (legacy `X-Then-Admin-Token` is still accepted), enforces same-origin checks, and rejects malformed `Host` headers and protocol-relative targets with `400 Bad Request`.
 
 **Expected output:**
 
@@ -420,9 +424,10 @@ npx create-vura [project-name] [--hot] [--tasks] [--no-install] [--dry-run]
 | `--tasks` | Add `src/api/cleanup.ts`, a scheduled task route. |
 | `--no-install` | Write files but skip dependency installation. Useful for CI or offline environments. |
 | `--dry-run` | Print what would be written without touching the filesystem. |
+| `--version` / `-v` | Print the installed `create-vura` version and exit. |
 | `--help` / `-h` | Print usage. |
 
-When `project-name` is omitted, the scaffolder prompts interactively.
+Unknown flags exit `1` and name the unsupported flag instead of being silently ignored. When `project-name` is omitted, the scaffolder prompts interactively.
 
 **Expected output:**
 

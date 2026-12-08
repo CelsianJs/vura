@@ -163,7 +163,7 @@ interface LoaderContext {
 }
 ```
 
-`notFound()` and `redirect()` **return** an error for you to throw, so the throw is visible at the call site and TypeScript narrows the code after it:
+`notFound()` and `redirect()` **return** an error for you to throw, so the throw is visible at the call site and TypeScript narrows the code after it. Repeated query keys (`?tag=a&tag=b`) are always passed to `ctx.query` as string arrays (`['a', 'b']`) across Node, standalone `vura dev`, Vite, Cloudflare Workers, and AWS Lambda:
 
 ```ts
 if (!session) throw ctx.redirect('/login');   // 302 by default

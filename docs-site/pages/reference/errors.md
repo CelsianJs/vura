@@ -96,7 +96,9 @@ Error bodies are **sanitized in production** so you never leak internals. The mo
 { "error": "Internal Server Error", "code": "INTERNAL_ERROR" }
 ```
 
-`4xx` errors keep their message in both modes — they're client-facing by design (a `404` message is meant to be read). Only `5xx` messages are masked in production, since those can carry internal detail.
+`4xx` errors keep their message in both modes: they are client-facing by design (a `404` message is meant to be read). Malformed `Host` headers and protocol-relative request targets (`//evil.com`) are rejected early with `400 Bad Request` across the production server, standalone `vura dev`, `vura admin`, the Vite plugin, and WebSocket upgrades. Only `5xx` messages are masked in production, since those can carry internal detail.
+
+On HTML page routes during development (`vura dev` and the Vite plugin), uncaught render and loader errors display an HTML-escaped error overlay (`formatDevErrorHtml`) with the error name, message, source location, and stack trace. Production servers continue to return a sanitized error page with no stack trace.
 
 ---
 
@@ -143,5 +145,6 @@ export const onError = [
 | `sendErrorResponse(reply, error, mode?)` | Format and send the error through a `reply`. |
 | `getErrorMode()` | `'development'` or `'production'`, from `NODE_ENV`. |
 | `renderErrorPage(error, options?)` | Render an HTML error page (dev shows the stack; prod shows a generic page). Accepts a `customHandler` that can return HTML or `null` to fall back. |
+| `formatDevErrorHtml(error, heading?)` | Render an HTML-escaped development error overlay with error name, message, source location, and stack trace (development only). |
 | `setGlobalErrorHandler(fn)` / `getGlobalErrorHandler()` | Set / read the global reporting handler. |
 | `reportError(error, context?, logger?)` | Log and forward an error to the global handler. |

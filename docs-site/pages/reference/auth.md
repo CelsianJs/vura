@@ -76,7 +76,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 - Prototype-poisoning keys (`__proto__`, `constructor`, `prototype`) are stripped on both read and write.
 - An incoming cookie value over 4096 bytes is not verified and yields a fresh session. No browser sends one.
 
-> **Pitfall — raw `Response` returns.** The cookie is committed on plain-object returns, string returns, and `reply.json` / `reply.html` / `reply.send`. A handler that returns a raw `new Response(...)` bypasses the commit path, so **no `Set-Cookie` is emitted** in that case. Use `reply.json()` (or return a plain object) from any route that changes the session.
+> **Raw `Response` returns preserve headers and `Set-Cookie`.** Session cookies committed by `cookieSession` and headers written through `reply.header()` are merged onto plain-object returns, string returns, `reply.json` / `reply.html` / `reply.send`, and raw `new Response(...)` returns alike across the Node server, `dist/functions/`, Cloudflare Workers, and AWS Lambda. A response's own `Content-Type` and existing `Set-Cookie` headers are preserved rather than overwritten.
 
 ---
 
@@ -224,3 +224,12 @@ export const onRequest = [
 Verified requests then expose the token payload on `req.user`. Signing tokens (`app.jwt.sign(...)`) and the plugin-registration form require direct access to the underlying app — see the [Programmatic server](/reference/server) reference for building an app with `createApiApp` / `createApp`.
 
 > **Cookie session or JWT?** Use **cookie sessions** for classic web apps where the browser is the client (login form, server-rendered pages). Use **JWT** for machine-to-machine APIs and mobile clients that send a bearer token. They can coexist.
+
+---
+
+## Constant-time token verification and `VURA_*` auth env vars
+
+Internal framework auth surfaces compare secrets in constant time using `timingSafeStringEqual` (exported from `@celsian/vura-core`), which hashes both inputs with SHA-256 before `crypto.timingSafeEqual` so comparison timing never depends on secret length:
+
+- **Task admin (`/__tasks`):** checks `Authorization: Bearer <secret>` against `VURA_TASK_SECRET` (with legacy `THEN_TASK_SECRET` supported as a fallback) across the production Node server, `vura dev`, and the Vite plugin. Path matching is exact (`/__tasks` and `/__tasks/...`), so unrelated paths such as `/__tasks-other` do not enter task admin auth.
+- **Local admin dashboard (`vura admin`):** checks the per-session token in constant time via `X-Vura-Admin-Token` (legacy `X-Then-Admin-Token` is still accepted) and binds strictly to loopback addresses.

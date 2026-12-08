@@ -140,7 +140,9 @@ to a persistent host.
 [vura] N hot route(s) cannot run on cloudflare and were not bundled: /api/live/room — deploy them to a persistent host (see /self-host/)
 ```
 
-**Task routes on Cloudflare:** the generated `wrangler.toml` includes a `[triggers]` cron block for task routes that have a `schedule` export. The Worker's `scheduled` handler dispatches these.
+**Task routes on Cloudflare:** the generated `wrangler.toml` includes a `[triggers]` cron block for task routes that have a `schedule` export. The Worker's `scheduled` handler dispatches these through the same retry, per-attempt timeout, and `ctx.step` runner as the Node server.
+
+**Header, cookie, and query-param parity:** handlers returning a raw `new Response(...)` merge headers and `Set-Cookie` values written via `reply.header()` or `cookieSession` without overwriting the response's own `Content-Type` or cookies. Repeated query parameters (`?tag=a&tag=b`) are passed as string arrays (`['a', 'b']`) via `queryFromUrl`, matching Node and Lambda. Interpolated strings in generated `wrangler.toml` and server entries are escaped with `JSON.stringify`.
 
 **Escape hatches:** the Cloudflare `env` and `ctx` objects are attached to the request as `req.__cf_env` and `req.__cf_ctx`. These are intentionally narrow — they let you reach KV, D1, or `ctx.waitUntil()` without breaking the shared request type used across adapters.
 
@@ -217,7 +219,9 @@ sam deploy --guided
 
 Or shorthand after the first deploy: `sam deploy` (reads `samconfig.toml`).
 
-**Route kind support:** serverless, task (via EventBridge `Schedule` event). Hot routes are not supported.
+**Route kind support:** serverless, task (via EventBridge `Schedule` event, running with retries, per-attempt timeouts, `ctx.step`, and the configured cron expression in `input._schedule`). Hot routes are not supported.
+
+**Header, cookie, query-param, and binary parity:** handlers returning a raw `new Response(...)` merge headers and `Set-Cookie` values written via `reply.header()` or `cookieSession` without overwriting the response's own `Content-Type` or cookies. Repeated query parameters (`?tag=a&tag=b`) arrive as string arrays (`['a', 'b']`) via `queryFromUrl`. Non-text and content-encoded response bodies are base64-encoded for API Gateway so binary bytes are never corrupted, and static asset lookups inside `VuraPagesFunction` enforce `realpath` symlink containment against `assets/`. Interpolated strings in generated `samconfig.toml` and handlers are escaped with `JSON.stringify`.
 
 `vura build` emits a named warning when hot routes are present:
 
@@ -275,13 +279,15 @@ This is intentional: pulling the full `what-isr` runtime into every function bun
 
 ```ts
 // vura.config.ts
-import { defineConfig } from '@celsian/vura-core';
+import { defineConfig } from '@celsian/vura-core/config';
 import { vuraAdapter } from '@celsian/vura-adapter-vura';
 
 export default defineConfig({
   adapter: vuraAdapter({ team: 'my-team' }),
 });
 ```
+
+**Structured errors (no `process.exit`):** `@celsian/vura-adapter-vura` throws structured `Error` instances instead of calling `process.exit()` inside library code, so callers and custom build scripts can catch and inspect failures cleanly. Missing authentication reports ``[vura] Not authenticated. Run `vura login` first.``; an unlinked project reports ``[vura] Project not linked. Set VURA_PROJECT_ID, or run `vura projects create <name>` in this directory.``; invalid or missing manifests and symlink escapes outside the project deploy tree throw explicit errors with remediation steps.
 
 Self-hosted Node supports websockets, cache revalidation, ordinary tasks, and
 cron. Durable task delivery and restart-safe waits currently require the managed
