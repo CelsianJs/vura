@@ -1,3 +1,4 @@
+<!-- description: Self-host a Vura app from the dist/ output with no account: which route kinds each target supports, and a guide for each. -->
 # Self-host guides
 
 `vura build` emits a `dist/` directory. Cache revalidation, websockets, ordinary background tasks, and cron run in the plain Node output without Vura Platform credentials. No account required. Standalone task state and waits are in-process; restart-durable queue delivery and suspend/resume currently require the managed broker.

@@ -1,3 +1,4 @@
+<!-- description: Deploy a Vura app to AWS Lambda and API Gateway with AWS SAM, with EventBridge cron triggers for task routes. -->
 # AWS Lambda
 
 **What you'll have at the end:** a Vura app deployed to AWS Lambda + API Gateway using AWS SAM, with EventBridge cron triggers for task routes.

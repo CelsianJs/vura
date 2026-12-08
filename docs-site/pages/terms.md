@@ -1,3 +1,4 @@
+<!-- description: The Terms of Service between you and ZVN DEV for using the Vura platform, including the dashboard, API and application hosting. -->
 # Terms of Service
 
 **Version 1.0.0** · Effective date: July 7, 2026

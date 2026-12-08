@@ -1,3 +1,4 @@
+<!-- description: Deploy a Vura app to Fly.io with persistent machines, the recommended host for hot routes with websockets and in-memory state. -->
 # Fly.io
 
 **What you'll have at the end:** a Vura app deployed to Fly.io with persistent machines — the recommended host for hot routes (WebSockets, in-memory state).

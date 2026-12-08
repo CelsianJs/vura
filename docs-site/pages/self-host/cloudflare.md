@@ -1,3 +1,4 @@
+<!-- description: Deploy a Vura app to Cloudflare Workers for edge-native serverless and task routes, and see which route kinds the target supports. -->
 # Cloudflare Workers
 
 **What you'll have at the end:** a Vura app deployed to Cloudflare Workers for edge-native serverless and task routes.

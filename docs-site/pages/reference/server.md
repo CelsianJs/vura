@@ -1,3 +1,4 @@
+<!-- description: The generated dist/server/entry.js that boots a built Vura app, and how to start and configure the server yourself. -->
 # Programmatic server
 
 `vura build` generates a `dist/server/entry.js` that boots your app for you — most projects never start the server by hand. When you need to embed Vura in a larger process, wire up a custom host, or write an integration test, `@celsian/vura-core` exports the same primitives the generated entry uses: `startVuraServer` and `createApiApp`.

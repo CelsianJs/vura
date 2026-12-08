@@ -1,3 +1,4 @@
+<!-- description: Stream responses from Vura API routes: large files, generated feeds and Server-Sent Events, without buffering the body in memory. -->
 # Streaming responses
 
 Vura API routes are handlers that receive `(req, reply)` and return a `Response`. To send a response incrementally — a large file, a generated feed, Server-Sent Events — return a **streaming** response instead of buffering the whole body in memory.

@@ -1,3 +1,4 @@
+<!-- description: Reference for the vura CLI and create-vura: dev, build, deploy and the other commands, with their flags. -->
 # CLI reference
 
 Vura ships two executables: `vura` (the project CLI) and `create-vura` (the scaffolder).

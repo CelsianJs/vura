@@ -45,3 +45,17 @@ test('documentation tables have a focusable scroll region without losing table s
   }
   assert.ok(tables > 0, 'exercise actual documentation tables');
 });
+
+test('homepage code comparison columns can shrink below their longest line', () => {
+  // A bare `1fr` track is minmax(auto, 1fr): it grows to the widest <pre>, and
+  // at 390px that made the homepage 462px wide (ENG-5159). minmax(0, 1fr) lets
+  // the column fit the screen and the code scroll inside its own block.
+  const css = readFileSync(fileURLToPath(new URL('../styles.css', import.meta.url)), 'utf8');
+  const rules = [...css.matchAll(/\.code-compare\s*\{([^}]*)\}/g)].map((match) => match[1]);
+  const tracks = rules.flatMap((rule) => [...rule.matchAll(/grid-template-columns:\s*([^;]+);/g)].map((match) => match[1].trim()));
+  assert.ok(tracks.length >= 2, 'expected desktop and narrow-screen column rules');
+  for (const value of tracks) {
+    assert.doesNotMatch(value.replace(/minmax\(0,\s*[^)]+\)/g, ''), /\bfr\b|\dfr/, `.code-compare uses a track that cannot shrink: ${value}`);
+  }
+  assert.match(css, /pre\s*\{[^}]*overflow-x:\s*auto/, 'code blocks must scroll internally');
+});

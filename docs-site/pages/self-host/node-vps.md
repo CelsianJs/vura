@@ -1,3 +1,4 @@
+<!-- description: Run a Vura app as a systemd service on any Linux VPS, with Caddy as a reverse proxy that provides HTTPS. -->
 # Node / VPS
 
 **What you'll have at the end:** a Vura app running as a managed `systemd` service on any Linux VPS, with Caddy as a reverse proxy providing HTTPS and WebSocket passthrough.

@@ -1,3 +1,4 @@
+<!-- description: Vura tasks run off the request path, on a schedule, on demand or enqueued from code, with typed inputs, retries and timeouts. -->
 # Tasks
 
 A **task** is a route that runs off the request path — on a schedule, on demand, or enqueued from your own code. Tasks get typed inputs and automatic retries with backoff. `ctx.step` supports replay from recorded outputs; restart-durable delivery and waits currently require the managed broker. Standalone Node runs use in-process state and timers.

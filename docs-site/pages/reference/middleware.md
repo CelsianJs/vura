@@ -1,3 +1,4 @@
+<!-- description: Vura middleware: one src/middleware.ts file that runs before static files, API routes and pages, for auth checks and redirects. -->
 # Middleware
 
 Middleware runs before application requests reach a static file, API route, or page. It is one file, `src/middleware.ts`, and it is the place for the things that are true of many routes at once. An auth guard. A request id. A security header. A maintenance-mode switch.

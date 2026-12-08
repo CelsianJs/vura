@@ -1,3 +1,4 @@
+<!-- description: The structured logger in @celsian/vura-core: JSON lines in production, readable colored lines in development. -->
 # Logging
 
 Vura ships a structured logger from `@celsian/vura-core`. It writes JSON in production and colorized, human-readable lines in development, carries per-request IDs, and is configurable by environment variable or in code.

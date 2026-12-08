@@ -1,3 +1,4 @@
+<!-- description: Run long-running processes such as an API, a collector or a queue worker on Vura from their start commands, each on its own machine. -->
 # Services
 
 **What you'll have at the end:** one or more long-running processes, such as an API, a collector and a queue worker, running on Vura from their start commands, each on its own machine.

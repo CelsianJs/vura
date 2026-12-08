@@ -1,3 +1,4 @@
+<!-- description: The four Vura page modes, static, server, client and hybrid: when each renders, what the browser receives, and how to choose. -->
 # Page modes
 
 Pages live in `src/pages/`. The `mode` field of the `page` export controls when rendering happens, what the browser receives, and how Vura's build splits the work.
