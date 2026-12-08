@@ -143,6 +143,17 @@ Cloudflare and Lambda support these page modes, but do not execute
 `src/middleware.ts` or server actions; enforce authorization inside handlers and
 loaders on those targets. See the [target limitations](https://vura.io/self-host/).
 
+### Build performance (measured)
+
+Measured on **2026-12-08** (`a1f001e`, Linux x64, AMD Ryzen AI Max+ 395, Node.js `v22.23.5`) with the contract-validated build matrix (`node benchmarks/build-matrix/run.mjs --cells small-static,small-hybrid,medium-hybrid,large-hybrid --json`); warm timings are the median of 3 consecutive `vura build` runs on the generated fixture with `.vura/cache/build` populated:
+
+| Matrix cell | Workload | Cold build | Warm build (median, n=3) |
+| --- | --- | ---: | ---: |
+| `small-static` | 1 static page, 100 KB asset | 204 ms | 136 ms |
+| `small-hybrid` | 4 pages (all modes), 4 API/task routes, 100 KB asset | 279 ms | 145 ms |
+| `medium-hybrid` | 10 pages, 20 API/task routes, WebSocket, 5 MB asset | 314 ms | 156 ms |
+| `large-hybrid` | 50 pages, 100 API/task routes, WebSocket/streaming, 50 MB asset | 460 ms | 206 ms |
+
 ## Packages
 
 - `@celsian/vura-contract`: dependency-free legacy/v1 manifest validation and capability evaluation ([contract and rollout guide](packages/contract/README.md)); introduced in 0.8.2 and used by Node build/server-entry readers from 0.8.3.

@@ -88,6 +88,59 @@ export function websocket(peer, req) {
   </div>
 </section>
 
+<section class="build-bench">
+  <h2>Measured build speed</h2>
+  <p>
+    <code>vura build</code> batches esbuild passes, precompresses static assets
+    with bounded Brotli/gzip concurrency, and caches unchanged build stages
+    under <code>.vura/cache/build</code> while always re-rendering dynamic
+    build-time HTML fresh.
+  </p>
+  <div class="table-scroll" role="region" aria-label="Scrollable table" tabindex="0"><table class="bench-table">
+      <thead>
+        <tr>
+          <th>Matrix cell</th>
+          <th>Workload</th>
+          <th>Cold build</th>
+          <th>Warm build</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>small-static</code></td>
+          <td>1 static page, 100 KB asset</td>
+          <td>204 ms</td>
+          <td>136 ms</td>
+        </tr>
+        <tr>
+          <td><code>small-hybrid</code></td>
+          <td>4 pages (all modes), 4 API/task routes</td>
+          <td>279 ms</td>
+          <td>145 ms</td>
+        </tr>
+        <tr>
+          <td><code>medium-hybrid</code></td>
+          <td>10 pages, 20 API/task routes, WS, 5 MB asset</td>
+          <td>314 ms</td>
+          <td>156 ms</td>
+        </tr>
+        <tr>
+          <td><code>large-hybrid</code></td>
+          <td>50 pages, 100 API/task routes, WS/SSE, 50 MB asset</td>
+          <td>460 ms</td>
+          <td>206 ms</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="bench-footnote">
+    Measured 2026-12-08 on Linux x64 (AMD Ryzen AI Max+ 395, Node v22.23.5)
+    against commit <code>a1f001e</code>. Warm times are median of 3 consecutive
+    runs with <code>.vura/cache/build</code> populated. Reproduce with
+    <code>node benchmarks/build-matrix/run.mjs --cells small-static,small-hybrid,medium-hybrid,large-hybrid --json</code>.
+  </p>
+</section>
+
 <section class="license-commitment">
   <h2>License: MIT, forever</h2>
   <p>
