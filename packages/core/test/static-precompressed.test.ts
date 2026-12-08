@@ -3,9 +3,9 @@ import { createServer, request, type Server } from 'node:http';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { brotliCompressSync, brotliDecompressSync, gunzipSync } from 'node:zlib';
+import { brotliCompressSync, brotliDecompressSync, constants as zlibConstants, gunzipSync } from 'node:zlib';
 import { serveStaticIfFound } from '../src/runtime/server.js';
-import { precompressStaticAssets } from '../src/precompress.js';
+import { precompressStaticAssets, brotliPrecompressParams, PRECOMPRESS_BROTLI_MAX_LGWIN } from '../src/precompress.js';
 
 // What a production build serves: public/ first, then dist/static, with the
 // precompressed copies `vura build` writes next to each compressible file.
@@ -90,6 +90,13 @@ describe('precompressed static assets', () => {
     expect((await get('/data.csv')).headers['content-type']).toBe('text/csv');
     expect((await get('/notes.md')).headers['content-type']).toBe('text/markdown');
     expect((await get('/logo.svg')).headers['content-type']).toBe('image/svg+xml');
+  });
+
+  it('clamps brotli lgwin to [10, 16] based on input size to bound encoder memory', () => {
+    expect(brotliPrecompressParams(1024)[zlibConstants.BROTLI_PARAM_LGWIN]).toBe(11);
+    expect(brotliPrecompressParams(4096)[zlibConstants.BROTLI_PARAM_LGWIN]).toBe(13);
+    expect(brotliPrecompressParams(65536)[zlibConstants.BROTLI_PARAM_LGWIN]).toBe(PRECOMPRESS_BROTLI_MAX_LGWIN);
+    expect(brotliPrecompressParams(512 * 1024)[zlibConstants.BROTLI_PARAM_LGWIN]).toBe(PRECOMPRESS_BROTLI_MAX_LGWIN);
   });
 
   it('writes brotli and gzip copies only for compressible files above the size threshold', () => {

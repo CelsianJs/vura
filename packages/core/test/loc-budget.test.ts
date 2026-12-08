@@ -347,7 +347,11 @@ describe('A1.4 success metric', () => {
     // ISR memory capacity (2026-12-06): +22 for the What ISR option name
     // and one capacity check shared by the CLI, build and runtime.
     // Measured: 12284.
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12285);
+    // Precompression Brotli window cap (2026-12-08): +11 in precompress.ts for
+    // adaptive BROTLI_PARAM_LGWIN capped at 16 (64 KiB) and deduped mkdir to
+    // eliminate the 32 MiB/encoder memory spike on starter and large builds.
+    // Measured: 12295.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12296);
 
   });
 });

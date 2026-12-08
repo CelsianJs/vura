@@ -150,6 +150,7 @@ it.each(['small', 'large', 'disabled'] as const)('preserves authored archives an
     { suffix: '.br', encoding: 'br', bytes: brotliCompressSync(archived), decode: brotliDecompressSync,
       generated: brotliCompressSync(source, { params: {
         [constants.BROTLI_PARAM_QUALITY]: 9,
+        [constants.BROTLI_PARAM_LGWIN]: Math.min(16, Math.max(10, Math.ceil(Math.log2(source.length + 16)))),
         [constants.BROTLI_PARAM_SIZE_HINT]: source.length,
       } }) },
     { suffix: '.gz', encoding: 'gzip', bytes: gzipSync(archived), decode: gunzipSync,

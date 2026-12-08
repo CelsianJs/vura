@@ -17,6 +17,18 @@ export const COMPRESSIBLE_EXTENSIONS = new Set(['.html', '.css', '.js', '.mjs', 
 /** Files smaller than this are sent as they are: the saving is below one packet. */
 export const PRECOMPRESS_MIN_BYTES = 1024;
 
+/** Cap Brotli window at 64 KiB (2^16) so libbrotli uses its compact hasher (~0.5 MiB vs ~32 MiB per encoder). */
+export const PRECOMPRESS_BROTLI_MAX_LGWIN = 16;
+
+export function brotliPrecompressParams(size: number): Record<number, number> {
+  const lgwin = Math.min(PRECOMPRESS_BROTLI_MAX_LGWIN, Math.max(10, Math.ceil(Math.log2(size + 16))));
+  return {
+    [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
+    [zlibConstants.BROTLI_PARAM_LGWIN]: lgwin,
+    [zlibConstants.BROTLI_PARAM_SIZE_HINT]: size,
+  };
+}
+
 /** The precompressed copies the server knows, best first. */
 export const PRECOMPRESSED_ENCODINGS = [
   { encoding: 'br', suffix: '.br' },
@@ -52,6 +64,12 @@ export async function precompressStaticAssets(dirs: (string | { dir: string; var
       .map(file => ({ file, dir, variantsDir: typeof entry === 'string' ? undefined : entry.variantsDir }));
   }))).flat();
   let written = 0;
+  const madeDirs = new Set<string>();
+  const ensureDir = async (dir: string) => {
+    if (madeDirs.has(dir)) return;
+    await mkdir(dir, { recursive: true });
+    madeDirs.add(dir);
+  };
   const compressOne = async ({ file, dir, variantsDir }: (typeof sources)[number]) => {
     const size = (await stat(file)).size;
     const contents = size >= PRECOMPRESS_MIN_BYTES ? await readFile(file) : null;
@@ -60,15 +78,10 @@ export async function precompressStaticAssets(dirs: (string | { dir: string; var
       const compressed = contents === null
         ? null
         : encoding === 'br'
-          ? await brotliAsync(contents, {
-              params: {
-                [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
-                [zlibConstants.BROTLI_PARAM_SIZE_HINT]: contents.length,
-              },
-            })
+          ? await brotliAsync(contents, { params: brotliPrecompressParams(contents.length) })
           : await gzipAsync(contents, { level: zlibConstants.Z_BEST_COMPRESSION });
       if (compressed && compressed.length < size) {
-        if (variantsDir) await mkdir(dirname(target), { recursive: true });
+        if (variantsDir) await ensureDir(dirname(target));
         await writeFile(target, compressed);
         written++;
       } else {
@@ -76,10 +89,9 @@ export async function precompressStaticAssets(dirs: (string | { dir: string; var
       }
     }
   };
-  // zlib runs on libuv's thread pool; a few files in flight keep it busy
-  // without reading every asset of a large app into memory at once.
+  // Four workers match libuv's default threadpool and avoid queuing extra native encoders.
   let next = 0;
-  const workers = await Promise.allSettled(Array.from({ length: Math.min(8, sources.length) }, async () => {
+  const workers = await Promise.allSettled(Array.from({ length: Math.min(4, sources.length) }, async () => {
     while (next < sources.length) await compressOne(sources[next++]!);
   }));
   const failure = workers.find(worker => worker.status === 'rejected');
