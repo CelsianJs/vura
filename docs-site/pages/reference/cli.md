@@ -2,7 +2,7 @@
 
 Vura ships two executables: `vura` (the project CLI) and `create-vura` (the scaffolder).
 
-`vura <command> --help` (or `-h`) prints that command's usage and flags and exits without running it. `vura --help` lists every command. A flag the command does not take, or `--flag=value` instead of `--flag value`, exits 1 and names it before anything runs.
+`vura <command> --help` (or `-h`) prints that command's usage and flags and exits without running it. `vura --help` lists every command, and `vura --version` (or `-v`) prints the installed CLI version. A flag the command does not take, or `--flag=value` instead of `--flag value`, exits 1 and names it before anything runs.
 
 Every command that takes `--json` keeps stdout parseable when it fails, too. It exits 1, prints the error on stderr as usual, and prints this on stdout:
 

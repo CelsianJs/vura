@@ -127,7 +127,8 @@ export function globalHelp(): string {
 ${lines.join('\n')}
 
   Options:
-    ${HELP_FLAG}  Show help. \`vura <command> --help\` shows that command's flags.
+    ${HELP_FLAG}     Show help. \`vura <command> --help\` shows that command's flags.
+    --version, -v  Show CLI version.
 `;
 }
 

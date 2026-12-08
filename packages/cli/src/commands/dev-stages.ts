@@ -17,7 +17,7 @@ import {
   CLIENT_PAGE_SHELL,
   clientLayoutPayload,
   layoutExportsLoader,
-  escapeHtml,
+  formatDevErrorHtml,
   parseNodeBody,
   reportError,
   runTaskOnce,
@@ -193,11 +193,12 @@ export async function serveMiddleware(ctx: DevContext, scope: DevRequest, securi
       }
     }
   } catch (err) {
-    ctx.logger.error(`[vura] middleware request failed: ${err instanceof Error ? err.message : String(err)}`);
+    const error = err instanceof Error ? err : new Error(String(err));
+    ctx.logger.error(`[vura] middleware request failed: ${error.message}`);
     const html = req.headers.accept?.includes('text/html');
     res.writeHead(500, { 'Content-Type': html ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' });
     const message = 'Middleware failed. See the dev server log.';
-    res.end(html ? devErrorDocument(`<h1>500 — Server Error</h1><p>${message}</p>`, scope.reloadScript) : message);
+    res.end(html ? devErrorDocument(formatDevErrorHtml(error, '500 Middleware Error'), scope.reloadScript) : message);
     return true;
   }
   return false;
@@ -375,7 +376,7 @@ export async function servePage(ctx: DevContext, scope: DevRequest): Promise<boo
         scope.log.error(`page render error ${url.pathname}`, { error: error.message });
         if (!res.writableEnded) {
           res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
-          res.end(method === 'HEAD' ? '' : devErrorDocument(`<h1>500 — Server Error</h1><pre>${escapeHtml(error.message)}</pre>`, scope.reloadScript));
+          res.end(method === 'HEAD' ? '' : devErrorDocument(formatDevErrorHtml(error), scope.reloadScript));
         }
         return true;
       }

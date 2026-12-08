@@ -30,10 +30,9 @@
 //     methods to call reply.header('set-cookie') before delegating; reply.header writes
 //     that inner dict, so the cookie lands in the spread.
 //
-//   Covered paths: plain-object return, string return, reply.json, reply.html, reply.send.
-//   Node's Celsian >=0.6.6 also merges reply headers into a raw Response return,
-//   so the Proxy commits its session cookie there. Adapter reply shims are a
-//   separate contract: use the tested reply helpers for portable cookie writes.
+//   Covered paths: plain-object return, string return, reply.json, reply.html,
+//   reply.send, and raw Response returns (Celsian >=0.6.6 and generated entries
+//   merge reply.headers into a raw Response).
 
 import { parseCookieHeader, readCookieFromHeaders, type HeadersLike } from './cookie-header.js';
 import {
@@ -171,12 +170,9 @@ export function readSession(
  * });
  * ```
  *
- * The session is committed automatically when the response is built by celsian,
- * covering plain-object returns, string returns, and explicit reply.json/html/send calls.
+ * The session is committed automatically across plain-object returns, string
+ * returns, explicit reply.json/html/send calls, and raw Response returns.
  * No Set-Cookie is emitted for unchanged sessions.
- *
- * **Limitation**: handlers that return a raw `new Response(...)` object bypass celsian's
- * header-merging path; Set-Cookie is NOT emitted in that case.
  *
  * No expiry by default — valid until secret rotation. Pass `cookie.maxAge` for expiry.
  * Keep session data small (< 4 KB total).

@@ -11,8 +11,9 @@
     "!dist/**/*.d.ts.map"
   ],
   "scripts": {
-    "build": "tsc",
-    "prepublishOnly": "tsc"
+    "build": "tsc -b",
+    "prepack": "pnpm run build",
+    "prepublishOnly": "pnpm run build"
   },
   "keywords": [
     "vura",

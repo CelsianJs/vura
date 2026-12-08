@@ -54,6 +54,10 @@ function runInstalledBinHelp(cwd, bin) {
 function assertHelpCommands(cwd) {
   for (const bin of smokeCliCommands) {
     assertHelpOutput(bin, runInstalledBinHelp(cwd, bin));
+    const ver = run(process.execPath, [realpathSync(installedBinPath(cwd, bin)), '--version'], { cwd });
+    if (!/\bv\d+\.\d+\.\d+/.test(ver.stdout)) {
+      throw new Error(`${bin} --version did not print a semantic version; stdout=${JSON.stringify(ver.stdout)}`);
+    }
   }
 }
 
@@ -273,10 +277,14 @@ try {
   });
 
   const check = `
-    import('@celsian/vura-contract').then(() => import('@celsian/vura-core')).then(() => import('@celsian/vura-compiler')).then(() => import('@celsian/vura-adapter-cloudflare')).then(() => import('@celsian/vura-adapter-lambda')).then(() => import('@celsian/vura-adapter-vura')).then(() => import('@celsian/vura-vite-plugin')).then(() => console.log('VURA_PUBLISH_VERIFY_OK'));
+    import('@celsian/vura-contract').then(() => import('@celsian/vura-core')).then(() => import('@celsian/vura-compiler')).then(() => import('@celsian/vura-cli')).then(() => import('@celsian/vura-adapter-cloudflare')).then(() => import('@celsian/vura-adapter-lambda')).then(() => import('@celsian/vura-adapter-vura')).then(() => import('@celsian/vura-vite-plugin')).then(() => console.log('VURA_PUBLISH_VERIFY_OK'));
   `;
   const node = run(process.execPath, ['--input-type=module', '-e', check], { cwd: smoke });
   if (!node.stdout.includes('VURA_PUBLISH_VERIFY_OK')) throw new Error('publish smoke import did not complete');
+  const cliPkg = JSON.parse(await readFile(join(smoke, 'node_modules/@celsian/vura-cli/package.json'), 'utf8'));
+  if (!cliPkg.types || !cliPkg.exports?.['.']?.types || !existsSync(join(smoke, 'node_modules/@celsian/vura-cli', cliPkg.types))) {
+    throw new Error('@celsian/vura-cli packed package is missing exported TypeScript declaration files');
+  }
 
   // create-vura scaffold smoke: validates the user-facing create command can run
   // from packed artifacts and emits package dependencies matching this release.

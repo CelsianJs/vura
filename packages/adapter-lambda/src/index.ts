@@ -579,10 +579,10 @@ function generateSamConfig(stackName: string, region: string): string {
   return `version = 0.1
 
 [default.deploy.parameters]
-stack_name = "${stackName}"
+stack_name = ${JSON.stringify(stackName)}
 resolve_s3 = true
-s3_prefix = "${stackName}"
-region = "${region}"
+s3_prefix = ${JSON.stringify(stackName)}
+region = ${JSON.stringify(region)}
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 `;

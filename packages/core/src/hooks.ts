@@ -1,16 +1,5 @@
 /**
- * Vura Lifecycle Hooks — Global and route-level middleware system.
- *
- * Hook types:
- *   - onRequest(fn)  — runs before route matching (modify req, add auth, etc.)
- *   - onError(fn)    — runs on any error, can transform the error response
- *   - onResponse(fn) — runs after response is sent (logging, metrics, cleanup)
- *
- * All hooks support:
- *   - Async handlers with proper error propagation
- *   - Multiple handlers (executed in registration order)
- *   - Global scope (all routes) and route-level scope
- *   - Integration with Vura Logger
+ * Vura Lifecycle Hooks: global and route-level onRequest, onError, onResponse.
  */
 
 import type { VuraRequest, VuraReply } from './handler.js';
@@ -398,16 +387,18 @@ export const RUN_API_REQUEST_SOURCE: string = `async function runApiRequest(req,
   let statusCode = 200;
   let body = null;
   const responseHeaders = { 'content-type': 'application/json' };
+  let explicitContentType = false;
   // reply.headers is the header record itself, and the entry builds its
-  // response from reply.headers, so a hook that replaces the property is read
-  // rather than ignored. cookieSession commits a session that way: a Proxy
-  // whose ownKeys/get traps add set-cookie only when the session changed,
-  // which also covers a handler that returns a plain object and never calls
-  // reply.json.
+  // response from reply.headers, so a hook that replaces the property (such as
+  // cookieSession's Proxy) is read rather than ignored.
   const reply = {
     headers: responseHeaders,
     status(code) { statusCode = code; return reply; },
-    header(name, value) { responseHeaders[name] = value; return reply; },
+    header(name, value) {
+      if (String(name).toLowerCase() === 'content-type') explicitContentType = true;
+      responseHeaders[name] = value;
+      return reply;
+    },
     json(data) { body = JSON.stringify(data); return null; },
     send(data) { body = data; return null; },
     redirect(url, status) { statusCode = status || 302; responseHeaders.location = url; body = 'Redirecting to ' + url; return null; },
@@ -432,10 +423,6 @@ export const RUN_API_REQUEST_SOURCE: string = `async function runApiRequest(req,
     if (body === null) result = await handlerFn(req, reply);
   } catch (error) {
     hadError = true;
-    // Only an error Vura constructed may choose its own status, so a library
-    // error carrying a statusCode cannot opt out of the sanitised 500 body.
-    // Brand-keyed: each bundle inlines its own copy of core, so instanceof is
-    // false for exactly the errors this must allow.
     statusCode = error && error[Symbol.for('vura.http-error')] === true && error.statusCode ? error.statusCode : 500;
     const handled = await runOnError(error, req, reply, lifecycleHooks.onError);
     if (!handled.handled && body === null) {
@@ -444,6 +431,23 @@ export const RUN_API_REQUEST_SOURCE: string = `async function runApiRequest(req,
   } finally {
     const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
     await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
+  }
+  if (result instanceof Response) {
+    const merged = new Headers(result.headers);
+    let changed = false;
+    for (const [k, v] of Object.entries(reply.headers)) {
+      if (v === undefined) continue;
+      const lower = k.toLowerCase();
+      if (lower === 'content-type' && !explicitContentType) continue;
+      if (lower === 'set-cookie') {
+        for (const item of Array.isArray(v) ? v : [v]) merged.append('set-cookie', String(item));
+        changed = true;
+      } else if (!merged.has(k)) {
+        merged.set(k, String(v));
+        changed = true;
+      }
+    }
+    if (changed) result = new Response(result.body, { status: result.status, statusText: result.statusText, headers: merged });
   }
   return { result, statusCode, body, headers: reply.headers };
 }`;

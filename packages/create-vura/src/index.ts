@@ -113,36 +113,25 @@ interface Args {
   dryRun: boolean;
   noInstall: boolean;
   help: boolean;
+  version: boolean;
   hot: boolean;
   tasks: boolean;
+  unknownFlag: string | null;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args = argv.slice(2);
-  let projectName: string | null = null;
-  let dryRun = false;
-  let noInstall = false;
-  let help = false;
-  let hot = false;
-  let tasks = false;
-
-  for (const arg of args) {
-    if (arg === '--dry-run') {
-      dryRun = true;
-    } else if (arg === '--hot') {
-      hot = true;
-    } else if (arg === '--tasks') {
-      tasks = true;
-    } else if (arg === '--no-install') {
-      noInstall = true;
-    } else if (arg === '--help' || arg === '-h') {
-      help = true;
-    } else if (!arg.startsWith('-')) {
-      projectName = arg;
-    }
+  const out: Args = { projectName: null, dryRun: false, noInstall: false, help: false, version: false, hot: false, tasks: false, unknownFlag: null };
+  for (const arg of argv.slice(2)) {
+    if (arg === '--dry-run') out.dryRun = true;
+    else if (arg === '--hot') out.hot = true;
+    else if (arg === '--tasks') out.tasks = true;
+    else if (arg === '--no-install') out.noInstall = true;
+    else if (arg === '--help' || arg === '-h') out.help = true;
+    else if (arg === '--version' || arg === '-v') out.version = true;
+    else if (arg.startsWith('-')) out.unknownFlag ??= arg;
+    else out.projectName = arg;
   }
-
-  return { projectName, dryRun, noInstall, help, hot, tasks };
+  return out;
 }
 
 // ─── Prompt ──────────────────────────────────────────────────────────
@@ -637,9 +626,21 @@ ${bold('Options:')}
   --tasks        Add a scheduled background task route
   --dry-run      Print what would be created without writing files
   --no-install   Write files but skip dependency installation
+  -v, --version  Show package version
   -h, --help     Show this help message
 `);
     process.exit(0);
+  }
+
+  if (args.version) {
+    console.log(`create-vura v${ownPackageMetadata().packageJson?.version ?? '0.0.0'}`);
+    process.exit(0);
+  }
+
+  if (args.unknownFlag) {
+    console.error(red(`  Error: Unknown flag: ${args.unknownFlag}`));
+    console.error(dim('  Run `create-vura --help` for supported options.'));
+    process.exit(1);
   }
 
   console.log();

@@ -97,6 +97,7 @@ export {
   layoutExportsLoader,
   wrapDocument,
   escapeHtml,
+  formatDevErrorHtml,
   DEFAULT_PAGE_TITLE,
   CLIENT_PAGE_SHELL,
   generateClientPageEntry,

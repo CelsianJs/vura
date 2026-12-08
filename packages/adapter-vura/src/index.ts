@@ -34,12 +34,11 @@ import {
 } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
-import { exec, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { homedir, tmpdir } from 'node:os';
 import type { VuraAdapter, AdapterBuildContext } from '@celsian/vura-core';
 
-const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 const VURA_API_URL = 'https://api.vura.io';
@@ -213,9 +212,9 @@ async function resolveProjectId(options: VuraAdapterOptions, projectRoot: string
 async function getGitInfo(projectRoot: string): Promise<{ ref?: string; sha?: string; message?: string }> {
   try {
     const [refResult, shaResult, messageResult] = await Promise.all([
-      execAsync('git rev-parse --abbrev-ref HEAD', { cwd: projectRoot }),
-      execAsync('git rev-parse HEAD', { cwd: projectRoot }),
-      execAsync('git log -1 --pretty=%B', { cwd: projectRoot }),
+      execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: projectRoot }),
+      execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: projectRoot }),
+      execFileAsync('git', ['log', '-1', '--pretty=%B'], { cwd: projectRoot }),
     ]);
     return {
       ref: refResult.stdout.trim(),

@@ -114,10 +114,10 @@ export function generateWranglerToml(
 ): string {
   const lines: string[] = [];
 
-  lines.push(`name = "${options.name}"`);
+  lines.push(`name = ${JSON.stringify(options.name)}`);
   lines.push(`main = "entry.js"`);
   lines.push(
-    `compatibility_date = "${options.compatibilityDate ?? toDateString(new Date())}"`,
+    `compatibility_date = ${JSON.stringify(options.compatibilityDate ?? toDateString(new Date()))}`,
   );
   lines.push('');
 
@@ -143,7 +143,7 @@ export function generateWranglerToml(
   if (assetsDir) {
     lines.push('# Prerendered pages, client bundles and public/ files.');
     lines.push('[assets]');
-    lines.push(`directory = "${assetsDir}"`);
+    lines.push(`directory = ${JSON.stringify(assetsDir)}`);
     lines.push('binding = "ASSETS"');
     lines.push('html_handling = "drop-trailing-slash"');
     lines.push('not_found_handling = "none"');
@@ -155,9 +155,9 @@ export function generateWranglerToml(
     lines.push('# Routes');
     for (const route of options.routes) {
       lines.push('[[routes]]');
-      lines.push(`pattern = "${route.pattern}"`);
+      lines.push(`pattern = ${JSON.stringify(route.pattern)}`);
       if (route.zone_name) {
-        lines.push(`zone_name = "${route.zone_name}"`);
+        lines.push(`zone_name = ${JSON.stringify(route.zone_name)}`);
       }
       lines.push('');
     }
@@ -168,10 +168,10 @@ export function generateWranglerToml(
     lines.push('# KV Namespaces');
     for (const kv of options.kv) {
       lines.push('[[kv_namespaces]]');
-      lines.push(`binding = "${kv.binding}"`);
-      lines.push(`id = "${kv.id}"`);
+      lines.push(`binding = ${JSON.stringify(kv.binding)}`);
+      lines.push(`id = ${JSON.stringify(kv.id)}`);
       if (kv.preview_id) {
-        lines.push(`preview_id = "${kv.preview_id}"`);
+        lines.push(`preview_id = ${JSON.stringify(kv.preview_id)}`);
       }
       lines.push('');
     }
@@ -182,9 +182,9 @@ export function generateWranglerToml(
     lines.push('# D1 Databases');
     for (const d1 of options.d1) {
       lines.push('[[d1_databases]]');
-      lines.push(`binding = "${d1.binding}"`);
-      lines.push(`database_name = "${d1.database_name}"`);
-      lines.push(`database_id = "${d1.database_id}"`);
+      lines.push(`binding = ${JSON.stringify(d1.binding)}`);
+      lines.push(`database_name = ${JSON.stringify(d1.database_name)}`);
+      lines.push(`database_id = ${JSON.stringify(d1.database_id)}`);
       lines.push('');
     }
   }
@@ -194,8 +194,8 @@ export function generateWranglerToml(
     lines.push('# R2 Buckets');
     for (const r2 of options.r2) {
       lines.push('[[r2_buckets]]');
-      lines.push(`binding = "${r2.binding}"`);
-      lines.push(`bucket_name = "${r2.bucket_name}"`);
+      lines.push(`binding = ${JSON.stringify(r2.binding)}`);
+      lines.push(`bucket_name = ${JSON.stringify(r2.bucket_name)}`);
       lines.push('');
     }
   }
@@ -205,7 +205,7 @@ export function generateWranglerToml(
   if (cronTasks.length > 0) {
     lines.push('# Cron Triggers');
     lines.push('[triggers]');
-    lines.push(`crons = [${cronTasks.map(r => `"${r.config.schedule}"`).join(', ')}]`);
+    lines.push(`crons = [${cronTasks.map(r => JSON.stringify(String(r.config.schedule))).join(', ')}]`);
     lines.push('');
   }
 
@@ -254,9 +254,9 @@ export function generateWorkerEntry(
   for (const [index, route] of routes.entries()) {
     const varName = `${routeToVarName(route)}_http_${index}`;
     const importPath = `./routes/${moduleNames.get(route)}`;
-    imports.push(`import * as ${varName} from '${importPath}';`);
+    imports.push(`import * as ${varName} from ${JSON.stringify(importPath)};`);
 
-    routeTable.push(`  { pattern: '${route.urlPattern}', methods: [${route.methods.map(m => `'${m}'`).join(', ')}], handlers: ${varName} },`);
+    routeTable.push(`  { pattern: ${JSON.stringify(route.urlPattern)}, methods: ${JSON.stringify(route.methods)}, handlers: ${varName} },`);
   }
 
   // Import task route handlers
@@ -265,7 +265,7 @@ export function generateWorkerEntry(
   for (const [index, route] of taskRoutes.entries()) {
     const varName = `${routeToVarName(route)}_task_${index}`;
     const importPath = `./routes/${moduleNames.get(route)}`;
-    taskImports.push(`import * as ${varName} from '${importPath}';`);
+    taskImports.push(`import * as ${varName} from ${JSON.stringify(importPath)};`);
     const taskName = taskNameFromPattern(route.urlPattern);
     const schedule = JSON.stringify(route.config.schedule ?? null);
     const config = JSON.stringify(taskRunConfig(route.config));

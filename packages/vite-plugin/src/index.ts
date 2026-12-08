@@ -29,7 +29,7 @@ import {
   CLIENT_PAGE_SHELL,
   clientLayoutPayload,
   layoutExportsLoader,
-  escapeHtml,
+  formatDevErrorHtml,
   parseNodeBody,
   reportError,
   getLogger,
@@ -817,9 +817,9 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
           reportError(error, { method: 'GET', path: url.pathname }, logger);
           if (!res.writableEnded) {
             res.statusCode = 500;
-            res.setHeader('Content-Type', 'text/html');
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
             res.setHeader('Cache-Control', 'private, no-store');
-            res.end(method === 'HEAD' ? undefined : `<h1>500 — Server Error</h1><pre>${escapeHtml(error.message)}</pre>`);
+            res.end(method === 'HEAD' ? undefined : formatDevErrorHtml(error));
           }
         }
       });

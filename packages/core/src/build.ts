@@ -162,20 +162,20 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
   for (const route of manifest.api) {
     const varName = routeVarNames.get(route.filePath)!;
     const importPath = `./${relative('dist/server', join('dist/server/api', route.filePath.replace(/^src\/api\//, '')))}`.replace(/\.([mc])?tsx?$/, '.$1js').replace(/\\/g, '/');
-    lines.push(`import * as ${varName} from '${importPath}';`);
+    lines.push(`import * as ${varName} from ${JSON.stringify(importPath)};`);
   }
 
   // Import server-mode page modules
   for (const page of serverPages) {
     const varName = pageVarNames.get(page.filePath)!;
     const importPath = `./${relative('dist/server', join('dist/server/pages', page.filePath.replace(/^src\/pages\//, '')))}`.replace(/\.([mc])?tsx?$/, '.$1js').replace(/\\/g, '/');
-    lines.push(`import * as ${varName} from '${importPath}';`);
+    lines.push(`import * as ${varName} from ${JSON.stringify(importPath)};`);
   }
 
   // Import layout modules
   for (const [layoutPath, varName] of layoutVarNames) {
     const importPath = `./${relative('dist/server', join('dist/server/pages', layoutPath.replace(/^src\/pages\//, '')))}`.replace(/\.([mc])?tsx?$/, '.$1js').replace(/\\/g, '/');
-    lines.push(`import * as ${varName} from '${importPath}';`);
+    lines.push(`import * as ${varName} from ${JSON.stringify(importPath)};`);
   }
 
   // Import project middleware if present (convention: src/middleware.ts).
@@ -195,13 +195,13 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
     const outRel = mod.filePath
       .replace(/^src\/actions\//, '')
       .replace(/\.([mc])?[tj]sx?$/, '.js');
-    lines.push(`import * as ${varName} from './actions/${outRel}';`);
+    lines.push(`import * as ${varName} from ${JSON.stringify(`./actions/${outRel}`)};`);
   });
 
   // Import global hooks file if present (convention: src/api/_hooks.ts or src/hooks.ts)
   if (globalHooksFile) {
     const hooksImportPath = `./${relative('dist/server', join('dist/server/api', globalHooksFile.replace(/^src\/api\//, '').replace(/^src\//, '')))}`.replace(/\.([mc])?tsx?$/, '.$1js').replace(/\\/g, '/');
-    lines.push(`import * as _globalHooksMod from '${hooksImportPath}';`);
+    lines.push(`import * as _globalHooksMod from ${JSON.stringify(hooksImportPath)};`);
   }
 
   // ── Body ──
@@ -227,7 +227,7 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
   lines.push('  apiRoutes: [');
   for (const route of manifest.api) {
     const varName = routeVarNames.get(route.filePath)!;
-    lines.push(`    { urlPattern: '${route.urlPattern}', filePath: '${route.filePath}', methods: ${JSON.stringify(route.methods)}, kind: '${route.kind}', hasWebsocket: ${!!route.hasWebsocket}, config: ${JSON.stringify(route.config ?? {})}, module: ${varName} },`);
+    lines.push(`    { urlPattern: ${JSON.stringify(route.urlPattern)}, filePath: ${JSON.stringify(route.filePath)}, methods: ${JSON.stringify(route.methods)}, kind: ${JSON.stringify(route.kind)}, hasWebsocket: ${!!route.hasWebsocket}, config: ${JSON.stringify(route.config ?? {})}, module: ${varName} },`);
   }
   lines.push('  ],');
 
@@ -257,7 +257,7 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
       : '[]';
     // layouts: string paths for inspection/debugging; layoutModules: loaded modules for runtime.
     const layoutsStr = JSON.stringify(page.layouts ?? []);
-    lines.push(`    { urlPattern: '${page.urlPattern}', filePath: '${page.filePath}', mode: '${page.mode}', config: ${JSON.stringify(page.config ?? {})}, module: ${varName}, layoutModules: ${layoutModulesStr}, layouts: ${layoutsStr} },`);
+    lines.push(`    { urlPattern: ${JSON.stringify(page.urlPattern)}, filePath: ${JSON.stringify(page.filePath)}, mode: ${JSON.stringify(page.mode)}, config: ${JSON.stringify(page.config ?? {})}, module: ${varName}, layoutModules: ${layoutModulesStr}, layouts: ${layoutsStr} },`);
   }
   lines.push('  ],');
 
@@ -326,7 +326,7 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
   if (publicVariantsDir !== undefined) {
     lines.push(`  publicVariantsDir: _resolve(_dirname_entry, '..', ${JSON.stringify(publicVariantsDir)}),`);
   }
-  lines.push('  shutdownTimeoutMs: parseInt(process.env.THEN_SHUTDOWN_TIMEOUT || \'30000\', 10),');
+  lines.push("  shutdownTimeoutMs: parseInt(process.env.VURA_SHUTDOWN_TIMEOUT || process.env.THEN_SHUTDOWN_TIMEOUT || '30000', 10),");
   lines.push('  installSignalHandlers: true,');
   lines.push('});');
 

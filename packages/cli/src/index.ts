@@ -3,6 +3,7 @@
  * runs that command's module.
  */
 
+import { readFileSync } from 'node:fs';
 import { commandHelp, globalHelp, subcommandProblem, unknownFlag } from './usage.js';
 import { printJsonError } from './command-error.js';
 
@@ -34,6 +35,11 @@ export async function run(args: string[]): Promise<void> {
     return;
   }
 
+  if (command === '--version' || command === '-v') {
+    printVersion();
+    return;
+  }
+
   const load = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
   const json = args.includes('--json');
   if (!load) {
@@ -60,6 +66,11 @@ export async function run(args: string[]): Promise<void> {
 
 function printHelp(): void {
   console.log(globalHelp());
+}
+
+function printVersion(): void {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: string };
+  console.log(`vura v${pkg.version ?? '0.0.0'}`);
 }
 
 /** Exit 1; under `--json`, once the JSON error has reached stdout. */

@@ -85,6 +85,19 @@ describe('vura --help', () => {
   });
 });
 
+describe('vura --version', () => {
+  it('prints the CLI version, exits 0, and loads no command or core module', () => {
+    const expected = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string;
+    for (const flag of ['--version', '-v']) {
+      const { code, stdout, modules } = vura([flag]);
+      expect(code).toBe(0);
+      expect(stdout.trim()).toBe(`vura v${expected}`);
+      expect(commandModules(modules)).toEqual([]);
+      expect(modules.filter((url) => CORE_DIST.test(url))).toEqual([]);
+    }
+  });
+});
+
 describe('vura <command> --help', () => {
   it('prints that command\'s usage, exits 0 and loads no command module', () => {
     const { code, stdout, modules } = vura(['build', '--help']);

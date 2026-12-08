@@ -28,7 +28,7 @@ import {
   type LoaderSegment,
 } from './runtime/loader.js';
 import { extractPageConfig, type PageRoute } from './manifest.js';
-import { documentShell, wrapDocument, escapeHtml, DEFAULT_PAGE_TITLE, CLIENT_PAGE_SHELL } from './document.js';
+import { documentShell, wrapDocument, escapeHtml, formatDevErrorHtml, DEFAULT_PAGE_TITLE, CLIENT_PAGE_SHELL } from './document.js';
 import type { DocumentOptions } from './document.js';
 import type { PageComponent, PageModuleConfig } from './runtime/pages.js';
 
@@ -434,5 +434,5 @@ function _renderVuraBootError(root, err, dev) {
 // needs it inside a Cloudflare Worker bundle, and this module's `node:fs` /
 // `node:path` imports cannot resolve there. Re-exported so `wrapDocument` and
 // `escapeHtml` keep the import path the docs and the vite plugin already use.
-export { documentShell, wrapDocument, escapeHtml, DEFAULT_PAGE_TITLE, CLIENT_PAGE_SHELL };
+export { documentShell, wrapDocument, escapeHtml, formatDevErrorHtml, DEFAULT_PAGE_TITLE, CLIENT_PAGE_SHELL };
 export type { DocumentOptions };

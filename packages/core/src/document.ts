@@ -1,17 +1,6 @@
 /**
- * The HTML document a rendered page is wrapped in.
- *
- * Split out of static-render.ts, which is the *build-time* renderer and reaches
- * `node:fs/promises` and `node:path` to write files. Nothing here touches a
- * Node built-in, and that is the point: `runtime/pages.ts` needs the document
- * and the serverless adapters bundle `runtime/pages.ts` for Cloudflare Workers
- * with `platform: 'neutral'`, where a `node:` specifier does not resolve at all.
- * Importing the shell through static-render.ts dragged the whole build-time
- * renderer into that graph and made the bundle unbuildable — which is a large
- * part of why those targets served no pages.
- *
- * static-render.ts re-exports these names, so `wrapDocument` and
- * `escapeHtml` keep their documented import path.
+ * Pure HTML document shell and escaping helpers (no Node built-ins so
+ * serverless adapters can bundle runtime/pages.ts with platform: 'neutral').
  */
 
 /** The title of a page that sets none. */
@@ -42,14 +31,7 @@ export interface DocumentOptions {
   bodyEnd?: string;
 }
 
-/**
- * The document either side of the app root.
- *
- * Split out so a streaming render can flush `open` before the body exists and
- * `close` after the last chunk, without a second copy of the document. A
- * second copy is exactly how `vura dev` spent two releases rendering pages
- * differently from the server it was meant to imitate.
- */
+/** The document either side of the app root (shared by buffered and streaming SSR). */
 const VALID_ATTR_NAME = /^[A-Za-z_:][\w:.-]*$/;
 
 function escapeInlineStyle(css: string): string {
@@ -113,4 +95,14 @@ export function escapeHtml(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/** Render an escaped HTML error overlay for development servers (never use in production). */
+export function formatDevErrorHtml(error: Error, heading = '500 Server Error'): string {
+  const name = error.name || 'Error';
+  const message = error.message || 'Unknown error';
+  const stack = error.stack ?? `${name}: ${message}`;
+  const loc = /^\s+at\s+(?:.+?\s+\()?(.+?:\d+:\d+)\)?$/m.exec(stack)?.[1];
+  const locHtml = loc ? `<p class="vura-err-loc">${escapeHtml(loc)}</p>` : '';
+  return `<style>body{margin:0;background:#111318;color:#f3f4f6;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}.vura-err{max-width:960px;margin:2rem auto;padding:1.5rem;border:1px solid #ef4444;border-radius:8px;background:#181b22}.vura-err h1{margin:0 0 .5rem;font-size:1rem;color:#f87171}.vura-err-msg{margin:0 0 .75rem;font-size:1.1rem;color:#fff}.vura-err-loc{margin:0 0 1rem;color:#fbbf24}.vura-err-stack{margin:0;padding:1rem;overflow:auto;border-radius:6px;background:#0d0f14;color:#d1d5db;white-space:pre-wrap;word-break:break-word}</style><main class="vura-err"><h1>${escapeHtml(heading)}</h1><p class="vura-err-msg">${escapeHtml(`${name}: ${message}`)}</p>${locHtml}<pre class="vura-err-stack">${escapeHtml(stack)}</pre></main>`;
 }

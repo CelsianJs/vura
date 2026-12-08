@@ -3,11 +3,17 @@
   "version": "0.10.0",
   "description": "Vura CLI \u2014 build and deploy full-stack apps",
   "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "bin": {
     "vura": "bin.cjs"
   },
   "exports": {
-    ".": "./dist/index.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
   },
   "files": [
     "bin.cjs",
