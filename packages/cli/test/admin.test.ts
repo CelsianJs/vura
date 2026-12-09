@@ -318,6 +318,9 @@ describe('vura admin routes, one request each', () => {
     write('dist/server/entry.js', '');
     write('dist/functions/api_hello.js', '');
     write('dist/functions/task_nightly.js', '');
+    // Worker functions and their sources are not route functions.
+    write('dist/functions/vura_pages/index.js', '');
+    write('dist/functions/_sources/vura_pages.mjs', '');
     write('dist/static/index.html', '');
     write('dist/static/sub/page.html', '');
     write('dist/static/sub/style.css', '');

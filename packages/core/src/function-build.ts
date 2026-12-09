@@ -19,8 +19,8 @@
  *
  * and `middleware.js` beside every API function, which its entry runs first.
  * The manifest's `functions` table lists what was written (see the contract's
- * `resolvePagePlacement`). Hybrid, static and client pages are files in
- * `dist/static` and are in no function.
+ * `resolvePagePlacement` and `resolveMiddlewarePlacement`). Hybrid, static and
+ * client pages are files in `dist/static` and are in no function.
  *
  * One Worker serves every page rather than one per page. Pages share their
  * layouts, What and the renderer, so a Worker per page would upload that
@@ -31,18 +31,21 @@
  * can say `compute: { class: 'dedicated' }`.
  *
  * Each bundle is built like the Cloudflare adapter's page module
- * (`bundleNeutralModule`): no Node built-ins, What and core inlined, so it
- * runs on workerd with or without `nodejs_compat`. A project whose pages or
- * actions cannot be bundled that way still builds for Node: the function is
- * not written, the build says why, and the manifest leaves those pages on the
- * hot server rather than pointing at a function that does not exist.
+ * (`bundleNeutralModule`), What and core inlined, except that the Node
+ * built-ins workerd provides under `nodejs_compat` are left to it: the
+ * platform always sets that flag. What a Worker cannot run never fails the
+ * build, which still serves everything from Node. It stays on the hot server
+ * instead, as narrowly as can be told apart: one page, the actions, or, for
+ * middleware, everything it guards. One warning says what and why.
  */
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import type { Metafile } from 'esbuild';
+import { parseStaticObjectExport } from '@celsian/vura-compiler';
 import { ACTION_ENDPOINT, pageComputeClass, type FunctionArtifact } from '@celsian/vura-contract';
 import type { PageRoute, RouteManifest } from './manifest.js';
-import { bundleNeutralModule, generatePagesModuleSource, pagesRuntimeShimContents, relativeSpecifier } from './adapter-pages.js';
+import { bundleNeutralModule, generatePagesModuleSource, pageDegradations, pagesRuntimeShimContents, relativeSpecifier } from './adapter-pages.js';
 import { coreModuleExt, serverlessRevalidateStubs } from './runtime-shim.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 import { HOOK_HELPERS_SOURCE, RUN_API_REQUEST_SOURCE } from './hooks.js';
@@ -62,6 +65,32 @@ export const MIDDLEWARE_FUNCTION = 'vura_middleware';
 export const FUNCTION_SOURCES_DIR = '_sources';
 /** The core internals a generated entry imports; a project's modules cannot reach them. */
 const FUNCTION_RUNTIME = 'vura:function-runtime';
+/** Celsian's default bodyLimit, which the Node server applies to /__vura/action. */
+const DEFAULT_BODY_LIMIT = 1024 * 1024;
+
+/**
+ * The built-ins workerd loads under `nodejs_compat`, without `node:`. Imports
+ * of these are left for workerd to provide. Some only throw once called, as
+ * `child_process` does. workerd has no `node:sqlite`, `node:sea`, `node:ffi`
+ * or `node:test`, so a module importing one stays on the hot server.
+ * serverless-functions-workerd.test.ts loads every one of these in workerd.
+ */
+export const WORKER_NODE_BUILTINS: readonly string[] = [
+  'assert', 'assert/strict', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console', 'constants',
+  'crypto', 'dgram', 'diagnostics_channel', 'dns', 'dns/promises', 'domain', 'events', 'fs', 'fs/promises',
+  'http', 'http2', 'https', 'inspector', 'inspector/promises', 'module', 'net', 'os', 'path', 'path/posix',
+  'path/win32', 'perf_hooks', 'process', 'punycode', 'querystring', 'readline', 'readline/promises', 'repl',
+  'stream', 'stream/consumers', 'stream/promises', 'stream/web', 'string_decoder', 'sys', 'timers',
+  'timers/promises', 'tls', 'trace_events', 'tty', 'url', 'util', 'util/types', 'v8', 'vm', 'wasi',
+  'worker_threads', 'zlib',
+];
+
+/**
+ * Code generation from strings, which Workers refuse: a call answers 500, and
+ * one made while the module loads, as a schema compiler often does, makes the
+ * platform reject the whole upload.
+ */
+const CODE_FROM_STRINGS = /\bnew\s+Function\s*\(|(?<![\w$.])eval\s*\(/;
 
 /** Server pages that render in the pages function: every one that did not ask for dedicated compute. */
 export function serverlessPagesOf(manifest: RouteManifest): PageRoute[] {
@@ -71,7 +100,7 @@ export function serverlessPagesOf(manifest: RouteManifest): PageRoute[] {
 function functionRuntimeSource(corePackageDir: string): string {
   const ext = (mod: string) => coreModuleExt(mod, corePackageDir);
   return [
-    `export { createMiddlewareRunner, respondWithMiddleware, middlewareDecision } from './runtime/middleware.${ext('runtime/middleware')}';`,
+    `export { createMiddlewareRunner, respondWithMiddleware, middlewareDecision, internalErrorResponse } from './runtime/middleware.${ext('runtime/middleware')}';`,
     `export { registerActionModules, dispatchAction, issueActionToken } from './runtime/actions.${ext('runtime/actions')}';`,
   ].join('\n');
 }
@@ -82,29 +111,45 @@ function middlewareImport(manifest: RouteManifest, projectRoot: string, sourceDi
     : 'const middlewareModule = null;';
 }
 
+function securityHeaders(security?: SecurityConfig): string {
+  return securityHeadersSource(resolveSecurityHeaders(checkSecurityConfig(security, 'vura.config security')));
+}
+
+/** A Worker's fetch around `handle`: an error nothing else caught gets the Node server's 500. */
+const FETCH_EXPORT = `export default {
+  async fetch(request) {
+    try {
+      return withSecurityHeaders(await handle(request));
+    } catch (error) {
+      return withSecurityHeaders(internalErrorResponse(error));
+    }
+  },
+};
+`;
+
 /** The pages function's entry: middleware, then the page renderer, then the default security headers. */
 export function generatePagesFunctionSource(manifest: RouteManifest, projectRoot: string, sourceDir: string, security?: SecurityConfig): string {
   return `// Generated by vura build: hand-edits are overwritten on the next build.
 import { handlePage } from './${PAGES_FUNCTION}.pages.mjs';
-import { createMiddlewareRunner, respondWithMiddleware } from '${FUNCTION_RUNTIME}';
+import { createMiddlewareRunner, respondWithMiddleware, internalErrorResponse } from '${FUNCTION_RUNTIME}';
 ${middlewareImport(manifest, projectRoot, sourceDir)}
-${securityHeadersSource(resolveSecurityHeaders(checkSecurityConfig(security, 'vura.config security')))}
+${securityHeaders(security)}
 
 const middleware = createMiddlewareRunner(middlewareModule);
 
-export default {
-  async fetch(request) {
-    return withSecurityHeaders(await respondWithMiddleware(middleware, request, handlePage));
-  },
-};
-`;
+function handle(request) {
+  return respondWithMiddleware(middleware, request, handlePage);
+}
+
+${FETCH_EXPORT}`;
 }
 
 /**
  * The actions function's entry. The Node server mounts /__vura/action on its
  * API app, so the global hooks run around it there and run around it here,
  * through the same generated lifecycle the API functions use. Middleware does
- * not: it skips /__vura/ on every target.
+ * not: it skips /__vura/ on every target. The body is capped as Celsian caps
+ * it on Node, at `bodyLimit` bytes (0 for none), before anything reads it.
  */
 export function generateActionsFunctionSource(
   manifest: RouteManifest,
@@ -112,16 +157,17 @@ export function generateActionsFunctionSource(
   sourceDir: string,
   globalHooksFile?: string | null,
   security?: SecurityConfig,
+  bodyLimit = DEFAULT_BODY_LIMIT,
 ): string {
   const actions = manifest.actions ?? [];
   const imports = actions.map((mod, i) =>
     `import * as _action${i} from '${relativeSpecifier(sourceDir, join(projectRoot, mod.filePath))}';`);
   const registry = actions.map((mod, i) => `  ${JSON.stringify(mod.moduleId)}: _action${i},`);
   return `// Generated by vura build: hand-edits are overwritten on the next build.
-import { registerActionModules, dispatchAction, issueActionToken } from '${FUNCTION_RUNTIME}';
+import { registerActionModules, dispatchAction, issueActionToken, internalErrorResponse } from '${FUNCTION_RUNTIME}';
 ${imports.join('\n')}
 ${globalHooksFile ? `import * as globalHooksMod from '${relativeSpecifier(sourceDir, join(projectRoot, globalHooksFile))}';` : 'const globalHooksMod = {};'}
-${securityHeadersSource(resolveSecurityHeaders(checkSecurityConfig(security, 'vura.config security')))}
+${securityHeaders(security)}
 
 registerActionModules({
 ${registry.join('\n')}
@@ -162,14 +208,52 @@ function json(status, body) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
+const BODY_LIMIT = ${bodyLimit};
+
+// Celsian's 413 on the Node server, word for word.
+function payloadTooLarge(received) {
+  return json(413, {
+    error: 'Payload Too Large: request body exceeds the ' + BODY_LIMIT + ' byte limit (received at least ' + received + ' bytes). ' +
+      'Raise it with createApp({ bodyLimit: <bytes> }) or lower the payload size.',
+    statusCode: 413,
+    code: 'PAYLOAD_TOO_LARGE',
+  });
+}
+
+// The request with its body read up to BODY_LIMIT bytes, or the 413: by the
+// declared length first, then as the bytes arrive, never the whole body.
+async function limitBody(request) {
+  if (BODY_LIMIT <= 0 || !request.body) return request;
+  const declared = parseInt(request.headers.get('content-length') || '', 10);
+  if (declared > BODY_LIMIT) return payloadTooLarge(declared);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > BODY_LIMIT) {
+      reader.cancel().catch(() => {});
+      return payloadTooLarge(total);
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength; }
+  return new Request(request.url, { method: request.method, headers: request.headers, body });
+}
+
 async function handle(request) {
   const url = new URL(request.url);
   if (url.pathname !== ${JSON.stringify(ACTION_ENDPOINT)}) return json(404, { error: 'Not Found' });
   const handlerFn = handlers[request.method.toUpperCase()];
   if (!handlerFn) return json(405, { error: 'Method Not Allowed' });
 
-  const body = await parseBody(request);
-  const req = request;
+  const req = await limitBody(request);
+  if (req instanceof Response) return req;
+  const body = await parseBody(req);
   Object.defineProperties(req, {
     params: { value: {}, writable: true, configurable: true, enumerable: true },
     query: { value: queryFromUrl(url), writable: true, configurable: true, enumerable: true },
@@ -183,12 +267,7 @@ async function handle(request) {
   return new Response(null, { status: 204 });
 }
 
-export default {
-  async fetch(request) {
-    return withSecurityHeaders(await handle(request));
-  },
-};
-`;
+${FETCH_EXPORT}`;
 }
 
 /** The middleware function's entry, for an edge serving a static file. */
@@ -196,7 +275,7 @@ export function generateMiddlewareFunctionSource(manifest: RouteManifest, projec
   return `// Generated by vura build: hand-edits are overwritten on the next build.
 import { createMiddlewareRunner, middlewareDecision } from '${FUNCTION_RUNTIME}';
 ${middlewareImport(manifest, projectRoot, sourceDir)}
-${securityHeadersSource(resolveSecurityHeaders(checkSecurityConfig(security, 'vura.config security')))}
+${securityHeaders(security)}
 
 const middleware = createMiddlewareRunner(middlewareModule);
 
@@ -210,24 +289,41 @@ export default {
 `;
 }
 
-/** `middleware.js` for an API function: `withMiddleware(request, handle)`. */
+/** `middleware.js` for an API function: `withMiddleware(request, handle)`, with the Node server's 500 on an error. */
 export function generateApiMiddlewareSource(manifest: RouteManifest, projectRoot: string, sourceDir: string): string {
   return `// Generated by vura build: hand-edits are overwritten on the next build.
-import { createMiddlewareRunner, respondWithMiddleware } from '${FUNCTION_RUNTIME}';
+import { createMiddlewareRunner, respondWithMiddleware, internalErrorResponse } from '${FUNCTION_RUNTIME}';
 ${middlewareImport(manifest, projectRoot, sourceDir)}
 
 const middleware = createMiddlewareRunner(middlewareModule);
 
-export function withMiddleware(request, next) {
-  return respondWithMiddleware(middleware, request, next);
+export async function withMiddleware(request, next) {
+  try {
+    return await respondWithMiddleware(middleware, request, next);
+  } catch (error) {
+    return internalErrorResponse(error);
+  }
 }
 `;
 }
 
 /**
- * Bundle one generated function source into a self-contained Worker module.
- * `process.env.NODE_ENV` is defined as production: a Worker has no
- * environment of its own to say so, and core's error formatting would
+ * The API functions' middleware.js when the middleware cannot run in a
+ * Worker: they run without it, as API functions did before they ran it. The
+ * manifest says so (`resolveMiddlewarePlacement` gives `dedicated`), so a
+ * platform that reads it serves these routes from the hot server instead.
+ */
+const MIDDLEWARE_PASS_THROUGH = `// Generated by vura build: src/middleware cannot run in a Worker, so this
+// function runs without it. The manifest says so; see the build's warning.
+export function withMiddleware(request, next) {
+  return next(request);
+}
+`;
+
+/**
+ * Bundle generated function sources into self-contained Worker modules, in
+ * one esbuild call. `process.env.NODE_ENV` is defined as production: a Worker
+ * has no environment of its own to say so, and core's error formatting would
  * otherwise send development detail, stacks included, to every visitor.
  */
 export function bundleFunctionSource(options: {
@@ -235,29 +331,76 @@ export function bundleFunctionSource(options: {
   outdir?: string;
   projectRoot: string;
   corePackageDir: string;
-  collectInputs?: boolean;
-}): Promise<string[]> {
+  write?: boolean;
+}): Promise<Metafile | undefined> {
   return bundleNeutralModule({
     ...options,
     shim: pagesRuntimeShimContents(options.corePackageDir) + serverlessRevalidateStubs('Vura serverless functions') + '\n',
     virtualModules: { [FUNCTION_RUNTIME]: functionRuntimeSource(options.corePackageDir) },
     define: { 'process.env.NODE_ENV': '"production"' },
+    nodeBuiltins: WORKER_NODE_BUILTINS,
+    collectInputs: true,
+    quiet: true,
   });
 }
 
 export interface PlatformFunctionsResult {
-  /** The manifest's `functions` table: only what was actually written. */
-  functions: FunctionArtifact[];
+  /**
+   * The manifest's `functions` table: what was written. Undefined when the app
+   * has no server page, action or middleware, so there was nothing to emit.
+   */
+  functions: FunctionArtifact[] | undefined;
   /** Every file written under the functions directory. */
   written: string[];
 }
 
-const FUNCTION_ORDER = [PAGES_FUNCTION, ACTIONS_FUNCTION, MIDDLEWARE_FUNCTION];
+type UnitKey = 'pages' | 'actions' | 'middleware' | 'api-middleware';
+interface Unit { key: UnitKey; sourcePath: string; outfile: string }
+
+/** The first thing esbuild, or anything else, said about a failure, on one line. */
+function firstError(error: unknown): string {
+  const first = (error as { errors?: Array<{ text: string; location?: { file: string; line: number } | null }> }).errors?.[0];
+  if (first) return first.location ? `${first.text} (${first.location.file}:${first.location.line})` : first.text;
+  return (error instanceof Error ? error.message : String(error)).split('\n')[0]!;
+}
+
+/** The patterns of the middleware's `config.matcher`, when its source states them as literals. */
+function readMatcher(source: string): string[] | undefined {
+  try {
+    const matcher = parseStaticObjectExport(source, 'config', 'middleware config')?.matcher;
+    const patterns = typeof matcher === 'string' ? [matcher] : matcher;
+    if (!Array.isArray(patterns) || patterns.length === 0) return undefined;
+    return patterns.every(p => typeof p === 'string' && p.startsWith('/')) ? patterns as string[] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A page `compute` schema 1 does not define, such as `{ class: 'hot' }`. `pageComputeClass` keeps such a page on the hot server. */
+function hasUnknownCompute(page: PageRoute): boolean {
+  const compute = page.config.compute;
+  if (compute === undefined) return false;
+  if (compute === null || typeof compute !== 'object' || Array.isArray(compute)) return true;
+  const computeClass = (compute as { class?: unknown }).class;
+  return computeClass !== undefined && computeClass !== 'function' && computeClass !== 'dedicated';
+}
+
+/** Every input reachable from `roots` through the bundle's import graph. */
+function reachable(meta: Metafile, roots: string[]): Set<string> {
+  const seen = new Set<string>();
+  const stack = [...roots];
+  while (stack.length > 0) {
+    const key = stack.pop()!;
+    if (seen.has(key) || !meta.inputs[key]) continue;
+    seen.add(key);
+    for (const imported of meta.inputs[key]!.imports) if (!imported.external) stack.push(imported.path);
+  }
+  return seen;
+}
 
 /**
  * Write and bundle the pages, actions and middleware functions a manifest
- * calls for. A function that fails to bundle is reported with the reason and
- * left out of the result, never half-written into it.
+ * calls for, and each API function's middleware.js.
  */
 export async function emitPlatformFunctions(options: {
   manifest: RouteManifest;
@@ -266,143 +409,227 @@ export async function emitPlatformFunctions(options: {
   corePackageDir: string;
   globalHooksFile?: string | null;
   security?: SecurityConfig;
+  /** `api.bodyLimit`, already checked: bytes, or 0 for none. Celsian's 1 MiB when unset. */
+  bodyLimit?: number;
+  /** API function directory names, each to receive a middleware.js. */
+  apiFunctions?: string[];
   cache?: BuildCache;
 }): Promise<PlatformFunctionsResult> {
   const { manifest, projectRoot, outDir, corePackageDir, security, cache } = options;
   const functionsDir = join(outDir, 'functions');
   const sourceDir = join(functionsDir, FUNCTION_SOURCES_DIR);
-  const jobs: Array<{ artifact: FunctionArtifact; sources: Record<string, string> }> = [];
+  const metaKey = (file: string) => relative(projectRoot, file).split(sep).join('/');
+  const notes: string[] = [];
+  let complete = true;
+  const leaveOut = (note: string) => { notes.push(note); complete = false; };
 
-  const pages = serverlessPagesOf(manifest);
-  if (pages.length > 0) {
-    jobs.push({
-      artifact: { name: PAGES_FUNCTION, kind: 'pages', routes: pages.map(page => ({ pattern: page.urlPattern, methods: ['GET', 'HEAD'] })) },
-      sources: {
-        [`${PAGES_FUNCTION}.pages.mjs`]: generatePagesModuleSource(pages, projectRoot, sourceDir),
-        [`${PAGES_FUNCTION}.mjs`]: generatePagesFunctionSource(manifest, projectRoot, sourceDir, security),
-      },
-    });
+  for (const page of manifest.pages.filter(candidate => candidate.mode === 'server' && hasUnknownCompute(candidate))) {
+    notes.push(`${page.filePath} stays on the hot server: its compute ${JSON.stringify(page.config.compute)} is not { class: 'function' } or { class: 'dedicated' }.`);
   }
-  if ((manifest.actions ?? []).length > 0) {
-    jobs.push({
-      artifact: { name: ACTIONS_FUNCTION, kind: 'actions', routes: [{ pattern: ACTION_ENDPOINT, methods: ['GET', 'POST'] }] },
-      sources: { [`${ACTIONS_FUNCTION}.mjs`]: generateActionsFunctionSource(manifest, projectRoot, sourceDir, options.globalHooksFile, security) },
-    });
-  }
-  if (manifest.middleware) {
-    jobs.push({
-      artifact: { name: MIDDLEWARE_FUNCTION, kind: 'middleware', routes: [] },
-      sources: { [`${MIDDLEWARE_FUNCTION}.mjs`]: generateMiddlewareFunctionSource(manifest, projectRoot, sourceDir, security) },
-    });
-  }
-  if (jobs.length === 0) return { functions: [], written: [] };
 
-  // Sources first: they are this stage's cache key and, through the bundles'
-  // metafiles, part of its recorded inputs.
+  let pages = serverlessPagesOf(manifest);
+  const actions = manifest.actions ?? [];
+  const apiFunctions = manifest.middleware ? options.apiFunctions ?? [] : [];
+  if (pages.length === 0 && actions.length === 0 && !manifest.middleware) {
+    report(notes);
+    return { functions: undefined, written: [] };
+  }
+
   await mkdir(sourceDir, { recursive: true });
   const written: string[] = [];
-  for (const { sources } of jobs) {
-    for (const [file, code] of Object.entries(sources)) {
-      await writeFile(join(sourceDir, file), code);
-      written.push(join(sourceDir, file));
-    }
+  const sources: Array<[string, string]> = [];
+  const units: Unit[] = [];
+  const unit = (key: UnitKey, source: string, code: string, outfile: string) => {
+    sources.push([source, code]);
+    units.push({ key, sourcePath: join(sourceDir, source), outfile });
+  };
+  const pagesModule = join(sourceDir, `${PAGES_FUNCTION}.pages.mjs`);
+  if (pages.length > 0) {
+    sources.push([`${PAGES_FUNCTION}.pages.mjs`, generatePagesModuleSource(pages, projectRoot, sourceDir)]);
+    unit('pages', `${PAGES_FUNCTION}.mjs`, generatePagesFunctionSource(manifest, projectRoot, sourceDir, security), join(functionsDir, PAGES_FUNCTION, 'index.js'));
   }
-  const outputOf = (artifact: FunctionArtifact) => `${artifact.name}/index.js`;
-  const key = cache ? hashKey([cache.envKey, 'platform-functions', ...jobs.flatMap(job => Object.entries(job.sources).flat())]) : '';
+  if (actions.length > 0) {
+    unit('actions', `${ACTIONS_FUNCTION}.mjs`, generateActionsFunctionSource(manifest, projectRoot, sourceDir, options.globalHooksFile, security, options.bodyLimit),
+      join(functionsDir, ACTIONS_FUNCTION, 'index.js'));
+  }
+  if (manifest.middleware) {
+    unit('middleware', `${MIDDLEWARE_FUNCTION}.mjs`, generateMiddlewareFunctionSource(manifest, projectRoot, sourceDir, security), join(functionsDir, MIDDLEWARE_FUNCTION, 'index.js'));
+  }
+  if (apiFunctions.length > 0) {
+    unit('api-middleware', 'api-middleware.mjs', generateApiMiddlewareSource(manifest, projectRoot, sourceDir), join(sourceDir, 'api-middleware.bundle.js'));
+  }
+  for (const [file, code] of sources) {
+    await writeFile(join(sourceDir, file), code);
+    written.push(join(sourceDir, file));
+  }
+
+  const matcher = manifest.middleware ? readMatcher(await readFile(join(projectRoot, manifest.middleware), 'utf8').catch(() => '')) : undefined;
+  const pagesArtifact = (): FunctionArtifact =>
+    ({ name: PAGES_FUNCTION, kind: 'pages', routes: pages.map(page => ({ pattern: page.urlPattern, methods: ['GET', 'HEAD'] })) });
+  const artifacts: Record<Exclude<UnitKey, 'api-middleware'>, () => FunctionArtifact> = {
+    pages: pagesArtifact,
+    actions: () => ({ name: ACTIONS_FUNCTION, kind: 'actions', routes: [{ pattern: ACTION_ENDPOINT, methods: ['GET', 'POST'] }] }),
+    middleware: () => ({ name: MIDDLEWARE_FUNCTION, kind: 'middleware', routes: [], ...(matcher ? { matcher } : {}) }),
+  };
+  const middlewareOutputs = apiFunctions.map(name => `${name}/middleware.js`);
+  const tableOf = (ok: Set<UnitKey>) => (['pages', 'actions', 'middleware'] as const).filter(key => ok.has(key)).map(key => artifacts[key]());
+
+  const key = cache ? hashKey([cache.envKey, 'platform-functions', ...sources.flat(), ...apiFunctions]) : '';
   const hit = cache ? await cache.tryRestoreStage<FunctionArtifact[]>('platform-functions', key, functionsDir, outDir) : null;
   if (hit) {
-    return { functions: hit.meta, written: [...written, ...hit.meta.map(artifact => join(functionsDir, outputOf(artifact)))] };
+    report(notes.concat(isrNotes(manifest, hit.meta)));
+    return { functions: hit.meta, written: [...written, ...hit.meta.map(fn => join(functionsDir, fn.name, 'index.js')), ...middlewareOutputs.map(file => join(functionsDir, file))] };
   }
 
-  const inputs = new Set<string>();
-  const functions: FunctionArtifact[] = [];
-  const bundle = async (artifacts: FunctionArtifact[]) => {
-    for (const input of await bundleFunctionSource({
-      entries: artifacts.map(artifact => ({ sourcePath: join(sourceDir, `${artifact.name}.mjs`), outfile: join(functionsDir, outputOf(artifact)) })),
-      outdir: functionsDir,
-      projectRoot,
-      corePackageDir,
-      collectInputs: Boolean(cache),
-    })) inputs.add(input);
-    functions.push(...artifacts);
+  // One esbuild call for everything, as for every other bundle kind. Only a
+  // failure splits it, to find what cannot be bundled and keep the rest.
+  const meta: Metafile = { inputs: {}, outputs: {} };
+  const ok = new Set<UnitKey>();
+  const bundle = async (list: Unit[], write = true) => {
+    const result = await bundleFunctionSource({ entries: list, outdir: functionsDir, projectRoot, corePackageDir, write });
+    Object.assign(meta.inputs, result?.inputs);
+    Object.assign(meta.outputs, result?.outputs);
   };
-  // One esbuild call for all of them, as for every other bundle kind. Only
-  // when it fails is each bundled alone, to find which cannot be and keep
-  // the rest.
-  await bundle(jobs.map(job => job.artifact)).catch(() => Promise.all(jobs.map(({ artifact }) =>
-    bundle([artifact]).catch(error => warnUnbundled(artifact, manifest, error)))));
-  // Deterministic order, whatever order the bundles finished in.
-  functions.sort((a, b) => FUNCTION_ORDER.indexOf(a.name) - FUNCTION_ORDER.indexOf(b.name));
-  // Cached only when complete: a failed bundle recorded no inputs, so a cached
+  const attempt = async (list: Unit[]) => {
+    if (list.length === 0) return null;
+    try {
+      await bundle(list);
+      for (const item of list) ok.add(item.key);
+      return null;
+    } catch (error) {
+      return firstError(error);
+    }
+  };
+  const byKey = (k: UnitKey) => units.filter(item => item.key === k);
+  let middlewareProblem: string | null = null;
+  let pagesProblem: string | null = null;
+  if (await attempt(units) !== null) {
+    middlewareProblem = await attempt([...byKey('middleware'), ...byKey('api-middleware')]);
+    const actionsProblem = await attempt(byKey('actions'));
+    if (actionsProblem) leaveOut(`server actions (${actions.map(mod => mod.filePath).join(', ')}) stay on the hot server: ${actionsProblem}.`);
+    if (!middlewareProblem && pages.length > 0) pagesProblem = await attempt(byKey('pages'));
+    if (pagesProblem) {
+      let probes = 0;
+      const probe = async (subset: PageRoute[]) => {
+        const sourcePath = join(sourceDir, `.probe-${probes++}.mjs`);
+        await writeFile(sourcePath, generatePagesModuleSource(subset, projectRoot, sourceDir));
+        try {
+          await bundleFunctionSource({ entries: [{ sourcePath, outfile: join(sourceDir, 'probe.js') }], projectRoot, corePackageDir, write: false });
+        } finally {
+          await rm(sourcePath, { force: true });
+        }
+      };
+      const failing = await unbundleablePages(pages, probe);
+      for (const { page, reason } of failing) leaveOut(`${page.filePath} stays on the hot server: ${reason}.`);
+      if (failing.length > 0) {
+        pages = pages.filter(page => !failing.some(f => f.page === page));
+        await writeFile(pagesModule, generatePagesModuleSource(pages, projectRoot, sourceDir));
+        pagesProblem = pages.length > 0 ? await attempt(byKey('pages')) : null;
+      }
+    }
+  }
+
+  // Bundled is not yet runnable: a Worker refuses code generated from strings.
+  // Find whose code reaches it, by the import graph, and leave that out.
+  const offendersIn = async (item: Unit): Promise<string[] | null> => {
+    if (!ok.has(item.key) || !CODE_FROM_STRINGS.test(await readFile(item.outfile, 'utf8'))) return null;
+    const contributing = Object.keys(meta.outputs[metaKey(item.outfile)]?.inputs ?? {}).filter(input => !/^[\w-]+:/.test(input));
+    const found = await Promise.all(contributing.map(async input =>
+      CODE_FROM_STRINGS.test(await readFile(join(projectRoot, input), 'utf8').catch(() => '')) ? input : null));
+    return found.filter((input): input is string => input !== null);
+  };
+  const evalNote = (offenders: string[]) => `it reaches eval or new Function${offenders.length > 0 ? ` (${offenders.join(', ')})` : ''}, which Workers refuse`;
+  for (const item of [...byKey('middleware'), ...byKey('api-middleware')]) {
+    const offenders = await offendersIn(item);
+    if (offenders && !middlewareProblem) middlewareProblem = evalNote(offenders);
+  }
+  for (const item of byKey('actions')) {
+    const offenders = await offendersIn(item);
+    if (offenders) {
+      ok.delete('actions');
+      leaveOut(`server actions (${actions.map(mod => mod.filePath).join(', ')}) stay on the hot server: ${evalNote(offenders)}.`);
+    }
+  }
+  const pagesUnit = byKey('pages')[0];
+  while (pagesUnit && !middlewareProblem) {
+    const offenders = await offendersIn(pagesUnit);
+    if (!offenders) break;
+    ok.delete('pages');
+    const flagged = new Map<PageRoute, string[]>();
+    for (const page of pages) {
+      const graph = reachable(meta, [page.filePath, ...page.layouts ?? []].map(file => file.split('\\').join('/')));
+      const own = offenders.filter(input => graph.has(input));
+      if (own.length > 0) flagged.set(page, own);
+    }
+    if (flagged.size === 0) {
+      pagesProblem = evalNote(offenders);
+      break;
+    }
+    for (const [page, own] of flagged) leaveOut(`${page.filePath} stays on the hot server: ${evalNote(own)}.`);
+    pages = pages.filter(page => !flagged.has(page));
+    if (pages.length === 0) break;
+    await writeFile(pagesModule, generatePagesModuleSource(pages, projectRoot, sourceDir));
+    pagesProblem = await attempt([pagesUnit]);
+    if (pagesProblem) break;
+  }
+
+  if (middlewareProblem) {
+    for (const k of ['middleware', 'api-middleware', 'pages'] as const) ok.delete(k);
+    leaveOut(`${manifest.middleware} cannot run in a Worker: ${middlewareProblem}. API functions run without it, server pages stay on the hot server, ` +
+      'and the manifest says so, for a platform to serve API routes, pages and the files it matches from the hot server.');
+  } else if (pagesProblem && pages.length > 0 && !ok.has('pages')) {
+    leaveOut(`server pages (${pages.map(page => page.filePath).join(', ')}) stay on the hot server: ${pagesProblem}.`);
+  }
+
+  // What is left out is removed, never half-written into the output.
+  for (const k of ['pages', 'actions', 'middleware'] as const) {
+    if (byKey(k).length > 0 && !ok.has(k)) await rm(join(functionsDir, artifacts[k]().name), { recursive: true, force: true });
+  }
+  const apiMiddleware = byKey('api-middleware')[0];
+  if (apiMiddleware) {
+    const code = ok.has('api-middleware') ? await readFile(apiMiddleware.outfile) : MIDDLEWARE_PASS_THROUGH;
+    await rm(apiMiddleware.outfile, { force: true });
+    await Promise.all(middlewareOutputs.map(file => writeFile(join(functionsDir, file), code)));
+  }
+
+  const functions = tableOf(ok);
+  report(notes.concat(isrNotes(manifest, functions)));
+  // Cached only when complete: what failed recorded no inputs, so a cached
   // partial result would never notice the fix.
-  if (cache && functions.length === jobs.length) {
-    void cache.saveStage('platform-functions', key, inputs, functionsDir, outDir, functions.map(outputOf), functions);
+  if (cache && complete) {
+    void cache.saveStage('platform-functions', key, new Set(Object.keys(meta.inputs)), functionsDir, outDir,
+      [...functions.map(fn => `${fn.name}/index.js`), ...middlewareOutputs], functions);
   }
-  return { functions, written: [...written, ...functions.map(artifact => join(functionsDir, outputOf(artifact)))] };
+  return {
+    functions,
+    written: [...written, ...functions.map(fn => join(functionsDir, fn.name, 'index.js')), ...middlewareOutputs.map(file => join(functionsDir, file))],
+  };
 }
 
-function warnUnbundled(artifact: FunctionArtifact, manifest: RouteManifest, error: unknown): void {
-  const detail = error instanceof Error ? error.message : String(error);
-  const what = artifact.kind === 'pages'
-    ? `server page(s) ${serverlessPagesOf(manifest).map(page => page.filePath).join(', ')}`
-    : artifact.kind === 'actions'
-      ? `server actions ${(manifest.actions ?? []).map(mod => mod.filePath).join(', ')}`
-      : `middleware ${manifest.middleware}`;
-  const consequence = artifact.kind === 'pages'
-    ? "They stay on the hot server only. Mark a page that needs Node with `compute: { class: 'dedicated' }`, or move the Node-only work into an API route, to serve the rest serverless."
-    : 'They run on the hot server only.';
-  console.warn(
-    `[vura] ${what} could not be bundled as a Worker function (${artifact.name}). ` +
-    `Workers have no Node built-ins, so a module that imports one cannot run there. ${consequence}\n${detail}`,
-  );
-}
-
-
-/** The API functions' middleware.js when the middleware cannot be bundled: refuse rather than skip it. */
-const FAIL_CLOSED_MIDDLEWARE = `// Generated by vura build: src/middleware could not be bundled for Workers. See the build output.
-export function withMiddleware() {
-  return new Response(JSON.stringify({ error: 'Service Unavailable' }), { status: 503, headers: { 'content-type': 'application/json' } });
-}
-`;
-
-/** Write the API functions' middleware source, and return where it is. */
-export async function writeApiMiddlewareSource(manifest: RouteManifest, projectRoot: string, functionsDir: string): Promise<string> {
-  const sourceDir = join(functionsDir, FUNCTION_SOURCES_DIR);
-  await mkdir(sourceDir, { recursive: true });
-  const sourcePath = join(sourceDir, 'api-middleware.mjs');
-  await writeFile(sourcePath, generateApiMiddlewareSource(manifest, projectRoot, sourceDir));
-  return sourcePath;
-}
-
-/**
- * Bundle the API functions' middleware.js once, for build() to copy into each.
- *
- * A middleware that cannot be bundled for Workers does not fail the build: a
- * Node deployment never loads these files. It is not skipped either, because
- * an API function that ran without it would skip whatever authorization the
- * middleware does. Each function answers 503 instead, and the build says why.
- * `complete` is false then, so a build cache does not keep the stand-in.
- */
-export async function bundleApiMiddleware(options: {
-  manifest: RouteManifest;
-  sourcePath: string;
-  projectRoot: string;
-  corePackageDir: string;
-  collectInputs?: boolean;
-}): Promise<{ code: string | Uint8Array; inputs: string[]; complete: boolean }> {
-  const outfile = `${options.sourcePath.slice(0, -'.mjs'.length)}.bundle.js`;
+/** The pages that cannot be bundled, each with esbuild's first complaint, found by halving the set. */
+async function unbundleablePages(pages: PageRoute[], probe: (pages: PageRoute[]) => Promise<void>): Promise<Array<{ page: PageRoute; reason: string }>> {
   try {
-    const { sourcePath, projectRoot, corePackageDir, collectInputs } = options;
-    const inputs = await bundleFunctionSource({ entries: [{ sourcePath, outfile }], projectRoot, corePackageDir, collectInputs });
-    const code = await readFile(outfile);
-    await rm(outfile, { force: true });
-    return { code, inputs, complete: true };
+    await probe(pages);
+    return [];
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    console.warn(
-      `[vura] middleware ${options.manifest.middleware} could not be bundled as a Worker module, so every API function in dist/functions answers 503 ` +
-      'instead of running without it. Workers have no Node built-ins; the Node server is unaffected.\n' + detail,
-    );
-    return { code: FAIL_CLOSED_MIDDLEWARE, inputs: [], complete: false };
+    if (pages.length === 1) return [{ page: pages[0]!, reason: firstError(error) }];
+    const half = Math.ceil(pages.length / 2);
+    return (await Promise.all([unbundleablePages(pages.slice(0, half), probe), unbundleablePages(pages.slice(half), probe)])).flat();
   }
+}
+
+/** The Cloudflare adapter's ISR warning, for the pages the pages function serves. */
+function isrNotes(manifest: RouteManifest, functions: FunctionArtifact[]): string[] {
+  const served = new Set(functions.filter(fn => fn.kind === 'pages').flatMap(fn => fn.routes.map(route => route.pattern)));
+  return pageDegradations({ ...manifest, pages: manifest.pages.filter(page => served.has(page.urlPattern)) }, `the ${PAGES_FUNCTION} Worker`)
+    .map(warning => `${warning.replace(/^\[vura\] /, '')} Or mark a page compute: { class: 'dedicated' } to keep it on the hot server's ISR cache.`);
+}
+
+/** One warning for everything above, rather than one per failed bundle. */
+function report(notes: string[]): void {
+  if (notes.length === 0) return;
+  console.warn(
+    `[vura] Worker functions (dist/functions/vura_*):\n${notes.map(note => `  - ${note}`).join('\n')}\n` +
+    '  The Node server serves all of it. A Node-only deployment can skip Worker functions with build: { workerFunctions: false } in vura.config.',
+  );
 }

@@ -60,8 +60,10 @@ speaks HTTP/1.1.
 ## Worker functions
 
 Everything under `dist/functions/` runs on a Worker runtime such as
-Cloudflare Workers, with no Node built-ins and no `node_modules`. Each
-`<name>/index.js` is self-contained.
+Cloudflare Workers, with `nodejs_compat` and no `node_modules`. Each
+`<name>/index.js` is self-contained. Imports of the Node built-ins workerd
+provides under `nodejs_compat` are left for it to supply. It has no
+`node:sqlite`, `node:sea`, `node:ffi` or `node:test`.
 
 `vura_pages` serves every server page in one Worker, behind the project's
 middleware. Hybrid, static and client pages are files in `dist/static/` and
@@ -76,16 +78,55 @@ start for every page. A page that needs Node or its own resources can opt out:
 export const page = { mode: 'server', compute: { class: 'dedicated' } };
 ```
 
-That page stays only in the server entry. A page whose imports cannot be
-bundled for a Worker, such as `node:fs`, also stays there: the build warns and
-leaves `vura_pages` out. Middleware that cannot be bundled makes each API
-function answer 503 rather than run without it.
+That page stays only in the server entry. So does any `compute` other than
+`{ class: 'function' }`, such as `{ class: 'hot' }`.
+
+### What stays on the hot server
+
+The build never fails over a Worker function. What a Worker cannot run stays
+on the hot server, and one warning names it:
+
+- A page that imports something a Worker lacks, such as `node:sqlite`.
+  Only that page is left out.
+- A page whose code reaches `eval` or `new Function`, which Workers refuse.
+  The build looks for both in each bundle and traces them to the pages that
+  import them. A schema compiler that compiles while its module loads is the
+  usual source.
+- Server actions that cannot be bundled, or that reach `eval`.
+- Middleware that cannot be bundled, or that reaches `eval`. Every server page
+  then stays on the hot server too, and each API function runs without it.
+  The manifest says so: `resolveMiddlewarePlacement` gives `dedicated`, and a
+  platform that reads it serves API routes, pages and the files the
+  middleware may match from the hot server.
+
+A page with `revalidate` renders on every request in `vura_pages`, which has
+no ISR cache. The warning names it. Mark it dedicated to keep the ISR cache.
+
+A Node-only deployment can skip all of this with
+`build: { workerFunctions: false }` in `vura.config`. API functions are then
+written as they were before they ran the middleware, and the manifest has no
+`functions` table.
+
+### Requests and errors
 
 `vura_actions` serves `GET` and `POST /__vura/action` with the global hooks
-around it, as the Node server does. `vura_middleware` answers whether a static
-file may be served: `x-vura-middleware: respond` with the middleware's own
-response, or a 204 with `x-vura-middleware: next` and the headers to add.
-`x-vura-middleware-private: 1` means the file must go out as
+around it, as the Node server does. It caps the request body at
+`api.bodyLimit`, 1 MiB by default, and answers a larger one with Celsian's 413.
+
+`vura_middleware` answers whether a static file may be served:
+
+- `x-vura-middleware: respond` comes with the middleware's own response.
+- A 204 with `x-vura-middleware: next` carries the headers to add to the file.
+- `x-vura-middleware-private: 1` means the file must go out as
+  `cache-control: private, no-store`.
+
+An edge strips the `x-vura-middleware` headers before it answers. The
+manifest's middleware entry carries the `config.matcher` patterns when they
+are literals, and `middlewareMayRun` from `@celsian/vura-contract` says
+whether a path needs the middleware asked at all.
+
+An error that nothing else catches, in the middleware or elsewhere, gets the
+Node server's answer: a 500 with `{"error":"Internal Server Error"}` and
 `cache-control: private, no-store`.
 
 `dist/manifest.json` lists the functions written in its `functions`

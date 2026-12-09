@@ -106,9 +106,9 @@ describe('vura build esbuild batching', () => {
 
     expect(large.length).toBe(small.length);
     // One call each: browser entries, build-time modules, server modules,
-    // route modules, task entries, server entry, the API functions'
-    // middleware, and the pages, actions and middleware Worker functions.
-    expect(large.length).toBeLessThanOrEqual(8);
+    // route modules, task entries, server entry, and the Worker functions
+    // (pages, actions, middleware and the API functions' middleware).
+    expect(large.length).toBeLessThanOrEqual(7);
   }, 60_000);
 
   it('fails the build with the bundler error when a server module is broken', async () => {

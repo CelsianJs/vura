@@ -263,6 +263,19 @@ export function createMiddlewareRunner(mod: MiddlewareModule | null | undefined)
 // ─── Web Response hosts ───
 
 /**
+ * The Node server's answer to an error nothing else caught, middleware's
+ * included: a 500 with a JSON body, never cached. A Worker that let the error
+ * escape would answer with its platform's own error page instead.
+ */
+export function internalErrorResponse(error: unknown): Response {
+  console.error('[vura] unhandled request error:', error);
+  return new Response(JSON.stringify({ error: 'Internal Server Error' }), {
+    status: 500,
+    headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' },
+  });
+}
+
+/**
  * Run middleware in front of `next` for a host that answers with a Web
  * `Response`: the page and API functions `vura build` emits. The Node server's
  * rules: a Response from middleware is the answer; otherwise its headers go
@@ -302,7 +315,12 @@ export async function respondWithMiddleware(
  * `x-vura-middleware-private: 1`, answer it `cache-control: private, no-store`.
  */
 export async function middlewareDecision(runner: MiddlewareRunner, request: Request): Promise<Response> {
-  const outcome = runner.enabled ? await runner.run(request) : {};
+  let outcome: MiddlewareResult;
+  try {
+    outcome = runner.enabled ? await runner.run(request) : {};
+  } catch (error) {
+    outcome = { response: internalErrorResponse(error) };
+  }
   if (outcome.response) {
     const headers = new Headers(outcome.response.headers);
     headers.set('x-vura-middleware', 'respond');

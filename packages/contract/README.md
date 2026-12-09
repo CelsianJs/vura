@@ -156,19 +156,40 @@ is shipped: support must be proven by the caller, not guessed from provider name
 
 | Kind | Serves | Valid only when |
 | --- | --- | --- |
-| `pages` | `GET` and `HEAD` for each listed page pattern | Each pattern is a `server` page without `compute.class: 'dedicated'` |
+| `pages` | `GET` and `HEAD` for each listed page pattern | Each pattern is a `server` page `pageComputeClass` places in a function |
 | `actions` | `GET` and `POST` on `ACTION_ENDPOINT` (`/__vura/action`) | The manifest has `actions` |
 | `middleware` | No routes. Asked before a static file is served | The manifest has `middleware` |
 
-At most one entry has each kind, and names are unique. A page's
-`config.compute.class` takes `function` or `dedicated`; `pageComputeClass`
-reads it.
+At most one entry has each kind, and names are unique. A `middleware` entry
+may carry `matcher`, the patterns of the middleware's `config.matcher`.
+
+The build writes the table, empty if need be, whenever the app has server
+pages, actions or middleware. It leaves it out for an app with none of them,
+and when Worker functions are turned off.
+
+`pageComputeClass(page)` reads a page's `config.compute`. Schema 1 never
+validated it and still does not. `{ class: 'function' }` or no `compute` gives
+`function`. Any other `compute`, such as `{ class: 'hot' }`, gives `dedicated`.
 
 `resolvePagePlacement(manifest, page)` says where a page is served:
 
 - `static`: every mode but `server`. Hybrid pages are prebuilt files.
 - `function`: a server page listed by a `pages` entry, with its `functionName`.
 - `dedicated`: any other server page, which stays in the hot server entry.
+
+`resolveMiddlewarePlacement(manifest)` says where the middleware runs:
+
+- `none`: the app has none.
+- `function`: in Workers. The `pages` and API functions run it, and the
+  `middleware` function answers for static files.
+- `dedicated`: only on the hot server. The table has no `middleware` entry, so
+  this build's API functions run without it. Serve API routes, server pages
+  and the files it may match from the hot server.
+- `legacy`: no table. API functions run without it, as before the table.
+
+`middlewareMayRun(manifest, pathname)` says whether the middleware may run
+for a path, by its `matcher` and the runtime's rules, so an edge can skip
+asking about every other file.
 
 The table is optional and needs no required feature. A manifest without it,
 or a reader that ignores it, places every server page `dedicated`, which every

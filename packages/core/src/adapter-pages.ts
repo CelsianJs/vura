@@ -25,7 +25,7 @@
  * quietly acquire a Node dependency the other cannot run.
  */
 
-import type { PluginBuild } from 'esbuild';
+import type { Metafile, PluginBuild } from 'esbuild';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, extname, join, relative, sep } from 'node:path';
@@ -265,10 +265,20 @@ export async function bundleNeutralModule(options: {
   shim: string;
   virtualModules?: Record<string, string>;
   define?: Record<string, string>;
-  /** Collect the source files read, for a build cache. */
+  /** Return esbuild's metafile: the source files read, for a build cache, and the import graph. */
   collectInputs?: boolean;
-}): Promise<string[]> {
-  const { entries, projectRoot, corePackageDir, shim, virtualModules = {} } = options;
+  /**
+   * Built-ins, named without `node:`, left for the runtime to provide rather
+   * than bundled, for a host with Node compatibility, which provides `process`
+   * too. Importing any other built-in fails the bundle.
+   */
+  nodeBuiltins?: readonly string[];
+  /** false checks that the entries bundle without writing them. */
+  write?: boolean;
+  /** Report a failure only through the thrown error, not on stderr too. */
+  quiet?: boolean;
+}): Promise<Metafile | undefined> {
+  const { entries, projectRoot, corePackageDir, shim, virtualModules = {}, nodeBuiltins = [] } = options;
   const { build: esbuild } = await import('esbuild');
   const ext = (mod: string) => coreModuleExt(mod, corePackageDir);
   const outdir = options.outdir ?? dirname(entries[0]!.outfile);
@@ -284,6 +294,8 @@ export async function bundleNeutralModule(options: {
     outdir,
     ...(outExt === '.js' ? {} : { outExtension: { '.js': outExt } }),
     metafile: options.collectInputs === true,
+    write: options.write !== false,
+    ...(options.quiet ? { logLevel: 'silent' as const } : {}),
     jsx: 'automatic',
     jsxImportSource: '@celsian/vura-core',
     absWorkingDir: projectRoot,
@@ -320,15 +332,23 @@ export async function bundleNeutralModule(options: {
           resolveDir: corePackageDir,
           contents: virtualModules[args.path]!,
         }));
+        if (nodeBuiltins.length > 0) {
+          const names = nodeBuiltins.map(name => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&')).join('|');
+          build.onResolve({ filter: new RegExp(`^(?:node:)?(?:${names})$`) }, args => ({
+            path: args.path.startsWith('node:') ? args.path : `node:${args.path}`,
+            external: true,
+          }));
+        }
       },
     }],
     // what-server reads process.env.NODE_ENV on its CSRF-cookie path. Vura
     // passes csrf:false so that branch never runs, but a bare `process` in a
     // Worker is a ReferenceError at module scope if anything else reaches for
-    // it, and the cost of the shim is one line.
-    banner: { js: 'const process = globalThis.process || { env: {} };' },
+    // it, and the cost of the shim is one line. With Node compatibility the
+    // host has one, and a declaration here would collide with an import of it.
+    ...(nodeBuiltins.length > 0 ? {} : { banner: { js: 'const process = globalThis.process || { env: {} };' } }),
   });
-  return result.metafile ? Object.keys(result.metafile.inputs) : [];
+  return result.metafile;
 }
 
 // ─── Prerendered assets ───

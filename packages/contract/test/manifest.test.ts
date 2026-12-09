@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MANIFEST_FEATURES, SCHEMA_VERSION, ManifestValidationError,
   deriveRequiredFeatures, evaluateCapabilities, isVersionedManifest,
-  parseManifest, validateManifest, resolvePagePlacement, pageComputeClass,
+  parseManifest, validateManifest, resolvePagePlacement, pageComputeClass, resolveMiddlewarePlacement, middlewareMayRun,
   type ManifestV1, type RouteManifest, type FunctionArtifact,
 } from '../src/index.js';
 
@@ -390,9 +390,49 @@ describe('function table', () => {
     ]);
   });
 
-  it('validates a page compute class', () => {
+  it('accepts any page compute, as schema 1 always did, and keeps one it does not define on the hot server', () => {
     const fixture = realistic();
-    fixture.pages[0]!.config.compute = { class: 'edge' };
-    expect(issuesOf(fixture)).toEqual(['$.pages[0].config.compute.class: Expected one of: function, dedicated']);
+    const page = fixture.pages[0]!;
+    for (const compute of [{ class: 'hot' }, { class: 'edge', cpu: 'x' }, 'hot', null]) {
+      page.config.compute = compute;
+      expect(issuesOf(fixture), JSON.stringify(compute)).toEqual([]);
+      expect(pageComputeClass(page), JSON.stringify(compute)).toBe('dedicated');
+    }
+    page.config.compute = { class: 'function' };
+    expect(pageComputeClass(page)).toBe('function');
+    page.config.compute = {};
+    expect(pageComputeClass(page)).toBe('function');
+    delete page.config.compute;
+    page.config.hot = true;
+    expect(pageComputeClass(page)).toBe('dedicated');
+  });
+
+  it('places the middleware: none, in functions, on the hot server only, or as before the table', () => {
+    const fixture = realistic();
+    expect(fixture.middleware).toBeDefined();
+    expect(resolveMiddlewarePlacement({ ...fixture, middleware: undefined })).toBe('none');
+    expect(resolveMiddlewarePlacement(fixture)).toBe('legacy');
+    expect(resolveMiddlewarePlacement({ ...fixture, functions: [] })).toBe('dedicated');
+    expect(resolveMiddlewarePlacement({ ...fixture, functions: [{ name: 'vura_middleware', kind: 'middleware', routes: [] }] })).toBe('function');
+    expect(issuesOf({ ...fixture, functions: [] })).toEqual([]);
+  });
+
+  it('validates the middleware matcher and answers for it as the runtime matches', () => {
+    const fixture = realistic();
+    const table = (matcher: unknown, kind = 'middleware') => ({ ...fixture, functions: [{ name: 'vura_middleware', kind, routes: [], matcher }] });
+    expect(issuesOf(table(['/dashboard/:path*']))).toEqual([]);
+    expect(issuesOf(table(['dashboard', 3]))).toEqual([
+      '$.functions[0].matcher[0]: Expected a path pattern starting with /',
+      '$.functions[0].matcher[1]: Expected a non-empty string',
+    ]);
+    expect(issuesOf({ ...table(['/a'], 'actions'), actions: [] })).toContain('$.functions[0].matcher: Only a middleware function has a matcher');
+
+    const manifest = parseManifest(table(['/admin', '/team/:id', '/docs/:path*', '/assets/*']), { allowLegacy: true });
+    const runs = (path: string) => middlewareMayRun(manifest, path);
+    expect(['/admin', '/admin/', '/team/7', '/docs', '/docs/a/b', '/assets', '/assets/x.css'].filter(runs)).toHaveLength(7);
+    expect(['/administer', '/team', '/team/7/x', '/doc', '/other'].some(runs)).toBe(false);
+    expect(middlewareMayRun({ ...manifest, functions: [] }, '/anything')).toBe(true);
+    expect(middlewareMayRun({ ...manifest, functions: [] }, '/__vura/action')).toBe(false);
+    expect(middlewareMayRun({ ...manifest, middleware: undefined }, '/admin')).toBe(false);
   });
 });

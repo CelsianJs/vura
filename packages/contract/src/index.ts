@@ -52,6 +52,12 @@ export interface FunctionArtifact {
   kind: FunctionKind;
   /** Requests the edge routes to it. Empty for `middleware`, which the edge calls before serving a static file. */
   routes: FunctionRoute[];
+  /**
+   * `middleware` only: the patterns of the middleware's `config.matcher`, as
+   * read from its source at build time. Absent when it has none or the build
+   * could not read them, and then it may run for any path. See `middlewareMayRun`.
+   */
+  matcher?: string[];
 }
 
 /** Unversioned shape retained for existing source consumers and producers. */
@@ -61,7 +67,11 @@ export interface RouteManifest {
   layouts: LayoutRoute[];
   middleware?: string;
   actions?: ActionModule[];
-  /** Written by `vura build`, never by the scanner. Absent means none were emitted. */
+  /**
+   * Written by `vura build`, never by the scanner, when the app has server
+   * pages, actions or middleware. Empty when none of them could be emitted.
+   * Absent from older builds and from builds with Worker functions turned off.
+   */
   functions?: FunctionArtifact[];
   timestamp: string;
 }
@@ -187,7 +197,6 @@ class Check {
       this.optional(value, 'swr', path, (v, p) => {
         if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) this.issue(p, 'Expected a non-negative finite number');
       });
-      this.optional(value, 'compute', path, (v, p) => { this.compute(v, p, true); });
     } else {
       this.optional(value, 'kind', path, (v, p) => this.enum(v, routeKinds, p));
       this.optional(value, 'hot', path, (v, p) => this.boolean(v, p));
@@ -343,6 +352,12 @@ function checkFunctions(check: Check, manifest: ObjectValue, functions: unknown,
     if (fn.kind === 'middleware' && Array.isArray(fn.routes) && fn.routes.length > 0) {
       check.issue(`${fnPath}.routes`, 'A middleware function is called by the edge, not routed to');
     }
+    check.optional(fn, 'matcher', fnPath, (matcher, p) => {
+      if (fn.kind !== 'middleware') check.issue(p, 'Only a middleware function has a matcher');
+      check.array(matcher, p, (pattern, patternPath) => {
+        if (check.string(pattern, patternPath) && !pattern.startsWith('/')) check.issue(patternPath, 'Expected a path pattern starting with /');
+      });
+    });
     if (fn.kind === 'middleware' && typeof manifest.middleware !== 'string') {
       check.issue(`${fnPath}.kind`, 'A middleware function needs the manifest middleware it runs');
     }
@@ -355,12 +370,23 @@ function checkFunctions(check: Check, manifest: ObjectValue, functions: unknown,
 /**
  * The compute class a page asked for in `export const page = { compute: { class } }`.
  * Only a server page renders per request, so only a server page's answer
- * places anything. `dedicated` keeps it on the hot server; anything else,
- * including no answer, is `function`.
+ * places anything. Schema 1 never validated a page's `compute`, so any value
+ * is accepted: `function` and no answer place it in a function, and anything
+ * else keeps it on the hot server, where it was before functions existed.
+ * That covers `dedicated`, a class schema 1 does not define such as `hot`,
+ * and the historical hot markers API routes use.
  */
 export function pageComputeClass(page: PageRoute): 'function' | 'dedicated' {
-  const compute = isObject(page.config) && isObject(page.config.compute) ? page.config.compute : {};
-  return compute.class === 'dedicated' ? 'dedicated' : 'function';
+  const config = isObject(page.config) ? page.config : {};
+  if (config.compute !== undefined) {
+    const compute = isObject(config.compute) ? config.compute : {};
+    if (compute.class === 'function') return 'function';
+    if (compute.class !== undefined || !isObject(config.compute)) return 'dedicated';
+  }
+  const legacyDedicated = config.hot === true ||
+    ['runtime', 'placement', 'target'].some(key => config[key] === 'hot') ||
+    (isObject(config.machine) && Object.keys(config.machine).length > 0);
+  return legacyDedicated ? 'dedicated' : 'function';
 }
 
 export type PagePlacement =
@@ -380,6 +406,59 @@ export function resolvePagePlacement(manifest: RouteManifest, page: PageRoute): 
   const fn = manifest.functions?.find(candidate =>
     candidate.kind === 'pages' && candidate.routes.some(route => route.pattern === page.urlPattern));
   return fn ? { placement: 'function', functionName: fn.name } : { placement: 'dedicated' };
+}
+
+/**
+ * Where a validated manifest's middleware runs, for the requests a platform
+ * serves from functions and static storage:
+ *
+ * - `none`: the app has no middleware.
+ * - `function`: in Workers. The pages and API functions run it, and the
+ *   middleware function answers for static files.
+ * - `dedicated`: only on the hot server, because the build could not bundle it
+ *   for a Worker. The API functions of this build run without it, so serve the
+ *   API routes, server pages and files it may match from the hot server.
+ * - `legacy`: a build without a function table, from before it existed or
+ *   with Worker functions turned off. Its API functions run without the
+ *   middleware, as they always did.
+ */
+export type MiddlewarePlacement = 'none' | 'function' | 'dedicated' | 'legacy';
+
+export function resolveMiddlewarePlacement(manifest: RouteManifest): MiddlewarePlacement {
+  if (!manifest.middleware) return 'none';
+  if (manifest.functions === undefined) return 'legacy';
+  return manifest.functions.some(fn => fn.kind === 'middleware') ? 'function' : 'dedicated';
+}
+
+/** Paths middleware never sees on any target: the framework's own endpoints. */
+const MIDDLEWARE_SKIPPED = ['/__vura/', '/__tasks'];
+
+/**
+ * Whether the middleware may run for `pathname`, so an edge serving a static
+ * file can skip the middleware function for the rest. The rules are the
+ * runtime's `config.matcher`: `/admin` exact, `/team/:id` one segment,
+ * `/docs/:path*` and `/assets/*` the rest of the path, a final slash allowed.
+ * Without a middleware entry or a matcher, any path but the framework's own may.
+ */
+export function middlewareMayRun(manifest: RouteManifest, pathname: string): boolean {
+  if (!manifest.middleware || MIDDLEWARE_SKIPPED.some(prefix => pathname.startsWith(prefix))) return false;
+  const patterns = manifest.functions?.find(fn => fn.kind === 'middleware')?.matcher;
+  return patterns === undefined || patterns.length === 0 || patterns.some(pattern => matcherRegex(pattern).test(pathname));
+}
+
+function matcherRegex(pattern: string): RegExp {
+  let source = '^';
+  for (const segment of pattern.split('/')) {
+    if (segment === '') continue;
+    source += '/';
+    if (segment === '*') source += '.*';
+    else if (/^:[A-Za-z0-9_]+\*$/.test(segment)) source += '(.*)';
+    else if (/^:[A-Za-z0-9_]+$/.test(segment)) source += '([^/]+)';
+    else source += segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  if (source.endsWith('(.*)')) source = `${source.slice(0, -'/(.*)'.length)}(?:/(.*))?`;
+  else if (source.endsWith('.*')) source = `${source.slice(0, -'/.*'.length)}(?:/.*)?`;
+  return new RegExp(`${source}/?$`);
 }
 
 export function parseManifest(input: unknown, options: ParseManifestOptions = {}): ParsedManifest {

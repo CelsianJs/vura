@@ -40,7 +40,7 @@ import { PARSE_BODY_SOURCE } from './body-parser.js';
 import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 import { hashKey, type BuildCache } from './build-cache.js';
-import { bundleApiMiddleware, emitPlatformFunctions, writeApiMiddlewareSource } from './function-build.js';
+import { emitPlatformFunctions } from './function-build.js';
 import type { FunctionArtifact } from '@celsian/vura-contract';
 
 
@@ -374,9 +374,9 @@ async function bundleServerEntry(
  * Generate a self-contained serverless function entry for a single API route.
  * No external dependencies — includes inline req/reply shim.
  *
- * `middleware` wires the sibling middleware.js build() bundles from the
- * project's `src/middleware.ts`, which runs before the route as it does on the
- * Node server.
+ * `middleware` wires the sibling middleware.js that build() writes from the
+ * project's `src/middleware.ts` (function-build.ts), which runs before the
+ * route as it does on the Node server.
  */
 export function generateFunctionEntry(route: ApiRoute, projectRoot: string, globalHooksFile?: string | null, security?: SecurityConfig, middleware = false): string {
   const varName = routeToVarName(route);
@@ -592,7 +592,7 @@ export interface BuildResult {
   serverEntry: string;
   functions: { route: ApiRoute; entryPath: string }[];
   taskEntries: { route: ApiRoute; entryPath: string }[];
-  /** The pages, actions and middleware functions written, as listed in the manifest. */
+  /** The pages, actions and middleware functions written, as listed in the manifest. Empty with none. */
   platformFunctions: FunctionArtifact[];
   manifest: RouteManifest;
 }
@@ -695,14 +695,19 @@ export async function build(
   const fnCacheOutputs: string[] = [];
   const staticFnWrites: Array<() => Promise<void>> = [];
   const hookWriteTargets: string[] = [];
-  const middlewareWriteTargets: string[] = [];
   const taskSources: string[] = [];
+  // build.workerFunctions: false writes API functions as they were before
+  // they ran middleware, and no pages, actions or middleware functions.
+  const workerFunctions = config.build?.workerFunctions !== false;
+  const apiMiddleware = workerFunctions && Boolean(manifest.middleware);
+  const apiFunctionNames: string[] = [];
 
   for (const route of serverlessRoutes) {
     const funcName = route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
     const funcDir = join(functionsDir, funcName);
 
-    const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile, config.security, Boolean(manifest.middleware));
+    const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile, config.security, apiMiddleware);
+    apiFunctionNames.push(funcName);
     const entryPath = join(funcDir, 'index.js');
     routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
     fnCacheOutputs.push(`${funcName}/route.js`);
@@ -712,11 +717,6 @@ export async function build(
       functionsWritten.add(join(funcDir, 'hooks.js'));
       fnCacheOutputs.push(`${funcName}/hooks.js`);
       hookWriteTargets.push(join(funcDir, 'hooks.js'));
-    }
-    if (manifest.middleware) {
-      functionsWritten.add(join(funcDir, 'middleware.js'));
-      fnCacheOutputs.push(`${funcName}/middleware.js`);
-      middlewareWriteTargets.push(join(funcDir, 'middleware.js'));
     }
     staticFnWrites.push(async () => {
       await mkdir(funcDir, { recursive: true });
@@ -761,19 +761,12 @@ export async function build(
 
   await runWrites(staticFnWrites);
 
-  // The API functions' middleware source is written every build, for
-  // inspection; it is bundled below only when the stage is not restored.
-  const apiMiddlewareSource = manifest.middleware && serverlessRoutes.length > 0
-    ? await writeApiMiddlewareSource(manifest, projectRoot, functionsDir)
-    : null;
-  if (apiMiddlewareSource) functionsWritten.add(apiMiddlewareSource);
-
   const fnKey = cache
     ? hashKey([
         cache.envKey,
         'functions',
         globalHooksFile ?? '',
-        manifest.middleware ?? '',
+        apiMiddleware ? 'middleware' : '',
         ...serverlessRoutes.map(r => `${r.filePath}->${r.urlPattern}`),
         ...taskRoutes.map(r => `${r.filePath}->${r.urlPattern}`),
         ...taskSources,
@@ -785,15 +778,6 @@ export async function build(
 
   if (!fnHit) {
     const fnInputs = new Set<string>();
-    let fnComplete = true;
-    if (apiMiddlewareSource) {
-      const middleware = await bundleApiMiddleware({
-        manifest, sourcePath: apiMiddlewareSource, projectRoot, corePackageDir: CORE_PACKAGE_DIR, collectInputs: Boolean(cache),
-      });
-      for (const inp of middleware.inputs) fnInputs.add(inp);
-      fnComplete = middleware.complete;
-      await runWrites(middlewareWriteTargets.map(target => () => writeFile(target, middleware.code)));
-    }
     if (globalHooksFile && serverlessRoutes.length > 0) {
       const bundledHooksPath = join(functionsDir, '_global-hooks.js');
       for (const inp of await bundleRouteModules([{ filePath: globalHooksFile, outfile: bundledHooksPath }], projectRoot, 'neutral', false, Boolean(cache))) {
@@ -813,21 +797,25 @@ export async function build(
       const norm = inp.split(sep).join('/');
       if (!norm.startsWith(fnPrefix) && !inp.startsWith(functionsDir + sep)) fnInputs.add(inp);
     }
-    if (cache && fnCacheOutputs.length > 0 && fnComplete) {
+    if (cache && fnCacheOutputs.length > 0) {
       void cache.saveStage('functions', fnKey, fnInputs, functionsDir, outDir, [...new Set(fnCacheOutputs)]);
     }
   }
 
-  // 3b. Pages, actions and middleware as Worker functions, beside the API ones.
-  const platform = await emitPlatformFunctions({
-    manifest, projectRoot, outDir, corePackageDir: CORE_PACKAGE_DIR, globalHooksFile, security: config.security, cache,
-  });
+  // 3b. Pages, actions and middleware as Worker functions, beside the API
+  // ones, and each API function's middleware.js.
+  const platform = workerFunctions
+    ? await emitPlatformFunctions({
+        manifest, projectRoot, outDir, corePackageDir: CORE_PACKAGE_DIR, globalHooksFile, security: config.security,
+        bodyLimit: checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit'), apiFunctions: apiFunctionNames, cache,
+      })
+    : { functions: undefined, written: [] };
   for (const file of platform.written) functionsWritten.add(file);
   // The table describes this build's output, so a table on the way in is
-  // replaced, never merged. An app with none keeps its manifest object.
-  if (platform.functions.length > 0 || manifest.functions !== undefined) {
+  // replaced, never merged. An app with nothing to record keeps its manifest object.
+  if (platform.functions !== undefined || manifest.functions !== undefined) {
     const { functions: _previousTable, ...scanned } = manifest;
-    manifest = readNodeManifest(platform.functions.length > 0 ? { ...scanned, functions: platform.functions } : scanned);
+    manifest = readNodeManifest(platform.functions !== undefined ? { ...scanned, functions: platform.functions } : scanned);
   }
 
   // 4. Write manifest
@@ -857,7 +845,7 @@ export async function build(
     await config.adapter.buildEnd(ctx);
   }
 
-  return { serverEntry: serverEntryPath, functions, taskEntries, platformFunctions: platform.functions, manifest };
+  return { serverEntry: serverEntryPath, functions, taskEntries, platformFunctions: platform.functions ?? [], manifest };
 }
 
 
