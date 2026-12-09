@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
+import { middlewareMayRun, type RouteManifest } from '@celsian/vura-contract';
 import {
   createMiddlewareRunner,
   compileMatcher,
+  internalErrorResponse,
+  middlewareDecision,
   parseCookies,
   type MiddlewareContext,
 } from '../src/runtime/middleware.js';
@@ -177,5 +180,44 @@ describe('createMiddlewareRunner', () => {
       default: () => { throw new Error('boom'); },
     });
     await expect(runner.run(req('https://x.test/'))).rejects.toThrow('boom');
+  });
+});
+
+describe('the matcher an edge reads from the manifest', () => {
+  // The contract's middlewareMayRun lets an edge skip the middleware function
+  // for a static file. It must say yes wherever the runtime would run it.
+  it('agrees with the runtime on every pattern shape', async () => {
+    const patterns = [['/admin'], ['/team/:id'], ['/docs/:path*'], ['/assets/*'], ['/a/*/b'], ['/x.y', '/(z)']];
+    const paths = ['/', '/admin', '/admin/', '/administer', '/team', '/team/7', '/team/7/x', '/docs', '/docs/a/b',
+      '/assets', '/assets/app.css', '/a/q/b', '/a/b', '/x.y', '/xzy', '/(z)', '/__vura/action', '/__tasks/run'];
+    for (const matcher of patterns) {
+      const runner = createMiddlewareRunner({ config: { matcher }, default: () => {} });
+      const manifest = {
+        api: [], pages: [], layouts: [], timestamp: '2026-12-09T00:00:00.000Z', middleware: 'src/middleware.ts',
+        functions: [{ name: 'vura_middleware', kind: 'middleware', routes: [], matcher }],
+      } as RouteManifest;
+      for (const path of paths) {
+        const ran = (await runner.run(new Request(`https://app.example${path}`))).matched === true;
+        expect(middlewareMayRun(manifest, path), `${matcher.join(',')} ${path}`).toBe(ran);
+      }
+    }
+  });
+});
+
+describe('middleware errors in a Worker', () => {
+  it('answers the edge with the Node server\'s 500 when the middleware throws', async () => {
+    const runner = createMiddlewareRunner({ default: () => { throw new Error('boom'); } });
+    const error = console.error;
+    console.error = () => {};
+    try {
+      const decision = await middlewareDecision(runner, new Request('https://app.example/file.txt'));
+      expect(decision.status).toBe(500);
+      expect(decision.headers.get('x-vura-middleware')).toBe('respond');
+      expect(decision.headers.get('cache-control')).toBe('private, no-store');
+      expect(await decision.json()).toEqual({ error: 'Internal Server Error' });
+      expect(internalErrorResponse(new Error('x')).headers.get('content-type')).toBe('application/json');
+    } finally {
+      console.error = error;
+    }
   });
 });

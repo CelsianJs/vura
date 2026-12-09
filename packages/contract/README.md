@@ -49,6 +49,8 @@ complete existing `RouteManifest` fields:
 - Optional `middleware` source path and optional `actions` with source path,
   module ID, and exported names in original order.
 - `timestamp`: a parseable date-time string. Producers SHOULD use ISO 8601 UTC.
+- Optional `functions`: the Worker functions `vura build` wrote beside the API
+  functions. See "Worker functions and page placement".
 
 Schema version and npm package version are independent. Package `0.8.2` introduces
 schema `1`; compatible package releases need not change the schema number.
@@ -145,6 +147,56 @@ derived and declared requirements, and returns `compatible`, `requiredFeatures`,
 `unsupportedFeatures`, and field-path `diagnostics`. Invalid manifests throw;
 unsupported targets return `compatible: false`. No built-in provider support matrix
 is shipped: support must be proven by the caller, not guessed from provider names.
+
+## Worker functions and page placement
+
+`vura build` lists in `functions` each Worker it wrote under
+`dist/functions/<name>/index.js`. The scanner never writes it. Each entry has a
+`name` matching `vura_[a-z0-9_]+`, a `kind`, and the `routes` it serves:
+
+| Kind | Serves | Valid only when |
+| --- | --- | --- |
+| `pages` | `GET` and `HEAD` for each listed page pattern | Each pattern is a `server` page `pageComputeClass` places in a function |
+| `actions` | `GET` and `POST` on `ACTION_ENDPOINT` (`/__vura/action`) | The manifest has `actions` |
+| `middleware` | No routes. Asked before a static file is served | The manifest has `middleware` |
+
+At most one entry has each kind, and names are unique. A `middleware` entry
+may carry `matcher`, the patterns of the middleware's `config.matcher`, when
+the build is sure the runtime reads them as written. Without it, the
+middleware may run on any path.
+
+The build writes the table, empty if need be, whenever the app has server
+pages, actions or middleware. It leaves it out for an app with none of them,
+and when Worker functions are turned off.
+
+`pageComputeClass(page)` reads a page's `config.compute`. Schema 1 never
+validated it and still does not. `{ class: 'function' }` or no `compute` gives
+`function`. Any other `compute`, such as `{ class: 'hot' }`, gives `dedicated`.
+
+`resolvePagePlacement(manifest, page)` says where a page is served:
+
+- `static`: every mode but `server`. Hybrid pages are prebuilt files.
+- `function`: a server page listed by a `pages` entry, with its `functionName`.
+- `dedicated`: any other server page, which stays in the hot server entry.
+
+`resolveMiddlewarePlacement(manifest)` says where the middleware runs:
+
+- `none`: the app has none.
+- `function`: in Workers. The `pages` and API functions run it, and the
+  `middleware` function answers for static files.
+- `dedicated`: only on the hot server. The table has no `middleware` entry.
+  This build's API functions answer 503 on every path but the framework's own
+  rather than run without it. Serve API routes, server pages and the files it
+  may match from the hot server.
+- `legacy`: no table. API functions run without it, as before the table.
+
+`middlewareMayRun(manifest, pathname)` says whether the middleware may run
+for a path, by its `matcher` and the runtime's rules, so an edge can skip
+asking about every other file.
+
+The table is optional and needs no required feature. A manifest without it,
+or a reader that ignores it, places every server page `dedicated`, which every
+build still serves. It does not change schema 1.
 
 ## Rolling deployment and rollback
 

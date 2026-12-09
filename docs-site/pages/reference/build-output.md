@@ -32,7 +32,13 @@ dist/
     _then/pages/_chunks/*.js  code those bundles share (only with build.splitting)
   public/**             authored downloads and other public assets
   precompressed-public/**  generated encodings of public assets for the Node server
-  functions/**          per-route bundles for serverless targets
+  functions/
+    api_*/index.js      one Worker per serverless API route, with middleware.js
+    task_*/index.js     one per task route
+    vura_pages/index.js       server pages, unless dedicated (see below)
+    vura_actions/index.js     /__vura/action
+    vura_middleware/index.js  the middleware alone, for static files
+    _sources/**         the generated sources of the vura_* functions
   package.json          { "type": "module" } + pinned runtime dependencies
 ```
 
@@ -50,6 +56,109 @@ downloads fewer bytes in total, since What Framework arrives once for the whole
 site, but the first page makes one request per chunk instead of one. Turn it
 on when your server or CDN speaks HTTP/2 or HTTP/3; the built-in Node server
 speaks HTTP/1.1.
+
+## Worker functions
+
+Everything under `dist/functions/` runs on a Worker runtime such as
+Cloudflare Workers, with `nodejs_compat` and no `node_modules`. Each
+`<name>/index.js` is self-contained. Imports of the Node built-ins workerd
+provides under `nodejs_compat` are left for it to supply. It has no
+`node:sqlite`, `node:sea`, `node:ffi` or `node:test`.
+
+`vura_pages` serves every server page in one Worker, behind the project's
+middleware. Hybrid, static and client pages are files in `dist/static/` and
+are in no function. The server entry still serves every page, so a Node
+deployment is unchanged.
+
+One Worker for all pages, rather than one per page, shares layouts, What and
+the renderer, and starts cold once. The cost is one size budget and one cold
+start for every page. A page that needs Node or its own resources can opt out:
+
+```tsx
+export const page = { mode: 'server', compute: { class: 'dedicated' } };
+```
+
+That page stays only in the server entry. So does any `compute` other than
+`{ class: 'function' }`, such as `{ class: 'hot' }`.
+
+### What stays on the hot server
+
+The build never fails over a Worker function. What a Worker cannot run stays
+on the hot server, and one warning names it:
+
+- A page that imports something a Worker lacks, such as `node:sqlite`.
+  Only that page is left out.
+- A page whose code generates code where a request can run it. workerd
+  allows `eval`, the `Function` constructor and WebAssembly compiled from
+  bytes while a module loads, and refuses them inside a request with a 500.
+  So code at a module's top level is fine. So is a feature check: a call
+  with only string-literal arguments, in a `try` whose `catch` throws
+  nothing, such as `try { new Function('') } catch {}`. The build reads each
+  bundle's syntax tree for the rest and traces each use to the pages that
+  import it. It catches `eval(...)`, `(0, eval)(...)`, `Function(...)`,
+  `new Function`, `new globalThis.Function`, `const C = Function`, and
+  `WebAssembly.compile`, `compileStreaming`, `instantiate`,
+  `instantiateStreaming` and `Module`. It skips zod 4, which turns its
+  code generation off on Workers. It cannot follow every alias. A page
+  whose code generation it misses can say `compute: { class: 'dedicated' }`,
+  and a page it flags wrongly can say `compute: { class: 'function' }` to
+  stay in `vura_pages`, with a warning.
+- Server actions that cannot be bundled, or that generate code the same way.
+- Middleware that cannot be bundled. Every server page then stays on the hot
+  server too, and the manifest says so: `resolveMiddlewarePlacement` gives
+  `dedicated`. Every API route then answers 503 on Workers rather than run
+  without the middleware, until the platform serves it from the hot server,
+  and the warning lists those routes. The matcher does not narrow that: a
+  module that ran can match more than its source says.
+
+Middleware that only generates code where a request can run it keeps running
+in Workers, with a warning. A dependency often holds such code without ever
+calling it, and turning the middleware off would leave its routes unguarded.
+
+A page with `revalidate` renders on every request in `vura_pages`, which has
+no ISR cache. The warning names it. Mark it dedicated to keep the ISR cache.
+
+A Node-only deployment can skip all of this with
+`build: { workerFunctions: false }` in `vura.config`. API functions are then
+written as they were before they ran the middleware, and the manifest has no
+`functions` table.
+
+### Requests and errors
+
+`vura_actions` serves `GET` and `POST /__vura/action` with the global hooks
+around it, as the Node server does. It caps the request body at
+`api.bodyLimit`, 1 MiB by default, and answers a larger one with Celsian's 413.
+
+`vura_middleware` answers whether a static file may be served:
+
+- `x-vura-middleware: respond` comes with the middleware's own response.
+- A 204 with `x-vura-middleware: next` carries the headers to add to the file.
+- `x-vura-middleware-private: 1` means the file must go out as
+  `cache-control: private, no-store`.
+
+An edge strips the `x-vura-middleware` headers before it answers. The
+manifest's middleware entry carries the `config.matcher` patterns when the
+runtime is sure to read them as written, and `middlewareMayRun` from
+`@celsian/vura-contract` says whether a path needs the middleware asked at
+all. The build carries them only when:
+
+- the module has a top-level `export const config = { ... }`, with only plain
+  properties (a type assertion or `satisfies` around it is fine);
+- `matcher` is a string or an array of strings;
+- the module reads `config` nowhere else, and has no direct `eval`;
+- no module the middleware imports, the middleware itself included, imports
+  the middleware back.
+
+Otherwise the entry has no matcher, and the middleware may run on any path.
+
+An error that nothing else catches, in the middleware or elsewhere, gets the
+Node server's answer: a 500 with `{"error":"Internal Server Error"}` and
+`cache-control: private, no-store`.
+
+`dist/manifest.json` lists the functions written in its `functions`
+table, and `resolvePagePlacement` from `@celsian/vura-contract` says whether a
+page is static, in a function or on the hot server. `_sources/` is the input
+to those bundles and is not deployed.
 
 ---
 

@@ -63,7 +63,8 @@ function writeConfig(defaultKind: string, defaultMode = 'hybrid') {
   })};`);
 }
 
-function routes({ timestamp: _timestamp, ...manifest }: RouteManifest) { return manifest; }
+/** The scanned routes: the build adds only a timestamp and its `functions` table. */
+function routes({ timestamp: _timestamp, functions: _functions, ...manifest }: RouteManifest) { return manifest; }
 
 it('uses configured directories and defaults in the packed CLI and generated server', async () => {
   writeConfig('hot');
@@ -80,7 +81,9 @@ it('uses configured directories and defaults in the packed CLI and generated ser
   expect(inspection.routes.map(route => route.pattern)).toContain('/api/count');
 
   cli(['build']);
-  expect(routes(JSON.parse(readFileSync(join(root, 'dist/manifest.json'), 'utf8')))).toEqual(routes(manifest));
+  const built: RouteManifest = JSON.parse(readFileSync(join(root, 'dist/manifest.json'), 'utf8'));
+  expect(routes(built)).toEqual(routes(manifest));
+  expect(built.functions).toEqual([{ name: 'vura_pages', kind: 'pages', routes: [{ pattern: '/request', methods: ['GET', 'HEAD'] }] }]);
   expect(existsSync(join(root, 'dist/static/request/index.html'))).toBe(false);
   expect([...pageModules(root, '/nested/hybrid').values()].join('')).toContain('inherited hybrid');
   expect(pageModules(root, '/static').size).toBe(0);

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **`vura build` writes server pages, server actions and middleware as Worker functions.** Beside the API functions in `dist/functions/`, it writes `vura_pages` (every server page, behind the middleware), `vura_actions` (`/__vura/action`, with the global hooks and `api.bodyLimit`) and `vura_middleware` (the middleware alone, for a host to ask before it serves a static file). They run on workerd with `nodejs_compat`, and the Node built-ins it provides stay imports. Hybrid pages stay prebuilt files. `dist/server/entry.js` still serves every page, so Node deployments are unchanged.
+- What a Worker cannot run stays on the hot server, and the build says so in one warning: a page with `compute: { class: 'dedicated' }`, a page that imports something workerd lacks such as `node:sqlite`, and a page that generates code (`eval`, the `Function` constructor, WebAssembly from bytes) where a request can run it. The build reads the bundle's syntax tree for that. Code generation at a module's top level, which workerd allows at startup, does not count, and neither does a guarded feature check or zod 4. Only that page is left out, and a page the check flags wrongly can say `compute: { class: 'function' }`. `build: { workerFunctions: false }` turns Worker functions off for a Node-only deployment.
+- Each API function in `dist/functions/` now runs `src/middleware` first, as the Node server does, and answers a middleware error with the Node server's 500. When the middleware cannot load in a Worker, every API route answers 503 rather than run unguarded, and the manifest places the middleware on the hot server.
+- The manifest gains an optional `functions` table. `@celsian/vura-contract` gains `resolvePagePlacement`, `resolveMiddlewarePlacement`, `middlewareMayRun` and `pageComputeClass`. The table is additive: schema 1 is unchanged, no required feature is added, any page `compute` it accepted before it still accepts, and a reader that ignores the table keeps every server page on the hot server.
+
 ## 0.11.0 - 2026-12-08
 
 Upgrade all nine published Vura JavaScript packages together. What Framework moves to `^0.16.0` and CelsianJS moves to `^0.8.0`.

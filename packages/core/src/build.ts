@@ -40,6 +40,8 @@ import { PARSE_BODY_SOURCE } from './body-parser.js';
 import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 import { hashKey, type BuildCache } from './build-cache.js';
+import { emitPlatformFunctions } from './function-build.js';
+import type { FunctionArtifact } from '@celsian/vura-contract';
 
 
 const CORE_PACKAGE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -371,11 +373,15 @@ async function bundleServerEntry(
 /**
  * Generate a self-contained serverless function entry for a single API route.
  * No external dependencies — includes inline req/reply shim.
+ *
+ * `middleware` wires the sibling middleware.js that build() writes from the
+ * project's `src/middleware.ts` (function-build.ts), which runs before the
+ * route as it does on the Node server.
  */
-export function generateFunctionEntry(route: ApiRoute, projectRoot: string, globalHooksFile?: string | null, security?: SecurityConfig): string {
+export function generateFunctionEntry(route: ApiRoute, projectRoot: string, globalHooksFile?: string | null, security?: SecurityConfig, middleware = false): string {
   const varName = routeToVarName(route);
   return `import * as ${varName} from './route.js';
-${globalHooksFile ? "import * as globalHooksMod from './hooks.js';" : 'const globalHooksMod = {};'}
+${globalHooksFile ? "import * as globalHooksMod from './hooks.js';" : 'const globalHooksMod = {};'}${middleware ? "\nimport { withMiddleware } from './middleware.js';" : ''}
 ${securityHeadersSource(resolveSecurityHeaders(checkSecurityConfig(security, 'vura.config security')))}
 const handlers = { ${route.methods.map(m => `${m}: ${varName}.${m}`).join(', ')} };
 ${PARSE_BODY_SOURCE}
@@ -433,7 +439,7 @@ async function handle(request) {
 // Worker-compatible fetch handler (Cloudflare Workers, Deno Deploy, etc.)
 export default {
   async fetch(request) {
-    return withSecurityHeaders(await handle(request));
+    return withSecurityHeaders(await ${middleware ? 'withMiddleware(request, handle)' : 'handle(request)'});
   },
 };
 `;
@@ -586,6 +592,8 @@ export interface BuildResult {
   serverEntry: string;
   functions: { route: ApiRoute; entryPath: string }[];
   taskEntries: { route: ApiRoute; entryPath: string }[];
+  /** The pages, actions and middleware functions written, as listed in the manifest. Empty with none. */
+  platformFunctions: FunctionArtifact[];
   manifest: RouteManifest;
 }
 
@@ -596,7 +604,9 @@ export interface BuildResult {
  * 2. Generate server entry (for hot server deployment)
  * 3. Generate function entries (for serverless deployment)
  * 4. Generate task entries (for serverless task execution)
- * 5. Write manifest.json, then remove outputs this build did not write
+ * 4b. Emit the pages, actions and middleware functions (function-build.ts)
+ * 5. Write manifest.json, with its `functions` table, then remove outputs
+ *    this build did not write
  * 6. Run adapter.buildEnd() if configured
  */
 export async function build(
@@ -686,12 +696,18 @@ export async function build(
   const staticFnWrites: Array<() => Promise<void>> = [];
   const hookWriteTargets: string[] = [];
   const taskSources: string[] = [];
+  // build.workerFunctions: false writes API functions as they were before
+  // they ran middleware, and no pages, actions or middleware functions.
+  const workerFunctions = config.build?.workerFunctions !== false;
+  const apiMiddleware = workerFunctions && Boolean(manifest.middleware);
+  const apiFunctions: Array<{ name: string; pattern: string }> = [];
 
   for (const route of serverlessRoutes) {
     const funcName = route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
     const funcDir = join(functionsDir, funcName);
 
-    const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile, config.security);
+    const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile, config.security, apiMiddleware);
+    apiFunctions.push({ name: funcName, pattern: route.urlPattern });
     const entryPath = join(funcDir, 'index.js');
     routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
     fnCacheOutputs.push(`${funcName}/route.js`);
@@ -750,6 +766,7 @@ export async function build(
         cache.envKey,
         'functions',
         globalHooksFile ?? '',
+        apiMiddleware ? 'middleware' : '',
         ...serverlessRoutes.map(r => `${r.filePath}->${r.urlPattern}`),
         ...taskRoutes.map(r => `${r.filePath}->${r.urlPattern}`),
         ...taskSources,
@@ -785,6 +802,22 @@ export async function build(
     }
   }
 
+  // 3b. Pages, actions and middleware as Worker functions, beside the API
+  // ones, and each API function's middleware.js.
+  const platform = workerFunctions
+    ? await emitPlatformFunctions({
+        manifest, projectRoot, outDir, corePackageDir: CORE_PACKAGE_DIR, globalHooksFile, security: config.security,
+        bodyLimit: checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit'), apiFunctions, cache,
+      })
+    : { functions: undefined, written: [] };
+  for (const file of platform.written) functionsWritten.add(file);
+  // The table describes this build's output, so a table on the way in is
+  // replaced, never merged. An app with nothing to record keeps its manifest object.
+  if (platform.functions !== undefined || manifest.functions !== undefined) {
+    const { functions: _previousTable, ...scanned } = manifest;
+    manifest = readNodeManifest(platform.functions !== undefined ? { ...scanned, functions: platform.functions } : scanned);
+  }
+
   // 4. Write manifest
   await writeFile(
     join(outDir, 'manifest.json'),
@@ -812,7 +845,7 @@ export async function build(
     await config.adapter.buildEnd(ctx);
   }
 
-  return { serverEntry: serverEntryPath, functions, taskEntries, manifest };
+  return { serverEntry: serverEntryPath, functions, taskEntries, platformFunctions: platform.functions ?? [], manifest };
 }
 
 

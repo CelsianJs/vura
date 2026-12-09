@@ -104,6 +104,13 @@ export interface VuraConfig {
      * built-in Node server to send (default: true). Ignored with an adapter.
      */
     precompress?: boolean;
+    /**
+     * Write server pages, server actions and middleware as Worker functions
+     * in `dist/functions/`, and run the middleware in each API function
+     * there (default: true). `false` skips them for a deployment that runs
+     * only the Node server, and leaves the manifest without a `functions` table.
+     */
+    workerFunctions?: boolean;
   };
 }
 

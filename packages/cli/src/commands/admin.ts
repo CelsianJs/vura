@@ -148,7 +148,9 @@ async function getProject({ project, res }: AdminRequest): Promise<void> {
   const builtManifest = await readIfPresent(join(dist, 'manifest.json'));
   const lastBuild: string | null = builtManifest === null ? null : JSON.parse(builtManifest).timestamp ?? null;
   const hasServerEntry = await exists(join(dist, 'server', 'entry.js'));
-  const functions = await listIfPresent(join(dist, 'functions'));
+  // The per-route API and task functions, `api` for src/api/index.ts among
+  // them. The vura_* Worker functions and their _sources are not counted.
+  const functions = (await listIfPresent(join(dist, 'functions'))).filter(name => !name.startsWith('vura_') && name !== '_sources');
   const staticPageCount = (await listIfPresent(join(dist, 'static'), true)).filter(f => f.endsWith('.html')).length;
   const adapterOutput: Record<string, boolean> = {};
   for (const dir of ['cloudflare', 'lambda']) {

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   MANIFEST_FEATURES, SCHEMA_VERSION, ManifestValidationError,
   deriveRequiredFeatures, evaluateCapabilities, isVersionedManifest,
-  parseManifest, validateManifest,
-  type ManifestV1, type RouteManifest,
+  parseManifest, validateManifest, resolvePagePlacement, pageComputeClass, resolveMiddlewarePlacement, middlewareMayRun,
+  type ManifestV1, type RouteManifest, type FunctionArtifact,
 } from '../src/index.js';
 
 function empty(): RouteManifest {
@@ -281,5 +281,158 @@ describe('manifest contract', () => {
 
   it.each(['{', null, [], 1])('returns diagnostics for non-manifests: %s', value => {
     expect(validateManifest(value).success).toBe(false);
+  });
+});
+
+describe('function table', () => {
+  /** realistic() plus a dedicated server page and the functions a build would emit for it. */
+  function withFunctions(functions?: FunctionArtifact[]): RouteManifest {
+    const manifest = realistic();
+    manifest.pages.push({
+      filePath: 'src/pages/admin.tsx', urlPattern: '/admin', mode: 'server', hasLoader: false, hasGetServerData: false,
+      config: { mode: 'server', compute: { class: 'dedicated' } },
+    }, {
+      filePath: 'src/pages/about.tsx', urlPattern: '/about', mode: 'hybrid', hasLoader: false, hasGetServerData: false, config: {},
+    });
+    manifest.functions = functions ?? [
+      { name: 'vura_pages', kind: 'pages', routes: [
+        { pattern: '/blog/:slug', methods: ['GET', 'HEAD'] }, { pattern: '/news', methods: ['GET', 'HEAD'] },
+      ] },
+      { name: 'vura_actions', kind: 'actions', routes: [{ pattern: '/__vura/action', methods: ['GET', 'POST'] }] },
+      { name: 'vura_middleware', kind: 'middleware', routes: [] },
+    ];
+    return manifest;
+  }
+
+  function issuesOf(manifest: unknown): string[] {
+    const result = validateManifest(manifest, { allowLegacy: true });
+    return result.success ? [] : result.issues.map(issue => `${issue.path}: ${issue.message}`);
+  }
+
+  it('round-trips a table that agrees with the manifest, versioned or not', () => {
+    const fixture = withFunctions();
+    expect(parseManifest(JSON.stringify(fixture), { allowLegacy: true })).toEqual(fixture);
+    expect(parseManifest(versioned(fixture))).toEqual(versioned(fixture));
+  });
+
+  it('adds no required feature: a reader that ignores the table still serves every page from the hot server', () => {
+    const fixture = withFunctions();
+    const { functions: _functions, ...without } = fixture;
+    expect(deriveRequiredFeatures(fixture)).toEqual(deriveRequiredFeatures(without));
+  });
+
+  it('places each page by mode, by the pages function, and by its own compute class', () => {
+    const fixture = withFunctions();
+    const place = (pattern: string) => resolvePagePlacement(fixture, fixture.pages.find(p => p.urlPattern === pattern)!);
+    expect(place('/blog/:slug')).toEqual({ placement: 'function', functionName: 'vura_pages' });
+    expect(place('/admin')).toEqual({ placement: 'dedicated' });
+    expect(place('/about')).toEqual({ placement: 'static' });
+    expect(pageComputeClass(fixture.pages.find(p => p.urlPattern === '/admin')!)).toBe('dedicated');
+    expect(pageComputeClass(fixture.pages[0]!)).toBe('function');
+  });
+
+  it('places every server page on the hot server when a manifest has no table, as before the table existed', () => {
+    const fixture = realistic();
+    expect(fixture.pages.map(page => resolvePagePlacement(fixture, page))).toEqual([
+      { placement: 'dedicated' }, { placement: 'dedicated' },
+    ]);
+  });
+
+  it('rejects malformed entries', () => {
+    expect(issuesOf({ ...realistic(), functions: {} })).toEqual(['$.functions: Expected an array']);
+    expect(issuesOf(withFunctions([
+      { name: 'api_users', kind: 'pages', routes: [] },
+      { name: 'vura_x', kind: 'edge' as never, routes: [{ pattern: 'nope', methods: ['TRACE' as never] }] },
+    ]))).toEqual([
+      '$.functions[0].name: Expected vura_ followed by 1 to 35 of a-z, 0-9 or _',
+      '$.functions[1].kind: Expected one of: pages, actions, middleware',
+      '$.functions[1].routes[0].pattern: Expected an absolute URL pattern without query, fragment, or traversal',
+      '$.functions[1].routes[0].methods[0]: Expected one of: GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS',
+    ]);
+  });
+
+  it('rejects duplicate names and kinds', () => {
+    expect(issuesOf(withFunctions([
+      { name: 'vura_pages', kind: 'pages', routes: [] },
+      { name: 'vura_pages', kind: 'pages', routes: [] },
+    ]))).toEqual([
+      '$.functions[1].name: Duplicate function name',
+      '$.functions[1].kind: Duplicate function kind',
+    ]);
+  });
+
+  it('refuses a pages function that claims a page it cannot serve', () => {
+    expect(issuesOf(withFunctions([{ name: 'vura_pages', kind: 'pages', routes: [
+      { pattern: '/admin', methods: ['GET'] },
+      { pattern: '/about', methods: ['GET'] },
+      { pattern: '/missing', methods: ['GET'] },
+      { pattern: '/news', methods: ['POST'] },
+    ] }]))).toEqual([
+      '$.functions[0].routes[0].pattern: A pages function serves only server pages without dedicated compute',
+      '$.functions[0].routes[1].pattern: A pages function serves only server pages without dedicated compute',
+      '$.functions[0].routes[2].pattern: A pages function serves only server pages without dedicated compute',
+      '$.functions[0].routes[3].methods: A pages function answers GET and HEAD only',
+    ]);
+  });
+
+  it('refuses actions and middleware functions the manifest has nothing for', () => {
+    const fixture = withFunctions([
+      { name: 'vura_actions', kind: 'actions', routes: [{ pattern: '/api/actions', methods: ['POST'] }] },
+      { name: 'vura_middleware', kind: 'middleware', routes: [{ pattern: '/', methods: ['GET'] }] },
+    ]);
+    delete fixture.actions;
+    delete fixture.middleware;
+    expect(issuesOf(fixture)).toEqual([
+      '$.functions[0].routes[0].pattern: An actions function answers /__vura/action only',
+      '$.functions[0].kind: An actions function needs the manifest actions it runs',
+      '$.functions[1].routes: A middleware function is called by the edge, not routed to',
+      '$.functions[1].kind: A middleware function needs the manifest middleware it runs',
+    ]);
+  });
+
+  it('accepts any page compute, as schema 1 always did, and keeps one it does not define on the hot server', () => {
+    const fixture = realistic();
+    const page = fixture.pages[0]!;
+    for (const compute of [{ class: 'hot' }, { class: 'edge', cpu: 'x' }, 'hot', null]) {
+      page.config.compute = compute;
+      expect(issuesOf(fixture), JSON.stringify(compute)).toEqual([]);
+      expect(pageComputeClass(page), JSON.stringify(compute)).toBe('dedicated');
+    }
+    page.config.compute = { class: 'function' };
+    expect(pageComputeClass(page)).toBe('function');
+    page.config.compute = {};
+    expect(pageComputeClass(page)).toBe('function');
+    delete page.config.compute;
+    page.config.hot = true;
+    expect(pageComputeClass(page)).toBe('dedicated');
+  });
+
+  it('places the middleware: none, in functions, on the hot server only, or as before the table', () => {
+    const fixture = realistic();
+    expect(fixture.middleware).toBeDefined();
+    expect(resolveMiddlewarePlacement({ ...fixture, middleware: undefined })).toBe('none');
+    expect(resolveMiddlewarePlacement(fixture)).toBe('legacy');
+    expect(resolveMiddlewarePlacement({ ...fixture, functions: [] })).toBe('dedicated');
+    expect(resolveMiddlewarePlacement({ ...fixture, functions: [{ name: 'vura_middleware', kind: 'middleware', routes: [] }] })).toBe('function');
+    expect(issuesOf({ ...fixture, functions: [] })).toEqual([]);
+  });
+
+  it('validates the middleware matcher and answers for it as the runtime matches', () => {
+    const fixture = realistic();
+    const table = (matcher: unknown, kind = 'middleware') => ({ ...fixture, functions: [{ name: 'vura_middleware', kind, routes: [], matcher }] });
+    expect(issuesOf(table(['/dashboard/:path*']))).toEqual([]);
+    expect(issuesOf(table(['dashboard', 3]))).toEqual([
+      '$.functions[0].matcher[0]: Expected a path pattern starting with /',
+      '$.functions[0].matcher[1]: Expected a non-empty string',
+    ]);
+    expect(issuesOf({ ...table(['/a'], 'actions'), actions: [] })).toContain('$.functions[0].matcher: Only a middleware function has a matcher');
+
+    const manifest = parseManifest(table(['/admin', '/team/:id', '/docs/:path*', '/assets/*']), { allowLegacy: true });
+    const runs = (path: string) => middlewareMayRun(manifest, path);
+    expect(['/admin', '/admin/', '/team/7', '/docs', '/docs/a/b', '/assets', '/assets/x.css'].filter(runs)).toHaveLength(7);
+    expect(['/administer', '/team', '/team/7/x', '/doc', '/other'].some(runs)).toBe(false);
+    expect(middlewareMayRun({ ...manifest, functions: [] }, '/anything')).toBe(true);
+    expect(middlewareMayRun({ ...manifest, functions: [] }, '/__vura/action')).toBe(false);
+    expect(middlewareMayRun({ ...manifest, middleware: undefined }, '/admin')).toBe(false);
   });
 });

@@ -658,6 +658,11 @@ async function buildInto(
 
   console.log(`  Server entry: ${join(distDir, relative(outDir, result.serverEntry))}`);
   console.log(`  Functions: ${plural(result.functions.length, 'serverless bundle')}`);
+  if (result.platformFunctions.length > 0) {
+    const label = (fn: (typeof result.platformFunctions)[number]) =>
+      fn.kind === 'pages' ? `${fn.name} (${plural(fn.routes.length, 'page')})` : fn.name;
+    console.log(`  Worker functions: ${result.platformFunctions.map(label).join(', ')}`);
+  }
   if (result.taskEntries.length > 0) {
     console.log(`  Tasks: ${plural(result.taskEntries.length, 'task entry', 'task entries')}`);
   }
@@ -692,7 +697,10 @@ async function buildInto(
 
   for (const page of manifest.pages) {
     const icon = page.mode === 'static' ? '◆' : page.mode === 'server' ? '◈' : page.mode === 'client' ? '◇' : '⬡';
-    console.log(`    ${icon} ${'PAGE'.padEnd(18)} ${page.urlPattern.padEnd(30)} ${page.mode}`);
+    // Where a server page renders: the pages Worker function or the hot server.
+    const placement = page.mode !== 'server' ? ''
+      : result.platformFunctions.some(fn => fn.kind === 'pages' && fn.routes.some(r => r.pattern === page.urlPattern)) ? ' (function)' : ' (hot)';
+    console.log(`    ${icon} ${'PAGE'.padEnd(18)} ${page.urlPattern.padEnd(30)} ${page.mode}${placement}`);
   }
 
   console.log();
