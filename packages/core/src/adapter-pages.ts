@@ -33,7 +33,7 @@ import type { PageRoute, RouteManifest } from './manifest.js';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { vuraCoreRuntimeShimContents, coreModuleExt, serverlessRevalidateStubs } from './runtime-shim.js';
-import { WORKER_CONDITIONS, workerNodeBuiltinsPlugin } from './node-builtins.js';
+import { WORKER_CONDITIONS, WORKER_MAIN_FIELDS, workerNodeBuiltinsPlugin } from './node-builtins.js';
 
 /**
  * The copy of core an adapter bundles against: the one `adapterModuleUrl`
@@ -296,7 +296,7 @@ export async function bundleNeutralModule(options: {
     outdir,
     ...(outExt === '.js' ? {} : { outExtension: { '.js': outExt } }),
     metafile: options.collectInputs === true,
-    ...(worker ? { conditions: [...WORKER_CONDITIONS] } : {}),
+    ...(worker ? { conditions: [...WORKER_CONDITIONS], mainFields: [...WORKER_MAIN_FIELDS] } : {}),
     write: options.write !== false,
     ...(options.quiet ? { logLevel: 'silent' as const } : {}),
     jsx: 'automatic',

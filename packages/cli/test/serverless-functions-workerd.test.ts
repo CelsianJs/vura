@@ -908,24 +908,110 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
     }, app.dist);
   }, 90_000);
 
-  it('builds an API function needing a built-in workerd lacks, which then says so when it starts', async () => {
+  it('bundles the npm packages imported as punycode/, string_decoder/ and process/, for Workers and the Node server', async () => {
+    const app = await buildApp({
+      // tr46 4+ does require('punycode/'), readable-stream 2 and 3
+      // require('string_decoder/'), readable-stream 4 require('process/'):
+      // the npm package, never the built-in of the same name.
+      'node_modules/punycode/package.json': JSON.stringify({ name: 'punycode', main: 'punycode.js' }),
+      'node_modules/punycode/punycode.js': "module.exports = { from: 'npm punycode' };\n",
+      'node_modules/string_decoder/package.json': JSON.stringify({ name: 'string_decoder', main: 'lib/string_decoder.js' }),
+      'node_modules/string_decoder/lib/string_decoder.js': "exports.from = 'npm string_decoder';\n",
+      'node_modules/process/package.json': JSON.stringify({ name: 'process', main: 'browser.js' }),
+      'node_modules/process/browser.js': "module.exports = { from: 'npm process' };\n",
+      'node_modules/tr46-like/package.json': JSON.stringify({ name: 'tr46-like', main: 'index.js' }),
+      'node_modules/tr46-like/index.js': [
+        "const punycode = require('punycode/');",
+        "const { from: decoder } = require('string_decoder/');",
+        "const shim = require('process/');",
+        "module.exports = { punycode: punycode.from, decoder, process: shim.from, builtin: typeof require('punycode').toASCII };",
+        '',
+      ].join('\n'),
+      'src/api/idna.ts': "import idna from 'tr46-like';\nexport async function GET() { return idna; }\n",
+    });
+    expect(app.warnings).toEqual([]);
+    const expected = { punycode: 'npm punycode', decoder: 'npm string_decoder', process: 'npm process', builtin: 'function' };
+    await withFunction('api_idna', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/idna');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(expected);
+    }, app.dist);
+    // dist alone: the Node server must not need these packages at run time.
+    for (const name of ['punycode', 'string_decoder', 'process', 'tr46-like']) rmSync(join(app.root, 'node_modules', name), { recursive: true });
+    const [api] = await nodeFetch(app.dist, ['/api/idna']);
+    expect(api).toEqual({ status: 200, body: JSON.stringify(expected) });
+  }, 90_000);
+
+  it('bundles ws into an API function, as it does into the pages function', async () => {
+    const app = await buildApp({
+      'src/api/socket.ts': "import WebSocket from 'ws';\nexport async function GET() { return { ws: typeof WebSocket, open: WebSocket.OPEN }; }\n",
+    }, ['ws']);
+    await withFunction('api_socket', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/socket');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ws: 'function', open: 1 });
+    }, app.dist);
+  }, 90_000);
+
+  it('places on dedicated compute an API route or task needing a built-in workerd lacks, and warns again from the cache', async () => {
     const app = await buildApp({
       'node_modules/agent-like/package.json': JSON.stringify({ name: 'agent-like', main: 'index.js' }),
       'node_modules/agent-like/index.js': "module.exports = typeof require('_http_agent');\n",
-      'src/api/agent.ts': "import agent from 'agent-like';\nexport async function GET() { return { agent }; }\n",
       'src/api/sqlite.ts': "import { DatabaseSync } from 'node:sqlite';\nexport async function GET() { return { sqlite: typeof DatabaseSync }; }\n",
+      'src/api/agent.ts': "import agent from 'agent-like';\nexport const route = { kind: 'task' };\nexport async function POST() { return { agent }; }\n",
       'src/api/fine.ts': 'export async function GET() { return { fine: true }; }\n',
     });
-    expect(app.warnings).toEqual([
-      '[vura] Worker functions (dist/functions) cannot load node:_http_agent (node_modules/agent-like/index.js), node:sqlite (src/api/sqlite.ts): ' +
-      'workerd does not provide it under nodejs_compat. A function that imports one throws when it starts. The Node server serves it.',
-    ]);
-    for (const [name, specifier] of [['api_agent', 'node:_http_agent'], ['api_sqlite', 'node:sqlite']] as const) {
-      await expect(withFunction(name, async (mf) => { await mf.dispatchFetch('https://app.example/'); }, app.dist))
-        .rejects.toThrow(`${specifier} is not available in a Worker function: workerd does not provide it under nodejs_compat.`);
-    }
+    const warning = '[vura] These need a Node built-in workerd does not provide under nodejs_compat, so they run on dedicated compute instead of as Worker functions: ' +
+      'task /api/agent needs node:_http_agent (node_modules/agent-like/index.js); /api/sqlite needs node:sqlite (src/api/sqlite.ts). The Node server serves them.';
+    expect(app.warnings).toEqual([warning]);
+
+    const check = async () => {
+      const manifest = readManifest(app.dist);
+      const route = (pattern: string) => manifest.api.find(r => r.urlPattern === pattern)!;
+      expect(route('/api/sqlite')).toMatchObject({ kind: 'hot', config: { compute: { class: 'dedicated' } } });
+      expect(route('/api/sqlite').config.compute).toEqual({ class: 'dedicated' });
+      expect(route('/api/agent')).toMatchObject({ kind: 'task', config: { compute: { class: 'dedicated' } } });
+      expect(route('/api/fine')).toMatchObject({ kind: 'serverless', config: { compute: { class: 'function' } } });
+      // No function that would throw at upload is left for a host to find.
+      expect(existsSync(join(app.dist, 'functions', 'api_sqlite'))).toBe(false);
+      expect(existsSync(join(app.dist, 'functions', 'task_api_agent'))).toBe(false);
+      expect(existsSync(join(app.dist, 'functions', 'api_fine', 'index.js'))).toBe(true);
+      // The hot deploy templates come with the hot route.
+      expect(existsSync(join(app.dist, 'Dockerfile'))).toBe(true);
+    };
+    await check();
     await withFunction('api_fine', async (mf) => {
       expect(await (await mf.dispatchFetch('https://app.example/api/fine')).json()).toEqual({ fine: true });
     }, app.dist);
+    const [sqlite] = await nodeFetch(app.dist, ['/api/sqlite']);
+    expect(sqlite).toEqual({ status: 200, body: JSON.stringify({ sqlite: 'function' }) });
+
+    // A cached build restores the functions stage, and places and warns the same.
+    expect(existsSync(join(app.root, '.vura', 'cache', 'build', 'functions.json'))).toBe(true);
+    expect((await buildIn(app.root)).warnings).toEqual([warning]);
+    await check();
+  }, 90_000);
+
+  it('places every API route on dedicated compute when the hooks file needs a built-in workerd lacks, in one warning naming it', async () => {
+    const app = await buildApp({
+      'src/api/_hooks.ts': "import { DatabaseSync } from 'node:sqlite';\nexport const onRequest = [() => { void DatabaseSync; }];\n",
+      'src/api/a.ts': 'export async function GET() { return { a: true }; }\n',
+      'src/api/b.ts': 'export async function GET() { return { b: true }; }\n',
+      'src/api/job.ts': "export const route = { kind: 'task' };\nexport async function POST() { return { job: true }; }\n",
+    });
+    expect(app.warnings).toEqual([
+      '[vura] The hooks file src/api/_hooks.ts needs node:sqlite (src/api/_hooks.ts), which workerd does not provide under nodejs_compat. ' +
+      'The hooks run before every API route, so every API route runs on dedicated compute instead of as a Worker function: /api/a, /api/b. The Node server serves them.',
+    ]);
+    const manifest = readManifest(app.dist);
+    for (const pattern of ['/api/a', '/api/b']) {
+      expect(manifest.api.find(r => r.urlPattern === pattern)).toMatchObject({ kind: 'hot', config: { compute: { class: 'dedicated' } } });
+      expect(existsSync(join(app.dist, 'functions', pattern.slice(1).replaceAll('/', '_')))).toBe(false);
+    }
+    // Tasks run without the hooks, so the task stays a Worker function.
+    expect(manifest.api.find(r => r.urlPattern === '/api/job')).toMatchObject({ kind: 'task', config: { compute: { class: 'function' } } });
+    expect(existsSync(join(app.dist, 'functions', 'task_api_job', 'index.js'))).toBe(true);
+    const [a] = await nodeFetch(app.dist, ['/api/a']);
+    expect(a).toEqual({ status: 200, body: JSON.stringify({ a: true }) });
   }, 90_000);
 });

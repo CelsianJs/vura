@@ -673,8 +673,10 @@ async function buildInto(
     console.log(`  Adapter: ${config.adapter.name}`);
   }
 
-  // 6. dist/package.json, and the hot deploy templates when there are hot routes
-  const hotRoutes = manifest.api.filter(r => r.kind === 'hot');
+  // 6. dist/package.json, and the hot deploy templates when there are hot
+  // routes. The built manifest counts: the build moves to hot a route whose
+  // Worker function needs a built-in workerd lacks.
+  const hotRoutes = result.manifest.api.filter(r => r.kind === 'hot');
   const hasWsRoutes = hotRoutes.some(r => r.hasWebsocket === true);
   // Always: the emitted bundles import `what-framework` at runtime whether or
   // not the project has hot routes.
@@ -691,7 +693,7 @@ async function buildInto(
 
   // Print route table
   console.log('  Routes:');
-  for (const route of manifest.api) {
+  for (const route of result.manifest.api) {
     const methods = route.methods.join(', ');
     const icon = route.kind === 'serverless' ? 'λ' : route.kind === 'hot' ? '●' : '⏳';
     console.log(`    ${icon} ${methods.padEnd(18)} ${route.urlPattern.padEnd(30)} ${route.kind}`);

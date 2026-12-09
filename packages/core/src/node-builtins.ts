@@ -6,6 +6,8 @@
  */
 import type { PluginBuild } from 'esbuild';
 
+const escape = (name: string) => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&');
+
 /**
  * The built-ins workerd loads under `nodejs_compat`, without `node:`. Imports
  * of these are left for workerd to provide. Some only throw once called, as
@@ -37,6 +39,27 @@ export const NODE_BUILTINS: readonly string[] = [
   '_stream_writable', '_tls_common', '_tls_wrap',
 ];
 
+/** The built-ins esbuild's own list for platform 'node' lacks. */
+const MISSING_FROM_ESBUILD = ['inspector/promises', 'readline/promises'];
+
+/**
+ * Keeps external, in a Node bundle (platform 'node'), the built-ins esbuild's
+ * own list lacks. esbuild keeps every other bare built-in external there by
+ * itself. Exact names only: `external: ['punycode']` also matched the npm
+ * package tr46 imports as `require('punycode/')`, which then crashed the Node
+ * server with "Cannot find module 'punycode/'". So did `string_decoder/` and
+ * `process/` (readable-stream).
+ */
+export function nodeBuiltinsPlugin() {
+  const filter = new RegExp(`^(?:${MISSING_FROM_ESBUILD.map(escape).join('|')})$`);
+  return {
+    name: 'vura-node-builtins',
+    setup(build: PluginBuild) {
+      build.onResolve({ filter }, args => ({ path: args.path, external: true }));
+    },
+  };
+}
+
 /**
  * Export conditions for a Worker bundle: a package's Workers build first,
  * then esbuild's own `module`, which custom conditions would drop. Without
@@ -45,6 +68,14 @@ export const NODE_BUILTINS: readonly string[] = [
  * for each call itself. The Vura Platform's own Worker bundler uses the same.
  */
 export const WORKER_CONDITIONS: readonly string[] = ['workerd', 'worker', 'module'];
+
+/**
+ * Package fields a Worker bundle reads for a package without `exports`.
+ * Platform 'neutral' reads none, so a package found only through `main`, such
+ * as punycode, which tr46 requires as `require('punycode/')`, failed with
+ * "Could not resolve". The ES module build first, as for the conditions.
+ */
+export const WORKER_MAIN_FIELDS: readonly string[] = ['module', 'main'];
 
 /**
  * The first lines of a Node ESM bundle, giving it a real `require`. esbuild
@@ -58,10 +89,12 @@ export const NODE_REQUIRE_BANNER =
 
 /** Where a `require()` of something workerd provides goes. */
 const PROVIDED_REQUIRE = 'vura-worker-require';
-/** Where a built-in workerd lacks goes, when the bundle must still build. */
-const UNAVAILABLE = 'vura-worker-unavailable';
+/**
+ * Where a built-in workerd lacks goes, when the bundle must still build. A
+ * bundle's metafile lists each one it holds as `vura-worker-unavailable:<specifier>`.
+ */
+export const UNAVAILABLE = 'vura-worker-unavailable';
 
-const escape = (name: string) => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&');
 
 /**
  * Leaves to workerd what it provides in a Worker bundle with `nodejs_compat`:
@@ -78,8 +111,9 @@ const escape = (name: string) => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&');
  * A built-in workerd lacks fails the bundle with a clear message, for a
  * caller that keeps what cannot bundle on the hot server. With
  * `onUnavailable`, the bundle builds instead and throws that message when the
- * Worker starts, for a caller that cannot leave one module out: the Node
- * server is built from the same project and still serves it.
+ * Worker starts, for a caller that cannot leave one module out: build() then
+ * finds the module in the metafile and places that route on dedicated
+ * compute, so the throw is only a backstop.
  */
 export function workerNodeBuiltinsPlugin(options: { onUnavailable?: (specifier: string, importer: string) => void } = {}) {
   const provided = new Set(WORKER_NODE_BUILTINS);

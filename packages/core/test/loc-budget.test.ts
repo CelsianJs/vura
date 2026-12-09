@@ -418,7 +418,19 @@ describe('A1.4 success metric', () => {
     //   workerd lacks. adapter-pages.ts takes `worker` for the
     //   functions-table bundles. Measured: 14093. Ceiling 14115 (22 lines
     //   headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14115);
+    // Placing off Workers what needs a built-in workerd lacks (2026-12-09):
+    //   +132. A Worker that throws at its top level is rejected at upload, so
+    //   build.ts now reads each Worker bundle's metafile for what workerd
+    //   lacks, caches that list with the functions stage (a cached build warns
+    //   too), and placeOffWorkers moves such an API route to kind 'hot' and a
+    //   task to compute.class 'dedicated', all API routes when the hooks file
+    //   needs one, leaves their function directories out and warns once.
+    //   node-builtins.ts: nodeBuiltinsPlugin keeps the two built-ins esbuild's
+    //   Node list lacks external by exact name (`external: ['punycode']` also
+    //   caught tr46's require('punycode/')), and WORKER_MAIN_FIELDS. Worker
+    //   bundles drop their externals, ws among them. Measured: 14225. Ceiling
+    //   14250 (25 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14250);
 
   });
 });
