@@ -1,0 +1,49 @@
+name: Move npm dist-tag
+
+# Points a dist-tag at an already-published version on every public package,
+# then reads each package's dist-tags back and fails unless all of them moved.
+# A release published under `next` moves to `latest` this way. It never
+# publishes. See RELEASING.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact published version, without the leading v
+        required: true
+        type: string
+      tag:
+        description: npm dist-tag to point at that version
+        required: false
+        default: latest
+        type: string
+      dry_run:
+        description: Print the plan and the current dist-tags without moving anything
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: move-npm-dist-tag
+  cancel-in-progress: false
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      # Inputs reach the script through env only, never interpolated into the
+      # command, and the script validates both before any npm call.
+      - name: Move the dist-tag and verify every package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VURA_DIST_TAG_VERSION: ${{ inputs.version }}
+          NPM_DIST_TAG: ${{ inputs.tag }}
+          VURA_DIST_TAG_DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+        run: node scripts/move-dist-tag.mjs

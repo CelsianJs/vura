@@ -14,6 +14,10 @@ on:
         description: Full immutable commit SHA resolved by the release tag
         required: true
         type: string
+      dist_tag:
+        description: npm dist-tag to publish under. Empty uses the NPM_DIST_TAG repository variable, else latest.
+        required: false
+        type: string
 permissions:
   contents: read
   id-token: write
@@ -47,6 +51,7 @@ jobs:
           VURA_RELEASE_TAG: ${{ inputs.release_tag }}
           VURA_RELEASE_COMMIT: ${{ inputs.release_commit }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_DIST_TAG: ${{ inputs.dist_tag || vars.NPM_DIST_TAG || 'latest' }}
           NPM_PROVENANCE: '1'
         run: |
           node scripts/assert-release-payload.mjs
