@@ -72,23 +72,6 @@ const FUNCTION_RUNTIME = 'vura:function-runtime';
 /** Celsian's default bodyLimit, which the Node server applies to /__vura/action. */
 const DEFAULT_BODY_LIMIT = 1024 * 1024;
 
-/**
- * The built-ins workerd loads under `nodejs_compat`, without `node:`. Imports
- * of these are left for workerd to provide. Some only throw once called, as
- * `child_process` does. workerd has no `node:sqlite`, `node:sea`, `node:ffi`
- * or `node:test`, so a module importing one stays on the hot server.
- * serverless-functions-workerd.test.ts loads every one of these in workerd.
- */
-export const WORKER_NODE_BUILTINS: readonly string[] = [
-  'assert', 'assert/strict', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console', 'constants',
-  'crypto', 'dgram', 'diagnostics_channel', 'dns', 'dns/promises', 'domain', 'events', 'fs', 'fs/promises',
-  'http', 'http2', 'https', 'inspector', 'inspector/promises', 'module', 'net', 'os', 'path', 'path/posix',
-  'path/win32', 'perf_hooks', 'process', 'punycode', 'querystring', 'readline', 'readline/promises', 'repl',
-  'stream', 'stream/consumers', 'stream/promises', 'stream/web', 'string_decoder', 'sys', 'timers',
-  'timers/promises', 'tls', 'trace_events', 'tty', 'url', 'util', 'util/types', 'v8', 'vm', 'wasi',
-  'worker_threads', 'zlib',
-];
-
 /** Server pages that render in the pages function: every one that did not ask for dedicated compute. */
 export function serverlessPagesOf(manifest: RouteManifest): PageRoute[] {
   return manifest.pages.filter(page => page.mode === 'server' && pageComputeClass(page) === 'function');
@@ -343,7 +326,7 @@ export function bundleFunctionSource(options: {
     shim: pagesRuntimeShimContents(options.corePackageDir) + serverlessRevalidateStubs('Vura serverless functions') + '\n',
     virtualModules: { [FUNCTION_RUNTIME]: functionRuntimeSource(options.corePackageDir) },
     define: { 'process.env.NODE_ENV': '"production"' },
-    nodeBuiltins: WORKER_NODE_BUILTINS,
+    worker: true,
     collectInputs: true,
     quiet: true,
   });

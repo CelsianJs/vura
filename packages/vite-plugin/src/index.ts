@@ -76,6 +76,7 @@ import type {
 type CelsianApp = ReturnType<typeof createApiApp>;
 import type { Plugin, ViteDevServer } from 'vite';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -183,6 +184,19 @@ function realPath(path: string): string {
 function isInside(directory: string, path: string): boolean {
   const rel = relative(directory, path);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * Waits up to 100 ms for an empty `file` to be written. A writer that
+ * truncates first reports the change before it writes, and the watcher drops
+ * the event for the write that follows within 50 ms. Vite waits the same way
+ * before a hot update.
+ */
+async function untilWritten(file: string): Promise<void> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (await stat(file).then(entry => entry.size !== 0, () => true)) return;
+    await new Promise(done => setTimeout(done, 10));
+  }
 }
 
 function isDirectoryOrMissing(path: string): boolean {
@@ -327,14 +341,27 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       // Open ws connection count — used by the rescan notice below.
       let openWsConnections = 0;
       let rebuild: Promise<void> | undefined;
+      // Files changed since a rebuild last loaded them, as Vite's module graph
+      // keys them.
+      const changedFiles = new Set<string>();
       const rebuildSources = async () => {
-        // Let Vite's watcher callback invalidate its SSR dependency graph
-        // before loading it. Multiple events share one loop; an obsolete build
-        // never registers actions or swaps the live app/manifest.
+        // Multiple events share one loop; an obsolete build never registers
+        // actions or swaps the live app/manifest.
         await new Promise<void>(done => setImmediate(done));
         let revision: number;
         do {
           revision = sourceRevision;
+          const files = [...changedFiles];
+          changedFiles.clear();
+          await Promise.all(files.map(untilWritten));
+          // Vite invalidates its SSR module graph only once every plugin's
+          // watchChange hook has settled, which can be after this loads the
+          // module. The app would keep the old module, and the watcher sends
+          // one event per write. So invalidate the changed files first.
+          const graph = server.environments.ssr.moduleGraph;
+          for (const file of files) {
+            for (const mod of graph.getModulesByFile(file) ?? []) graph.invalidateModule(mod);
+          }
           try {
             const nextManifest = await buildManifest(projectRoot, options);
             const nextApp = await buildApiApp(nextManifest, projectRoot, server, `${actionServerId}:${revision}`, bodyLimit);
@@ -357,6 +384,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       };
       const rescanOnChange = (file: string) => {
         if (!sourceRoots.some(dir => isInside(dir, resolve(file)))) return;
+        changedFiles.add(resolve(file).split(sep).join('/'));
         sourceRevision++;
         browserBundleCache.clear();
         if (!rebuild) {

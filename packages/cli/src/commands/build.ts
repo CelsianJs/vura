@@ -1,4 +1,4 @@
-import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets } from '@celsian/vura-core/build';
+import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER } from '@celsian/vura-core/build';
 import type { Plugin } from 'esbuild';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -230,11 +230,7 @@ async function buildInto(
   console.log('  Scanning routes...');
   const manifest = await buildManifest(root, config);
 
-  const serverlessCount = manifest.api.filter(r => r.kind === 'serverless').length;
-  const hotCount = manifest.api.filter(r => r.kind === 'hot').length;
-  const taskCount = manifest.api.filter(r => r.kind === 'task').length;
-
-  console.log(`  Found ${plural(manifest.api.length, 'API route')} (${serverlessCount} serverless, ${hotCount} hot, ${taskCount} task)`);
+  console.log(`  Found ${plural(manifest.api.length, 'API route')}`);
   console.log(`  Found ${plural(manifest.pages.length, 'page')}`);
 
   // Shared esbuild helpers
@@ -575,6 +571,8 @@ async function buildInto(
           absWorkingDir: root,
           plugins: [serverEsmResolvePlugin],
           external: sharedRuntimeExternals,
+          // A dependency's require() of a built-in needs a real `require`.
+          banner: { js: NODE_REQUIRE_BANNER },
         });
         if (cache.enabled && preRes.metafile) {
           const emittedRels = Object.keys(preRes.metafile.outputs)
@@ -655,6 +653,11 @@ async function buildInto(
   if (built.status === 'rejected') throw built.reason;
   const result = built.value;
   if (precompressed.value > 0) console.log(`  Precompressed static assets (${precompressed.value} brotli and gzip files)`);
+  // From the built manifest, as the route table: a route can move to hot.
+  if (result.manifest.api.length > 0) {
+    const count = (kind: string) => result.manifest.api.filter(r => r.kind === kind).length;
+    console.log(`  API routes: ${count('serverless')} serverless, ${count('hot')} hot, ${count('task')} task`);
+  }
 
   console.log(`  Server entry: ${join(distDir, relative(outDir, result.serverEntry))}`);
   console.log(`  Functions: ${plural(result.functions.length, 'serverless bundle')}`);
@@ -671,8 +674,10 @@ async function buildInto(
     console.log(`  Adapter: ${config.adapter.name}`);
   }
 
-  // 6. dist/package.json, and the hot deploy templates when there are hot routes
-  const hotRoutes = manifest.api.filter(r => r.kind === 'hot');
+  // 6. dist/package.json, and the hot deploy templates when there are hot
+  // routes. The built manifest counts: the build moves to hot a route whose
+  // Worker function needs a built-in workerd lacks.
+  const hotRoutes = result.manifest.api.filter(r => r.kind === 'hot');
   const hasWsRoutes = hotRoutes.some(r => r.hasWebsocket === true);
   // Always: the emitted bundles import `what-framework` at runtime whether or
   // not the project has hot routes.
@@ -689,7 +694,7 @@ async function buildInto(
 
   // Print route table
   console.log('  Routes:');
-  for (const route of manifest.api) {
+  for (const route of result.manifest.api) {
     const methods = route.methods.join(', ');
     const icon = route.kind === 'serverless' ? 'λ' : route.kind === 'hot' ? '●' : '⏳';
     console.log(`    ${icon} ${methods.padEnd(18)} ${route.urlPattern.padEnd(30)} ${route.kind}`);

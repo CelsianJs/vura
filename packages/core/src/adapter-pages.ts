@@ -33,6 +33,7 @@ import type { PageRoute, RouteManifest } from './manifest.js';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { vuraCoreRuntimeShimContents, coreModuleExt, serverlessRevalidateStubs } from './runtime-shim.js';
+import { WORKER_CONDITIONS, WORKER_MAIN_FIELDS, workerNodeBuiltinsPlugin } from './node-builtins.js';
 
 /**
  * The copy of core an adapter bundles against: the one `adapterModuleUrl`
@@ -268,17 +269,18 @@ export async function bundleNeutralModule(options: {
   /** Return esbuild's metafile: the source files read, for a build cache, and the import graph. */
   collectInputs?: boolean;
   /**
-   * Built-ins, named without `node:`, left for the runtime to provide rather
-   * than bundled, for a host with Node compatibility, which provides `process`
-   * too. Importing any other built-in fails the bundle.
+   * For a Worker with `nodejs_compat`, which provides `process` too: the
+   * built-ins and `cloudflare:` modules workerd provides stay imports, and
+   * packages resolve to their Workers build (workerNodeBuiltinsPlugin,
+   * WORKER_CONDITIONS). Importing a built-in workerd lacks fails the bundle.
    */
-  nodeBuiltins?: readonly string[];
+  worker?: boolean;
   /** false checks that the entries bundle without writing them. */
   write?: boolean;
   /** Report a failure only through the thrown error, not on stderr too. */
   quiet?: boolean;
 }): Promise<Metafile | undefined> {
-  const { entries, projectRoot, corePackageDir, shim, virtualModules = {}, nodeBuiltins = [] } = options;
+  const { entries, projectRoot, corePackageDir, shim, virtualModules = {}, worker = false } = options;
   const { build: esbuild } = await import('esbuild');
   const ext = (mod: string) => coreModuleExt(mod, corePackageDir);
   const outdir = options.outdir ?? dirname(entries[0]!.outfile);
@@ -294,6 +296,7 @@ export async function bundleNeutralModule(options: {
     outdir,
     ...(outExt === '.js' ? {} : { outExtension: { '.js': outExt } }),
     metafile: options.collectInputs === true,
+    ...(worker ? { conditions: [...WORKER_CONDITIONS], mainFields: [...WORKER_MAIN_FIELDS] } : {}),
     write: options.write !== false,
     ...(options.quiet ? { logLevel: 'silent' as const } : {}),
     jsx: 'automatic',
@@ -332,21 +335,14 @@ export async function bundleNeutralModule(options: {
           resolveDir: corePackageDir,
           contents: virtualModules[args.path]!,
         }));
-        if (nodeBuiltins.length > 0) {
-          const names = nodeBuiltins.map(name => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&')).join('|');
-          build.onResolve({ filter: new RegExp(`^(?:node:)?(?:${names})$`) }, args => ({
-            path: args.path.startsWith('node:') ? args.path : `node:${args.path}`,
-            external: true,
-          }));
-        }
       },
-    }],
+    }, ...(worker ? [workerNodeBuiltinsPlugin()] : [])],
     // what-server reads process.env.NODE_ENV on its CSRF-cookie path. Vura
     // passes csrf:false so that branch never runs, but a bare `process` in a
     // Worker is a ReferenceError at module scope if anything else reaches for
     // it, and the cost of the shim is one line. With Node compatibility the
     // host has one, and a declaration here would collide with an import of it.
-    ...(nodeBuiltins.length > 0 ? {} : { banner: { js: 'const process = globalThis.process || { env: {} };' } }),
+    ...(worker ? {} : { banner: { js: 'const process = globalThis.process || { env: {} };' } }),
   });
   return result.metafile;
 }

@@ -401,7 +401,43 @@ describe('A1.4 success metric', () => {
     //   build.ts (+33: wiring, build.workerFunctions and the functions table)
     //   and config.ts (+7). Measured: 13965, then 13959 once the matcher
     //   came from the syntax tree. Ceiling 13981 (22 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(13981);
+    // Node built-ins and Workers builds a dependency needs (2026-12-09):
+    //   +134. pg failed the build on require('dns'), then the Worker at
+    //   startup (an ES module Worker has no `require`), then `new
+    //   pg.Client()` (pg-cloudflare without the `workerd` condition), and the
+    //   Node server at boot ("Dynamic require of dns"). New node-builtins.ts
+    //   holds the fixed built-in lists (workerd's, moved from
+    //   function-build.ts, and Node's), the Workers export conditions, the
+    //   `require` banner for Node ESM bundles, and workerNodeBuiltinsPlugin:
+    //   what workerd provides stays an import, a require() of it loads a
+    //   small CommonJS module importing it, and a built-in workerd lacks
+    //   fails the bundle with a clear message or, where the build cannot
+    //   leave one module out, throws it when the Worker starts. build.ts uses
+    //   it for the API, hooks and task bundles, drops their `process` shim
+    //   (it clashed with an import of node:process) and warns once for what
+    //   workerd lacks. adapter-pages.ts takes `worker` for the
+    //   functions-table bundles. Measured: 14093. Ceiling 14115 (22 lines
+    //   headroom).
+    // Placing off Workers what needs a built-in workerd lacks (2026-12-09):
+    //   +132. A Worker that throws at its top level is rejected at upload, so
+    //   build.ts now reads each Worker bundle's metafile for what workerd
+    //   lacks, caches that list with the functions stage (a cached build warns
+    //   too), and placeOffWorkers moves such an API route to kind 'hot' and a
+    //   task to compute.class 'dedicated', all API routes when the hooks file
+    //   needs one, leaves their function directories out and warns once.
+    //   node-builtins.ts: nodeBuiltinsPlugin keeps the two built-ins esbuild's
+    //   Node list lacks external by exact name (`external: ['punycode']` also
+    //   caught tr46's require('punycode/')), and WORKER_MAIN_FIELDS. Worker
+    //   bundles drop their externals, ws among them. Measured: 14225. Ceiling
+    //   14250 (25 lines headroom).
+    // Placing off Workers only where dist/functions deploys (2026-12-09):
+    //   +26. placeOffWorkers takes the adapter's name: with no adapter or the
+    //   Vura adapter it moves the routes as above; under another (Lambda
+    //   bundles each route from source and skips a hot one) the manifest
+    //   stays and the warning says the Worker functions throw. build() awaits
+    //   the functions-stage cache save before pruning skipped folders.
+    //   Measured: 14251. Ceiling 14275 (24 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14275);
 
   });
 });

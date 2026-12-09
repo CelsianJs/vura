@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cp, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer, type Plugin, type ViteDevServer } from 'vite';
 import { vuraPlugin } from '../src/index.js';
 import { actionRegistry, buildManifest } from '@celsian/vura-core';
 
@@ -324,7 +324,14 @@ describe('real Vite dev runtime parity', () => {
   });
 });
 
-it.each(['services', 'api'])('watches routes and protects source in api.dir=%s', async (apiDir) => {
+const REFRESHED_ROUTE = 'export function GET() { return { refreshed: true }; }';
+
+/** A project with `site/pages` and the API in `apiDir`, served by Vite with the plugin. */
+async function withCustomRouting(
+  apiDir: string,
+  plugins: Plugin[],
+  body: (app: { server: ViteDevServer; url: string; route: string }) => Promise<void>,
+) {
   const project = await mkdtemp(join(fixtures, '.custom-routing-'));
   let customServer: ViteDevServer | undefined;
   try {
@@ -334,9 +341,8 @@ it.each(['services', 'api'])('watches routes and protects source in api.dir=%s',
       compilerOptions: { jsx: 'react-jsx', jsxImportSource: 'what-framework' },
       include: ['site', apiDir],
     }));
-    const page = join(project, 'site/pages/home.tsx');
     const route = join(project, apiDir, 'count.ts');
-    await writeFile(page, 'export default () => <p>configured page</p>;');
+    await writeFile(join(project, 'site/pages/home.tsx'), 'export default () => <p>configured page</p>;');
     await writeFile(route, 'export function GET() { return { first: true }; }');
     await writeFile(join(project, apiDir, '_private.ts'), 'export const internal = 42;');
     customServer = await createServer({
@@ -345,26 +351,61 @@ it.each(['services', 'api'])('watches routes and protects source in api.dir=%s',
       plugins: [vuraPlugin({
         pages: { dir: 'site/pages', defaultMode: 'client' },
         api: { dir: apiDir, defaultKind: 'hot' },
-      })],
+      }), ...plugins],
     });
     await customServer.listen();
     const url = `http://127.0.0.1:${(customServer.httpServer!.address() as { port: number }).port}`;
-    const html = await (await fetch(url + '/home')).text();
-    expect(html).toContain('Loading...');
     expect(await (await fetch(url + '/api/count')).json()).toEqual({ first: true });
-    expect((await fetch(`${url}/${apiDir}/_private.ts?raw`)).status).toBe(403);
     // Wait for Vite's chokidar watcher to finish attaching inotify to the newly
     // created temp API directory before mutating the file.
     await expect.poll(
       () => customServer?.watcher.getWatched()[dirname(route)]?.includes('count.ts') ?? false,
       { timeout: 5000, interval: 25 },
     ).toBe(true);
-    await writeFile(route, 'export function GET() { return { refreshed: true }; }');
-    await expect.poll(async () => (await fetch(url + '/api/count')).json(), {
-      timeout: 5000, interval: 50,
-    }).toEqual({ refreshed: true });
+    await body({ server: customServer, url, route });
   } finally {
     await customServer?.close();
     await rm(project, { recursive: true, force: true });
   }
+}
+
+async function expectRefreshed(url: string) {
+  await expect.poll(async () => (await fetch(url + '/api/count')).json(), {
+    timeout: 5000, interval: 50,
+  }).toEqual({ refreshed: true });
+}
+
+it.each(['services', 'api'])('watches routes and protects source in api.dir=%s', async (apiDir) => {
+  await withCustomRouting(apiDir, [], async ({ url, route }) => {
+    const html = await (await fetch(url + '/home')).text();
+    expect(html).toContain('Loading...');
+    expect((await fetch(`${url}/${apiDir}/_private.ts?raw`)).status).toBe(403);
+    await writeFile(route, REFRESHED_ROUTE);
+    await expectRefreshed(url);
+  });
+});
+
+// The watcher sends one change event per write. Vite invalidates its SSR
+// module graph only once every plugin's watchChange hook has settled, so a
+// slow hook left the rebuilt app on the old module.
+it('reloads an edited route when another plugin has a slow watchChange hook', async () => {
+  const slow: Plugin = {
+    name: 'slow-watch-change',
+    async watchChange() { await new Promise(done => setTimeout(done, 300)); },
+  };
+  await withCustomRouting('api', [slow], async ({ url, route }) => {
+    await writeFile(route, REFRESHED_ROUTE);
+    await expectRefreshed(url);
+  });
+});
+
+// A writer that truncates first reports the change while the file is empty,
+// and the watcher drops the event for the write that follows within 50 ms.
+it('reloads a route written empty first, then with its code', async () => {
+  await withCustomRouting('api', [], async ({ url, route }) => {
+    await writeFile(route, '');
+    await new Promise(done => setTimeout(done, 20));
+    await writeFile(route, REFRESHED_ROUTE);
+    await expectRefreshed(url);
+  });
 });

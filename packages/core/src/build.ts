@@ -26,7 +26,7 @@
 import type { PluginBuild } from 'esbuild';
 import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, dirname, extname, relative, sep } from 'node:path';
+import { join, dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMissingDir, type RouteManifest, type ApiRoute, type PageRoute } from './manifest.js';
 import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, type VuraConfig, type AdapterBuildContext } from './config.js';
@@ -41,6 +41,7 @@ import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 import { hashKey, type BuildCache } from './build-cache.js';
 import { emitPlatformFunctions } from './function-build.js';
+import { NODE_REQUIRE_BANNER, UNAVAILABLE, WORKER_CONDITIONS, WORKER_MAIN_FIELDS, nodeBuiltinsPlugin, workerNodeBuiltinsPlugin } from './node-builtins.js';
 import type { FunctionArtifact } from '@celsian/vura-contract';
 
 
@@ -358,8 +359,11 @@ async function bundleServerEntry(
     // caller need not be sitting in it (the platform build service calls this
     // programmatically), so anchor explicitly.
     absWorkingDir: projectRoot,
-    external: NODE_EXTERNAL_BUILTINS,
-    plugins: [vuraCoreSelfResolvePlugin()],
+    external: NODE_EXTERNALS,
+    // No NODE_REQUIRE_BANNER: the project's code arrives already bundled from
+    // dist/server, each module with its own, and a second copy here declared
+    // the same names twice.
+    plugins: [vuraCoreSelfResolvePlugin(), nodeBuiltinsPlugin()],
     nodePaths: [
       join(projectRoot, 'node_modules'),
       join(process.cwd(), 'node_modules'),
@@ -701,6 +705,8 @@ export async function build(
   const workerFunctions = config.build?.workerFunctions !== false;
   const apiMiddleware = workerFunctions && Boolean(manifest.middleware);
   const apiFunctions: Array<{ name: string; pattern: string }> = [];
+  // Each API route's and task's directory under dist/functions.
+  const units = new Map<ApiRoute, string>();
 
   for (const route of serverlessRoutes) {
     const funcName = route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
@@ -708,6 +714,7 @@ export async function build(
 
     const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile, config.security, apiMiddleware);
     apiFunctions.push({ name: funcName, pattern: route.urlPattern });
+    units.set(route, funcName);
     const entryPath = join(funcDir, 'index.js');
     routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
     fnCacheOutputs.push(`${funcName}/route.js`);
@@ -729,6 +736,7 @@ export async function build(
   for (const route of taskRoutes) {
     const funcName = 'task_' + route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
     const funcDir = join(functionsDir, funcName);
+    units.set(route, funcName);
 
     routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
     fnCacheOutputs.push(`${funcName}/route.js`, `${funcName}/index.js`);
@@ -764,7 +772,8 @@ export async function build(
   const fnKey = cache
     ? hashKey([
         cache.envKey,
-        'functions',
+        // 2: the stage records the built-ins workerd lacks, by output.
+        'functions:2',
         globalHooksFile ?? '',
         apiMiddleware ? 'middleware' : '',
         ...serverlessRoutes.map(r => `${r.filePath}->${r.urlPattern}`),
@@ -773,23 +782,29 @@ export async function build(
       ])
     : '';
   const fnHit = cache && fnCacheOutputs.length > 0
-    ? await cache.tryRestoreStage('functions', fnKey, functionsDir, outDir)
+    ? await cache.tryRestoreStage<{ unavailable: Record<string, UnavailableBuiltin[]> }>('functions', fnKey, functionsDir, outDir)
     : null;
+  // Built-ins workerd lacks, by output under dist/functions. Cached with the
+  // stage, so a cached build places and warns the same as a fresh one.
+  let unavailable: Record<string, UnavailableBuiltin[]> = fnHit?.meta?.unavailable ?? {};
+  let fnSave: Promise<void> | undefined;
 
   if (!fnHit) {
     const fnInputs = new Set<string>();
+    const found = new Map<string, UnavailableBuiltin[]>();
     if (globalHooksFile && serverlessRoutes.length > 0) {
       const bundledHooksPath = join(functionsDir, '_global-hooks.js');
-      for (const inp of await bundleRouteModules([{ filePath: globalHooksFile, outfile: bundledHooksPath }], projectRoot, 'neutral', false, Boolean(cache))) {
+      for (const inp of await bundleRouteModules([{ filePath: globalHooksFile, outfile: bundledHooksPath }], projectRoot, 'neutral', false, Boolean(cache), found)) {
         fnInputs.add(inp);
       }
       const globalHooksBundle = await readFile(bundledHooksPath);
       await rm(bundledHooksPath, { force: true });
       await runWrites(hookWriteTargets.map(target => () => writeFile(target, globalHooksBundle)));
     }
-    for (const inp of await bundleRouteModules(routeJobs, projectRoot, 'neutral', false, Boolean(cache))) {
+    for (const inp of await bundleRouteModules(routeJobs, projectRoot, 'neutral', false, Boolean(cache), found)) {
       fnInputs.add(inp);
     }
+    unavailable = Object.fromEntries([...found].map(([outfile, uses]) => [relative(functionsDir, outfile).split(sep).join('/'), uses]));
     // route.js must exist before the task entries are bundled (each thin source
     // imports its sibling).
     const fnPrefix = relative(projectRoot, functionsDir).split(sep).join('/') + '/';
@@ -798,8 +813,24 @@ export async function build(
       if (!norm.startsWith(fnPrefix) && !inp.startsWith(functionsDir + sep)) fnInputs.add(inp);
     }
     if (cache && fnCacheOutputs.length > 0) {
-      void cache.saveStage('functions', fnKey, fnInputs, functionsDir, outDir, [...new Set(fnCacheOutputs)]);
+      fnSave = cache.saveStage('functions', fnKey, fnInputs, functionsDir, outDir, [...new Set(fnCacheOutputs)], { unavailable });
     }
+  }
+
+  // What needs a built-in workerd lacks runs on dedicated compute, and its
+  // function directory is left out (pruned below), when dist/functions is
+  // what deploys.
+  const offWorkers = placeOffWorkers(manifest, unavailable, globalHooksFile, units, config.adapter?.name ?? null);
+  if (offWorkers.skipped.size > 0) {
+    manifest = offWorkers.manifest;
+    const skippedDirs = [...offWorkers.skipped].map(dir => join(functionsDir, dir) + sep);
+    for (const file of functionsWritten) {
+      if (skippedDirs.some(dir => file.startsWith(dir))) functionsWritten.delete(file);
+    }
+    const kept = <T extends { route: ApiRoute }>(list: T[]) => list.filter(item => !offWorkers.skipped.has(units.get(item.route)!));
+    functions.splice(0, functions.length, ...kept(functions));
+    taskEntries.splice(0, taskEntries.length, ...kept(taskEntries));
+    apiFunctions.splice(0, apiFunctions.length, ...apiFunctions.filter(fn => !offWorkers.skipped.has(fn.name)));
   }
 
   // 3b. Pages, actions and middleware as Worker functions, beside the API
@@ -829,6 +860,9 @@ export async function build(
   // would have produced. See pruneStaleOutputs for why it sweeps rather than
   // wipes first.
   await pruneStaleOutputs(serverDir, serverWritten);
+  // The functions stage copies every output into the cache in the
+  // background, skipped ones too: let it finish before they are pruned.
+  if (offWorkers.skipped.size > 0) await fnSave;
   await pruneStaleOutputs(functionsDir, functionsWritten);
 
   // 5. Run adapter if configured
@@ -849,15 +883,125 @@ export async function build(
 }
 
 
-// Node built-ins that must be kept external in all server-side bundles.
-// 'node:*' covers the prefixed form; bare names cover older import styles.
-const NODE_EXTERNAL_BUILTINS = [
-  'ws',
-  'node:*',
-  'http', 'https', 'fs', 'fs/promises', 'path', 'os', 'url', 'crypto',
-  'stream', 'events', 'buffer', 'util', 'assert', 'zlib', 'net', 'tls',
-  'child_process', 'worker_threads', 'perf_hooks', 'v8', 'vm',
-];
+// What a Node bundle (platform 'node') keeps external besides the built-ins
+// esbuild keeps external itself: every `node:` specifier, and `ws`, whose
+// optional native add-ons must not be bundled. nodeBuiltinsPlugin adds the two
+// built-ins esbuild's list lacks, by exact name. A Worker bundle keeps none of
+// these: workerNodeBuiltinsPlugin decides each built-in by exact name, and `ws`
+// bundles like any package, as it does in the pages function. As an external
+// there it failed the Worker with "Module not found: file:///bundle/ws".
+const NODE_EXTERNALS = ['ws', 'node:*'];
+
+/** A built-in workerd lacks, and the file importing it, relative to the project root. */
+interface UnavailableBuiltin {
+  specifier: string;
+  importer: string;
+}
+
+/**
+ * The built-ins plugin for the Worker bundles under `dist/functions/`, and a
+ * metafile reader that records, in `found`, each output holding a built-in
+ * workerd lacks. Such a built-in throws when the function starts rather than
+ * failing the build. build() then places the route on dedicated compute and
+ * leaves its function out (placeOffWorkers), so the throw is only a backstop.
+ */
+function workerBuiltins(projectRoot: string, found?: Map<string, UnavailableBuiltin[]>) {
+  const imports = new Map<string, UnavailableBuiltin>();
+  const plugin = workerNodeBuiltinsPlugin({
+    onUnavailable: (specifier, importer) => {
+      const use = { specifier, importer: relative(projectRoot, importer).split(sep).join('/') };
+      imports.set(`${use.specifier} ${use.importer}`, use);
+    },
+  });
+  const onOutput = (outfile: string, inputs: string[]) => {
+    const held = new Set(inputs.filter(input => input.startsWith(`${UNAVAILABLE}:`)).map(input => input.slice(UNAVAILABLE.length + 1)));
+    if (!found || held.size === 0) return;
+    const inOutput = new Set(inputs);
+    const uses = [...imports.values()].filter(use => held.has(use.specifier) && inOutput.has(use.importer));
+    found.set(outfile, uses.length > 0 ? uses : [...held].map(specifier => ({ specifier, importer: '' })));
+  };
+  return { plugin, onOutput };
+}
+
+const describeUses = (uses: UnavailableBuiltin[]) => [...new Set(uses.map(use => use.specifier))].sort()
+  .map(specifier => {
+    const importers = [...new Set(uses.filter(use => use.specifier === specifier && use.importer).map(use => use.importer))].sort();
+    return importers.length > 0 ? `${specifier} (${importers.join(', ')})` : specifier;
+  }).join(', ');
+
+/**
+ * Places on dedicated compute each API route and task whose Worker function
+ * needs a built-in workerd lacks (`unavailable`, by output under
+ * `dist/functions/`), rather than ship a function that throws when it starts:
+ * Cloudflare runs a Worker's top level at upload and rejects one that throws.
+ * An API route becomes `kind: 'hot'`, a task keeps `kind: 'task'`, and both
+ * get `compute.class: 'dedicated'`, as if the source had asked for it. A
+ * hooks file that needs one moves every serverless API route, since the
+ * hooks run before each. The Node server serves them all, as before.
+ *
+ * Only when `dist/functions` is what deploys: no adapter, or the Vura
+ * adapter. Another adapter builds its own output from the manifest (Lambda
+ * bundles each route from source for Node, and skips a hot route), so there
+ * the manifest stays as it is and the warning says the functions throw.
+ *
+ * Returns the manifest and the function directories to leave out, and prints
+ * one warning. Never fails the build.
+ */
+function placeOffWorkers(
+  manifest: RouteManifest,
+  unavailable: Record<string, UnavailableBuiltin[]>,
+  globalHooksFile: string | null,
+  units: ReadonlyMap<ApiRoute, string>,
+  /** The configured adapter's name, or null. */
+  adapter: string | null,
+): { manifest: RouteManifest; skipped: Set<string> } {
+  const hooksUses = unavailable['_global-hooks.js'] ?? [];
+  const moved = new Map<ApiRoute, UnavailableBuiltin[]>();
+  for (const [route, dir] of units) {
+    const uses = unavailable[`${dir}/route.js`] ?? [];
+    if (uses.length > 0 || (hooksUses.length > 0 && route.kind === 'serverless')) moved.set(route, uses);
+  }
+  if (moved.size === 0) return { manifest, skipped: new Set() };
+  const place = adapter === null || adapter === 'vura';
+
+  const notes: string[] = [];
+  if (hooksUses.length > 0) {
+    const api = [...moved.keys()].filter(route => route.kind === 'serverless').map(route => route.urlPattern);
+    notes.push(`The hooks file ${globalHooksFile} needs ${describeUses(hooksUses)}, which workerd does not provide under nodejs_compat. ` +
+      `The hooks run before every API route, so ${place
+        ? 'every API route runs on dedicated compute instead of as a Worker function'
+        : 'every API function in dist/functions throws when it starts'}: ${api.join(', ')}.`);
+  }
+  const own = [...moved].filter(([route, uses]) => uses.length > 0 && (hooksUses.length === 0 || route.kind === 'task'))
+    .sort(([a], [b]) => a.urlPattern.localeCompare(b.urlPattern));
+  if (own.length > 0) {
+    const one = own.length === 1;
+    notes.push(`${one ? 'This needs' : 'These need'} a Node built-in workerd does not provide under nodejs_compat, so ${place
+      ? `${one ? 'it runs' : 'they run'} on dedicated compute instead of as ${one ? 'a Worker function' : 'Worker functions'}`
+      : `${one ? 'its Worker function' : 'their Worker functions'} in dist/functions ${one ? 'throws when it starts' : 'throw when they start'}`}: ` +
+      own.map(([route, uses]) => `${route.kind === 'task' ? 'task ' : ''}${route.urlPattern} needs ${describeUses(uses)}`).join('; ') + '.');
+  }
+  const them = moved.size === 1 ? 'it' : 'them';
+  const served = place
+    ? `The Node server serves ${them}.`
+    : `The ${adapter?.replace(/^adapter-/, '')} adapter gets ${them} as before, and the Node server serves ${them}.`;
+  console.warn(`[vura] ${notes.join(' ')} ${served}`);
+  if (!place) return { manifest, skipped: new Set() };
+
+  // What the compiler writes for `compute: { class: 'dedicated' }`. A
+  // Function's memory and CPU are not a dedicated size, so they go.
+  const api = manifest.api.map(route => moved.has(route)
+    ? { ...route, ...(route.kind === 'task' ? {} : { kind: 'hot' as const }), config: { ...route.config, compute: { class: 'dedicated' } } }
+    : route);
+  const declared = (manifest as { requiredFeatures?: unknown }).requiredFeatures;
+  const features = Array.isArray(declared) && !declared.includes('dedicated-compute')
+    ? { requiredFeatures: [...declared, 'dedicated-compute'] }
+    : {};
+  return {
+    manifest: readNodeManifest({ ...manifest, api, ...features }),
+    skipped: new Set([...moved.keys()].map(route => units.get(route)!)),
+  };
+}
 
 interface RouteModuleJob {
   /** Source path relative to the project root. */
@@ -892,6 +1036,8 @@ async function buildEntries(
   entries: Array<{ in: string; outfile: string }>,
   options: Record<string, unknown>,
   collectInputs = false,
+  /** Called with each output's absolute path and the inputs bundled into it. */
+  onOutput?: (outfile: string, inputs: string[]) => void,
 ): Promise<string[]> {
   if (entries.length === 0) return [];
   // A later entry for the same output path replaced the earlier one when each
@@ -915,12 +1061,17 @@ async function buildEntries(
     const outdir = commonDir(group.map(e => e.outfile));
     const res = await esbuild({
       ...options,
-      metafile: collectInputs,
+      metafile: collectInputs || onOutput !== undefined,
       entryPoints: group.map(e => ({ in: e.in, out: relative(outdir, e.outfile).slice(0, -ext.length) })),
       outdir,
       outExtension: { '.js': ext },
     });
     if (collectInputs && res.metafile) inputs.push(...Object.keys(res.metafile.inputs));
+    if (onOutput && res.metafile) {
+      for (const [out, meta] of Object.entries(res.metafile.outputs)) {
+        onOutput(resolve(options.absWorkingDir as string, out), Object.keys(meta.inputs));
+      }
+    }
   }
   return inputs;
 }
@@ -932,6 +1083,8 @@ async function bundleRouteModules(
   /** When true, what-framework is kept external (caller bundles it). Default: false. */
   keepWhatFwExternal = false,
   collectInputs = false,
+  /** Worker bundles: filled with each output that holds a built-in workerd lacks. */
+  unavailable?: Map<string, UnavailableBuiltin[]>,
 ): Promise<string[]> {
   const entries = jobs.map(job => {
     const absPath = join(projectRoot, job.filePath);
@@ -940,9 +1093,8 @@ async function bundleRouteModules(
     }
     return { in: absPath, outfile: job.outfile };
   });
-  const externalList = keepWhatFwExternal
-    ? ['what-framework', 'what-framework/*', ...NODE_EXTERNAL_BUILTINS]
-    : [...NODE_EXTERNAL_BUILTINS];
+  const worker = platform === 'neutral' ? workerBuiltins(projectRoot, unavailable) : null;
+  const externalList = worker ? [] : [...(keepWhatFwExternal ? ['what-framework', 'what-framework/*'] : []), ...NODE_EXTERNALS];
   return buildEntries(entries, {
     bundle: true,
     format: 'esm',
@@ -952,24 +1104,28 @@ async function bundleRouteModules(
     jsxImportSource: '@celsian/vura-core',
     absWorkingDir: projectRoot,
     nodePaths: [join(projectRoot, 'node_modules'), join(process.cwd(), 'node_modules')],
-    plugins: [vuraCoreSelfResolvePlugin()],
+    plugins: [vuraCoreSelfResolvePlugin(), worker ? worker.plugin : nodeBuiltinsPlugin()],
     external: externalList,
-    ...(platform === 'neutral' ? { banner: { js: 'const process = globalThis.process || { env: {} };' } } : {}),
-  }, collectInputs);
+    // A Worker has `process` under nodejs_compat, and a `process` shim here
+    // collided with a dependency's `import process from 'node:process'`.
+    ...(worker ? { conditions: [...WORKER_CONDITIONS], mainFields: [...WORKER_MAIN_FIELDS] } : { banner: { js: NODE_REQUIRE_BANNER } }),
+  }, collectInputs, worker?.onOutput);
 }
 
 /**
  * Bundle generated task-entry thin sources into self-contained Workers
- * modules. Neutral platform (no Node builtins at runtime), `./route.js` inlined
- * from the already-bundled sibling, core runtime inlined via the self-resolve
- * shim, and the same `process` shim banner as other neutral bundles (core's
- * enqueue/steps read process.env for platform detection).
+ * modules. Neutral platform, `./route.js` inlined from the already-bundled
+ * sibling, core runtime inlined via the self-resolve shim, and the built-ins
+ * and `process` workerd provides under nodejs_compat (core's enqueue/steps
+ * read process.env for platform detection), as in the route bundles.
  */
 async function bundleTaskEntries(
   jobs: Array<{ sourcePath: string; outfile: string }>,
   projectRoot: string,
   collectInputs = false,
 ): Promise<string[]> {
+  // Each route.js is already bundled, so build() reads what workerd lacks there.
+  const worker = workerBuiltins(projectRoot);
   return buildEntries(jobs.map(job => ({ in: job.sourcePath, outfile: job.outfile })), {
     bundle: true,
     format: 'esm',
@@ -977,9 +1133,9 @@ async function bundleTaskEntries(
     platform: 'neutral',
     absWorkingDir: projectRoot,
     nodePaths: [join(projectRoot, 'node_modules'), join(process.cwd(), 'node_modules')],
-    plugins: [vuraCoreSelfResolvePlugin()],
-    external: [...NODE_EXTERNAL_BUILTINS],
-    banner: { js: 'const process = globalThis.process || { env: {} };' },
+    plugins: [vuraCoreSelfResolvePlugin(), worker.plugin],
+    conditions: [...WORKER_CONDITIONS],
+    mainFields: [...WORKER_MAIN_FIELDS],
   }, collectInputs);
 }
 

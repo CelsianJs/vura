@@ -19,10 +19,10 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
 import { join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { buildCommand } from '../src/commands/build.js';
-import { WORKER_NODE_BUILTINS } from '../../core/src/function-build.js';
+import { WORKER_NODE_BUILTINS } from '../../core/src/node-builtins.js';
 import {
   middlewareMayRun, parseManifest, resolveMiddlewarePlacement, resolvePagePlacement, type RouteManifest,
 } from '../../contract/src/index.js';
@@ -38,8 +38,8 @@ const miniflare = requireFromWrangler('miniflare') as typeof import('miniflare')
 };
 const { Miniflare } = miniflare;
 
-/** The platform uploads with nodejs_compat. The date is pinned so the test does not drift with the calendar. */
-const WORKER = { compatibilityDate: '2026-11-01', compatibilityFlags: ['nodejs_compat'] };
+/** The Vura Platform uploads with nodejs_compat and this compatibility date (WFP_COMPATIBILITY_DATE), pinned so the test does not drift with the calendar. */
+const WORKER = { compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'] };
 
 const FILES: Record<string, string> = {
   'src/pages/_layout.tsx': `export default function Layout({ children }) {
@@ -111,7 +111,7 @@ const roots = new Set<string>();
  * its root, its dist and each warning printed. `packages` are linked in from
  * the CLI's own node_modules, what-framework always among them.
  */
-async function buildApp(files: Record<string, string>, packages: string[] = []): Promise<{ root: string; dist: string; warnings: string[] }> {
+async function buildApp(files: Record<string, string>, packages: string[] = []): Promise<{ root: string; dist: string; warnings: string[]; logs: string[] }> {
   const root = mkdtempSync(join(tmpdir(), 'vura-serverless-functions-'));
   roots.add(root);
   mkdirSync(join(root, 'node_modules'));
@@ -126,13 +126,14 @@ async function buildApp(files: Record<string, string>, packages: string[] = []):
   return { root, ...await buildIn(root) };
 }
 
-/** Run `vura build` in `root`, returning its dist and each warning printed. */
-async function buildIn(root: string): Promise<{ dist: string; warnings: string[] }> {
+/** Run `vura build` in `root`, returning its dist and each warning and line printed. */
+async function buildIn(root: string): Promise<{ dist: string; warnings: string[]; logs: string[] }> {
   const cwd = process.cwd();
   const { log, warn } = console;
   const warnings: string[] = [];
+  const logs: string[] = [];
   process.chdir(root);
-  console.log = () => {};
+  console.log = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
   console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); };
   try {
     await buildCommand([]);
@@ -141,7 +142,7 @@ async function buildIn(root: string): Promise<{ dist: string; warnings: string[]
     console.warn = warn;
     process.chdir(cwd);
   }
-  return { dist: join(root, 'dist'), warnings };
+  return { dist: join(root, 'dist'), warnings, logs };
 }
 
 let dist = '';
@@ -806,4 +807,289 @@ export default function Admin() { return <p>ADMIN:{config.matcher.join(',')}</p>
       expect((await mf.dispatchFetch('https://app.example/api/public')).status).toBe(200);
     }, app.dist);
   }, 60_000);
+});
+
+describe('vura build: Node built-ins and Workers builds a dependency needs', () => {
+  // pg 8.x in miniature. Its CommonJS requires bare built-ins (`dns`,
+  // `events`) and a `node:` one, extends a built-in class as it loads, and
+  // takes its socket from a package shaped like pg-cloudflare, which has a
+  // real build only under the `workerd` condition and imports
+  // `cloudflare:sockets` when it connects.
+  const PG_LIKE: Record<string, string> = {
+    'node_modules/pg-like/package.json': JSON.stringify({ name: 'pg-like', main: 'index.js' }),
+    'node_modules/pg-like/index.js': [
+      "const dns = require('dns');",
+      "const EventEmitter = require('events');",
+      "const { promisify } = require('node:util');",
+      "const { CloudflareSocket } = require('socket-like');",
+      'class Client extends EventEmitter {}',
+      'module.exports = {',
+      '  lookup: typeof dns.lookup, promisify: typeof promisify, emitter: new Client() instanceof EventEmitter, socket: typeof CloudflareSocket,',
+      "  sockets: () => (CloudflareSocket ? new CloudflareSocket().sockets() : Promise.resolve('none')),",
+      '};',
+      '',
+    ].join('\n'),
+    'node_modules/socket-like/package.json': JSON.stringify({
+      name: 'socket-like',
+      exports: { '.': { workerd: { import: './esm/index.mjs', require: './dist/index.js' }, default: './dist/empty.js' } },
+    }),
+    'node_modules/socket-like/dist/index.js': [
+      "const { EventEmitter } = require('events');",
+      "class CloudflareSocket extends EventEmitter { async sockets() { const mod = await import('cloudflare:sockets'); return typeof mod.connect; } }",
+      'exports.CloudflareSocket = CloudflareSocket;',
+      '',
+    ].join('\n'),
+    'node_modules/socket-like/dist/empty.js': 'exports.default = {};\n',
+    'node_modules/socket-like/esm/index.mjs': "import cf from '../dist/index.js';\nexport const CloudflareSocket = cf.CloudflareSocket;\n",
+    // An ES module importing a bare built-in, and `process` both ways.
+    'node_modules/esm-like/package.json': JSON.stringify({ name: 'esm-like', type: 'module', main: 'index.js' }),
+    'node_modules/esm-like/index.js': [
+      "import { lookup } from 'dns';",
+      "import process from 'node:process';",
+      "import bareProcess from 'process';",
+      'export const esmLookup = typeof lookup;',
+      "export const sameProcess = process === bareProcess && typeof process.env === 'object';",
+      '',
+    ].join('\n'),
+  };
+  const USE = `import pg from 'pg-like';
+import { esmLookup, sameProcess } from 'esm-like';
+export async function readAll() { const { sockets, ...rest } = pg; return { ...rest, esmLookup, sameProcess, sockets: await sockets() }; }
+`;
+  const IN_WORKERD = { lookup: 'function', promisify: 'function', emitter: true, socket: 'function', esmLookup: 'function', sameProcess: true, sockets: 'function' };
+  // Node takes pg-cloudflare's stub, as pg expects outside workerd.
+  const IN_NODE = { ...IN_WORKERD, socket: 'undefined', sockets: 'none' };
+
+  it('bundles them for an API function and a server page, which run in workerd and on the Node server', async () => {
+    const app = await buildApp({
+      ...PG_LIKE,
+      'src/lib/use.ts': USE,
+      'src/api/db.ts': "import { readAll } from '../lib/use';\nexport async function GET() { return readAll(); }\n",
+      'src/pages/db.tsx': `import { useLoaderData } from '@celsian/vura-core';
+import { readAll } from '../lib/use';
+export const page = { mode: 'server' };
+export async function loader() { return readAll(); }
+export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}</main>; }
+`,
+    });
+    expect(app.warnings).toEqual([]);
+    expect(readManifest(app.dist).functions?.map(fn => fn.name)).toEqual(['vura_pages']);
+    const pageText = (html: string) => html.replaceAll('&quot;', '"');
+    await withFunction('api_db', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/db');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(IN_WORKERD);
+    }, app.dist);
+    await withFunction('vura_pages', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/db');
+      expect(res.status).toBe(200);
+      expect(pageText(await res.text())).toContain(`DB:${JSON.stringify(IN_WORKERD)}`);
+    }, app.dist);
+    const [api, page] = await nodeFetch(app.dist, ['/api/db', '/db']);
+    expect(api).toEqual({ status: 200, body: JSON.stringify(IN_NODE) });
+    expect(page!.status).toBe(200);
+    expect(pageText(page!.body)).toContain(`DB:${JSON.stringify(IN_NODE)}`);
+  }, 90_000);
+
+  it('gives a require() of every built-in workerd provides what Node would', async () => {
+    const app = await buildApp({
+      'node_modules/requires-all/package.json': JSON.stringify({ name: 'requires-all', main: 'index.js' }),
+      'node_modules/requires-all/index.js': `module.exports = {\n${WORKER_NODE_BUILTINS.map(name => `  ${JSON.stringify(name)}: typeof require(${JSON.stringify(name)}),`).join('\n')}\n};\n`,
+      'src/api/all.ts': "import all from 'requires-all';\nexport async function GET() { return all; }\n",
+    });
+    expect(app.warnings).toEqual([]);
+    await withFunction('api_all', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/all');
+      expect(res.status).toBe(200);
+      const types = await res.json() as Record<string, string>;
+      expect(Object.keys(types)).toEqual([...WORKER_NODE_BUILTINS]);
+      // Node's require() gives an object or, for events, a class. Never undefined.
+      for (const name of WORKER_NODE_BUILTINS) expect([name, types[name]]).toEqual([name, expect.stringMatching(/^(object|function)$/)]);
+      expect(types.events).toBe('function');
+    }, app.dist);
+  }, 90_000);
+
+  it('bundles the npm packages imported as punycode/, string_decoder/ and process/, for Workers and the Node server', async () => {
+    const app = await buildApp({
+      // tr46 4+ does require('punycode/'), readable-stream 2 and 3
+      // require('string_decoder/'), readable-stream 4 require('process/'):
+      // the npm package, never the built-in of the same name.
+      'node_modules/punycode/package.json': JSON.stringify({ name: 'punycode', main: 'punycode.js' }),
+      'node_modules/punycode/punycode.js': "module.exports = { from: 'npm punycode' };\n",
+      'node_modules/string_decoder/package.json': JSON.stringify({ name: 'string_decoder', main: 'lib/string_decoder.js' }),
+      'node_modules/string_decoder/lib/string_decoder.js': "exports.from = 'npm string_decoder';\n",
+      'node_modules/process/package.json': JSON.stringify({ name: 'process', main: 'browser.js' }),
+      'node_modules/process/browser.js': "module.exports = { from: 'npm process' };\n",
+      'node_modules/tr46-like/package.json': JSON.stringify({ name: 'tr46-like', main: 'index.js' }),
+      'node_modules/tr46-like/index.js': [
+        "const punycode = require('punycode/');",
+        "const { from: decoder } = require('string_decoder/');",
+        "const shim = require('process/');",
+        "module.exports = { punycode: punycode.from, decoder, process: shim.from, builtin: typeof require('punycode').toASCII };",
+        '',
+      ].join('\n'),
+      'src/api/idna.ts': "import idna from 'tr46-like';\nexport async function GET() { return idna; }\n",
+    });
+    expect(app.warnings).toEqual([]);
+    const expected = { punycode: 'npm punycode', decoder: 'npm string_decoder', process: 'npm process', builtin: 'function' };
+    await withFunction('api_idna', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/idna');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(expected);
+    }, app.dist);
+    // dist alone: the Node server must not need these packages at run time.
+    for (const name of ['punycode', 'string_decoder', 'process', 'tr46-like']) rmSync(join(app.root, 'node_modules', name), { recursive: true });
+    const [api] = await nodeFetch(app.dist, ['/api/idna']);
+    expect(api).toEqual({ status: 200, body: JSON.stringify(expected) });
+  }, 90_000);
+
+  it('gives a require() of a package with a CommonJS main and an ES module the CommonJS build, as Node does', async () => {
+    const app = await buildApp({
+      // node-fetch 2's shape: no `exports`, a CommonJS `main` and an ES
+      // `module`, required from a CommonJS dependency.
+      'node_modules/dualpkg/package.json': JSON.stringify({ name: 'dualpkg', main: 'index.js', module: 'esm/index.mjs' }),
+      'node_modules/dualpkg/index.js': "module.exports = function greet() { return 'cjs'; };\n",
+      'node_modules/dualpkg/esm/index.mjs': "export default function greet() { return 'esm'; }\n",
+      'node_modules/caller/package.json': JSON.stringify({ name: 'caller', main: 'index.js' }),
+      'node_modules/caller/index.js': "const greet = require('dualpkg');\nmodule.exports = () => greet();\n",
+      'src/api/dual.ts': "import call from 'caller';\nexport async function GET() { return { greeting: call() }; }\n",
+      'src/pages/dual.tsx': `import { useLoaderData } from '@celsian/vura-core';
+import call from 'caller';
+export const page = { mode: 'server' };
+export async function loader() { return { greeting: call() }; }
+export default function Dual() { return <main>GREETING:{useLoaderData().greeting}</main>; }
+`,
+    });
+    expect(app.warnings).toEqual([]);
+    await withFunction('api_dual', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/dual');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ greeting: 'cjs' });
+    }, app.dist);
+    await withFunction('vura_pages', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/dual');
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('GREETING:cjs');
+    }, app.dist);
+    const [api] = await nodeFetch(app.dist, ['/api/dual']);
+    expect(api).toEqual({ status: 200, body: JSON.stringify({ greeting: 'cjs' }) });
+  }, 90_000);
+
+  it('bundles ws into an API function, as it does into the pages function', async () => {
+    const app = await buildApp({
+      'src/api/socket.ts': "import WebSocket from 'ws';\nexport async function GET() { return { ws: typeof WebSocket, open: WebSocket.OPEN }; }\n",
+    }, ['ws']);
+    await withFunction('api_socket', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/socket');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ws: 'function', open: 1 });
+    }, app.dist);
+  }, 90_000);
+
+  it('places on dedicated compute an API route or task needing a built-in workerd lacks, and warns again from the cache', async () => {
+    const app = await buildApp({
+      'node_modules/agent-like/package.json': JSON.stringify({ name: 'agent-like', main: 'index.js' }),
+      'node_modules/agent-like/index.js': "module.exports = typeof require('_http_agent');\n",
+      // node:sqlite would do too, but Node 20 lacks it and the Node server must start here.
+      'src/api/http.ts': "import { Agent } from 'node:_http_agent';\nexport async function GET() { return { agent: typeof Agent }; }\n",
+      'src/api/agent.ts': "import agent from 'agent-like';\nexport const route = { kind: 'task' };\nexport async function POST() { return { agent }; }\n",
+      'src/api/fine.ts': 'export async function GET() { return { fine: true }; }\n',
+    });
+    // The summary counts the built manifest, as the route table does.
+    expect(app.logs).toContain('  Found 3 API routes');
+    expect(app.logs).toContain('  API routes: 1 serverless, 1 hot, 1 task');
+    const warning = '[vura] These need a Node built-in workerd does not provide under nodejs_compat, so they run on dedicated compute instead of as Worker functions: ' +
+      'task /api/agent needs node:_http_agent (node_modules/agent-like/index.js); /api/http needs node:_http_agent (src/api/http.ts). The Node server serves them.';
+    expect(app.warnings).toEqual([warning]);
+
+    const check = async () => {
+      const manifest = readManifest(app.dist);
+      const route = (pattern: string) => manifest.api.find(r => r.urlPattern === pattern)!;
+      expect(route('/api/http')).toMatchObject({ kind: 'hot', config: { compute: { class: 'dedicated' } } });
+      expect(route('/api/http').config.compute).toEqual({ class: 'dedicated' });
+      expect(route('/api/agent')).toMatchObject({ kind: 'task', config: { compute: { class: 'dedicated' } } });
+      expect(route('/api/fine')).toMatchObject({ kind: 'serverless', config: { compute: { class: 'function' } } });
+      // No function that would throw at upload is left for a host to find.
+      expect(existsSync(join(app.dist, 'functions', 'api_http'))).toBe(false);
+      expect(existsSync(join(app.dist, 'functions', 'task_api_agent'))).toBe(false);
+      expect(existsSync(join(app.dist, 'functions', 'api_fine', 'index.js'))).toBe(true);
+      // The hot deploy templates come with the hot route.
+      expect(existsSync(join(app.dist, 'Dockerfile'))).toBe(true);
+    };
+    await check();
+    await withFunction('api_fine', async (mf) => {
+      expect(await (await mf.dispatchFetch('https://app.example/api/fine')).json()).toEqual({ fine: true });
+    }, app.dist);
+    const [http] = await nodeFetch(app.dist, ['/api/http']);
+    expect(http).toEqual({ status: 200, body: JSON.stringify({ agent: 'function' }) });
+
+    // A cached build restores the functions stage, and places and warns the same.
+    const cacheDir = join(app.root, '.vura', 'cache', 'build');
+    expect(existsSync(join(cacheDir, 'functions.json'))).toBe(true);
+    // The save finished before the prune: the stage holds the skipped route's
+    // output, and no half-copied stage is left behind.
+    expect(existsSync(join(cacheDir, 'functions', 'api_http', 'route.js'))).toBe(true);
+    expect(readdirSync(cacheDir).filter(name => name.startsWith('.functions.tmp-'))).toEqual([]);
+    expect((await buildIn(app.root)).warnings).toEqual([warning]);
+    await check();
+  }, 90_000);
+
+  it('places every API route on dedicated compute when the hooks file needs a built-in workerd lacks, in one warning naming it', async () => {
+    const app = await buildApp({
+      'src/api/_hooks.ts': "import { Agent } from 'node:_http_agent';\nexport const onRequest = [() => { void Agent; }];\n",
+      'src/api/a.ts': 'export async function GET() { return { a: true }; }\n',
+      'src/api/b.ts': 'export async function GET() { return { b: true }; }\n',
+      'src/api/job.ts': "export const route = { kind: 'task' };\nexport async function POST() { return { job: true }; }\n",
+    });
+    expect(app.warnings).toEqual([
+      '[vura] The hooks file src/api/_hooks.ts needs node:_http_agent (src/api/_hooks.ts), which workerd does not provide under nodejs_compat. ' +
+      'The hooks run before every API route, so every API route runs on dedicated compute instead of as a Worker function: /api/a, /api/b. The Node server serves them.',
+    ]);
+    const manifest = readManifest(app.dist);
+    for (const pattern of ['/api/a', '/api/b']) {
+      expect(manifest.api.find(r => r.urlPattern === pattern)).toMatchObject({ kind: 'hot', config: { compute: { class: 'dedicated' } } });
+      expect(existsSync(join(app.dist, 'functions', pattern.slice(1).replaceAll('/', '_')))).toBe(false);
+    }
+    // Tasks run without the hooks, so the task stays a Worker function.
+    expect(manifest.api.find(r => r.urlPattern === '/api/job')).toMatchObject({ kind: 'task', config: { compute: { class: 'function' } } });
+    expect(existsSync(join(app.dist, 'functions', 'task_api_job', 'index.js'))).toBe(true);
+    const [a] = await nodeFetch(app.dist, ['/api/a']);
+    expect(a).toEqual({ status: 200, body: JSON.stringify({ a: true }) });
+  }, 90_000);
+
+  it('leaves those routes to the Lambda adapter, which bundles each one for Node, with the hooks file too', async () => {
+    const lambdaConfig = `import { lambdaAdapter } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('../../adapter-lambda/dist/index.js', import.meta.url))).href)};
+export default { adapter: lambdaAdapter() };
+`;
+    const lambdaFunctions = (distDir: string) => readdirSync(join(distDir, 'lambda'), { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && existsSync(join(distDir, 'lambda', entry.name, 'index.js')))
+      .map(entry => entry.name).sort();
+
+    const own = await buildApp({
+      'vura.config.js': lambdaConfig,
+      'src/api/http.ts': "import { Agent } from 'node:_http_agent';\nexport async function GET() { return { agent: typeof Agent }; }\n",
+      'src/api/fine.ts': 'export async function GET() { return { fine: true }; }\n',
+    });
+    expect(own.warnings).toEqual([
+      '[vura] This needs a Node built-in workerd does not provide under nodejs_compat, so its Worker function in dist/functions throws when it starts: ' +
+      '/api/http needs node:_http_agent (src/api/http.ts). The lambda adapter gets it as before, and the Node server serves it.',
+    ]);
+    expect(lambdaFunctions(own.dist)).toEqual(['api_fine_get', 'api_http_get']);
+    expect(readManifest(own.dist).api.find(r => r.urlPattern === '/api/http')).toMatchObject({ kind: 'serverless', config: { compute: { class: 'function' } } });
+    expect(existsSync(join(own.dist, 'functions', 'api_http', 'index.js'))).toBe(true);
+
+    const hooks = await buildApp({
+      'vura.config.js': lambdaConfig,
+      'src/api/_hooks.ts': "import { Agent } from 'node:_http_agent';\nexport const onRequest = [() => { void Agent; }];\n",
+      'src/api/a.ts': 'export async function GET() { return { a: true }; }\n',
+      'src/api/b.ts': 'export async function GET() { return { b: true }; }\n',
+    });
+    expect(hooks.warnings).toEqual([
+      '[vura] The hooks file src/api/_hooks.ts needs node:_http_agent (src/api/_hooks.ts), which workerd does not provide under nodejs_compat. ' +
+      'The hooks run before every API route, so every API function in dist/functions throws when it starts: /api/a, /api/b. ' +
+      'The lambda adapter gets them as before, and the Node server serves them.',
+    ]);
+    expect(lambdaFunctions(hooks.dist)).toEqual(['api_a_get', 'api_b_get']);
+    expect(readManifest(hooks.dist).api.every(r => r.kind === 'serverless')).toBe(true);
+  }, 90_000);
 });
