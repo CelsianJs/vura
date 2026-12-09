@@ -401,17 +401,24 @@ describe('A1.4 success metric', () => {
     //   build.ts (+33: wiring, build.workerFunctions and the functions table)
     //   and config.ts (+7). Measured: 13965, then 13959 once the matcher
     //   came from the syntax tree. Ceiling 13981 (22 lines headroom).
-    // Node built-ins a dependency requires, in a Worker (2026-12-09): +34.
-    //   adapter-pages.ts holds workerNodeBuiltinsPlugin, which leaves every
-    //   built-in workerd provides to the runtime and gives a require() of one
-    //   a small CommonJS module importing it: esbuild left that require() to
-    //   the host's `require`, and an ES module Worker has none, so pg failed
-    //   the build on require('dns') and, once listed, the Worker at startup.
-    //   bundleNeutralModule's inline copy of the import half moves into it.
-    //   build.ts uses it for the API, hooks and task bundles and takes
-    //   NODE_EXTERNAL_BUILTINS from node:module's builtinModules instead of a
-    //   hand-picked 21. Measured: 13993. Ceiling 14015 (22 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14015);
+    // Node built-ins and Workers builds a dependency needs (2026-12-09):
+    //   +134. pg failed the build on require('dns'), then the Worker at
+    //   startup (an ES module Worker has no `require`), then `new
+    //   pg.Client()` (pg-cloudflare without the `workerd` condition), and the
+    //   Node server at boot ("Dynamic require of dns"). New node-builtins.ts
+    //   holds the fixed built-in lists (workerd's, moved from
+    //   function-build.ts, and Node's), the Workers export conditions, the
+    //   `require` banner for Node ESM bundles, and workerNodeBuiltinsPlugin:
+    //   what workerd provides stays an import, a require() of it loads a
+    //   small CommonJS module importing it, and a built-in workerd lacks
+    //   fails the bundle with a clear message or, where the build cannot
+    //   leave one module out, throws it when the Worker starts. build.ts uses
+    //   it for the API, hooks and task bundles, drops their `process` shim
+    //   (it clashed with an import of node:process) and warns once for what
+    //   workerd lacks. adapter-pages.ts takes `worker` for the
+    //   functions-table bundles. Measured: 14093. Ceiling 14115 (22 lines
+    //   headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14115);
 
   });
 });

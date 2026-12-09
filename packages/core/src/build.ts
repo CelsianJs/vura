@@ -26,7 +26,6 @@
 import type { PluginBuild } from 'esbuild';
 import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { builtinModules } from 'node:module';
 import { join, dirname, extname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMissingDir, type RouteManifest, type ApiRoute, type PageRoute } from './manifest.js';
@@ -41,8 +40,8 @@ import { PARSE_BODY_SOURCE } from './body-parser.js';
 import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 import { hashKey, type BuildCache } from './build-cache.js';
-import { emitPlatformFunctions, WORKER_NODE_BUILTINS } from './function-build.js';
-import { workerNodeBuiltinsPlugin } from './adapter-pages.js';
+import { emitPlatformFunctions } from './function-build.js';
+import { NODE_BUILTINS, NODE_REQUIRE_BANNER, WORKER_CONDITIONS, workerNodeBuiltinsPlugin } from './node-builtins.js';
 import type { FunctionArtifact } from '@celsian/vura-contract';
 
 
@@ -361,6 +360,9 @@ async function bundleServerEntry(
     // programmatically), so anchor explicitly.
     absWorkingDir: projectRoot,
     external: NODE_EXTERNAL_BUILTINS,
+    // No NODE_REQUIRE_BANNER: the project's code arrives already bundled from
+    // dist/server, each module with its own, and a second copy here declared
+    // the same names twice.
     plugins: [vuraCoreSelfResolvePlugin()],
     nodePaths: [
       join(projectRoot, 'node_modules'),
@@ -854,11 +856,35 @@ export async function build(
 // Node built-ins that must be kept external in all server-side bundles.
 // 'node:*' covers the prefixed form; bare names cover older import styles.
 // Every bare name Node has, not a hand-picked few: a dependency's
-// require('dns') failed the bundle as an unknown package, and esbuild's own
-// list for platform 'node' lacks inspector/promises and readline/promises.
-// A Worker bundle (platform 'neutral') also runs workerNodeBuiltinsPlugin,
-// which covers every built-in workerd provides, in a require() too.
-const NODE_EXTERNAL_BUILTINS = ['ws', 'node:*', ...builtinModules];
+// require('dns') failed the bundle as an unknown package. A Worker bundle
+// (platform 'neutral') resolves them in workerNodeBuiltinsPlugin first.
+const NODE_EXTERNAL_BUILTINS = ['ws', 'node:*', ...NODE_BUILTINS];
+
+/**
+ * The built-ins plugin for one Worker bundle under `dist/functions/`, and the
+ * one warning for what it found workerd lacks. Such a built-in throws when
+ * the function starts rather than failing the build: the Node server, built
+ * from the same project, still serves the route.
+ */
+function workerBuiltins(projectRoot: string) {
+  const unavailable = new Map<string, Set<string>>();
+  const plugin = workerNodeBuiltinsPlugin({
+    onUnavailable: (specifier, importer) => {
+      const files = unavailable.get(specifier) ?? new Set<string>();
+      files.add(relative(projectRoot, importer).split(sep).join('/'));
+      unavailable.set(specifier, files);
+    },
+  });
+  const report = () => {
+    if (unavailable.size === 0) return;
+    const listed = [...unavailable].sort(([a], [b]) => a.localeCompare(b)).map(([specifier, files]) => `${specifier} (${[...files].sort().join(', ')})`).join(', ');
+    console.warn(
+      `[vura] Worker functions (dist/functions) cannot load ${listed}: workerd does not provide it under nodejs_compat. ` +
+      'A function that imports one throws when it starts. The Node server serves it.',
+    );
+  };
+  return { plugin, report };
+}
 
 interface RouteModuleJob {
   /** Source path relative to the project root. */
@@ -944,7 +970,8 @@ async function bundleRouteModules(
   const externalList = keepWhatFwExternal
     ? ['what-framework', 'what-framework/*', ...NODE_EXTERNAL_BUILTINS]
     : [...NODE_EXTERNAL_BUILTINS];
-  return buildEntries(entries, {
+  const worker = platform === 'neutral' ? workerBuiltins(projectRoot) : null;
+  const inputs = await buildEntries(entries, {
     bundle: true,
     format: 'esm',
     target: 'es2022',
@@ -953,35 +980,42 @@ async function bundleRouteModules(
     jsxImportSource: '@celsian/vura-core',
     absWorkingDir: projectRoot,
     nodePaths: [join(projectRoot, 'node_modules'), join(process.cwd(), 'node_modules')],
-    plugins: [vuraCoreSelfResolvePlugin(), ...(platform === 'neutral' ? [workerNodeBuiltinsPlugin(WORKER_NODE_BUILTINS)] : [])],
+    plugins: [vuraCoreSelfResolvePlugin(), ...(worker ? [worker.plugin] : [])],
     external: externalList,
-    ...(platform === 'neutral' ? { banner: { js: 'const process = globalThis.process || { env: {} };' } } : {}),
+    // A Worker has `process` under nodejs_compat, and a `process` shim here
+    // collided with a dependency's `import process from 'node:process'`.
+    ...(worker ? { conditions: [...WORKER_CONDITIONS] } : { banner: { js: NODE_REQUIRE_BANNER } }),
   }, collectInputs);
+  worker?.report();
+  return inputs;
 }
 
 /**
  * Bundle generated task-entry thin sources into self-contained Workers
- * modules. Neutral platform (no Node builtins at runtime), `./route.js` inlined
- * from the already-bundled sibling, core runtime inlined via the self-resolve
- * shim, and the same `process` shim banner as other neutral bundles (core's
- * enqueue/steps read process.env for platform detection).
+ * modules. Neutral platform, `./route.js` inlined from the already-bundled
+ * sibling, core runtime inlined via the self-resolve shim, and the built-ins
+ * and `process` workerd provides under nodejs_compat (core's enqueue/steps
+ * read process.env for platform detection), as in the route bundles.
  */
 async function bundleTaskEntries(
   jobs: Array<{ sourcePath: string; outfile: string }>,
   projectRoot: string,
   collectInputs = false,
 ): Promise<string[]> {
-  return buildEntries(jobs.map(job => ({ in: job.sourcePath, outfile: job.outfile })), {
+  const worker = workerBuiltins(projectRoot);
+  const inputs = await buildEntries(jobs.map(job => ({ in: job.sourcePath, outfile: job.outfile })), {
     bundle: true,
     format: 'esm',
     target: 'es2022',
     platform: 'neutral',
     absWorkingDir: projectRoot,
     nodePaths: [join(projectRoot, 'node_modules'), join(process.cwd(), 'node_modules')],
-    plugins: [vuraCoreSelfResolvePlugin(), workerNodeBuiltinsPlugin(WORKER_NODE_BUILTINS)],
+    plugins: [vuraCoreSelfResolvePlugin(), worker.plugin],
     external: [...NODE_EXTERNAL_BUILTINS],
-    banner: { js: 'const process = globalThis.process || { env: {} };' },
+    conditions: [...WORKER_CONDITIONS],
   }, collectInputs);
+  worker.report();
+  return inputs;
 }
 
 /** API modules, plus the optional global hooks file, under dist/server/api. */

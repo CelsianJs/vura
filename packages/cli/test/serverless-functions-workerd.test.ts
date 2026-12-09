@@ -22,7 +22,7 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { buildCommand } from '../src/commands/build.js';
-import { WORKER_NODE_BUILTINS } from '../../core/src/function-build.js';
+import { WORKER_NODE_BUILTINS } from '../../core/src/node-builtins.js';
 import {
   middlewareMayRun, parseManifest, resolveMiddlewarePlacement, resolvePagePlacement, type RouteManifest,
 } from '../../contract/src/index.js';
@@ -38,8 +38,8 @@ const miniflare = requireFromWrangler('miniflare') as typeof import('miniflare')
 };
 const { Miniflare } = miniflare;
 
-/** The platform uploads with nodejs_compat. The date is pinned so the test does not drift with the calendar. */
-const WORKER = { compatibilityDate: '2026-11-01', compatibilityFlags: ['nodejs_compat'] };
+/** The Vura Platform uploads with nodejs_compat and this compatibility date (WFP_COMPATIBILITY_DATE), pinned so the test does not drift with the calendar. */
+const WORKER = { compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'] };
 
 const FILES: Record<string, string> = {
   'src/pages/_layout.tsx': `export default function Layout({ children }) {
@@ -808,50 +808,86 @@ export default function Admin() { return <p>ADMIN:{config.matcher.join(',')}</p>
   }, 60_000);
 });
 
-describe('vura build: Node built-ins a dependency requires', () => {
-  // pg 8.x in miniature: CommonJS that requires bare built-ins (`dns`,
-  // `events`) and a `node:` one, and extends a built-in class as it loads.
+describe('vura build: Node built-ins and Workers builds a dependency needs', () => {
+  // pg 8.x in miniature. Its CommonJS requires bare built-ins (`dns`,
+  // `events`) and a `node:` one, extends a built-in class as it loads, and
+  // takes its socket from a package shaped like pg-cloudflare, which has a
+  // real build only under the `workerd` condition and imports
+  // `cloudflare:sockets` when it connects.
   const PG_LIKE: Record<string, string> = {
     'node_modules/pg-like/package.json': JSON.stringify({ name: 'pg-like', main: 'index.js' }),
     'node_modules/pg-like/index.js': [
       "const dns = require('dns');",
       "const EventEmitter = require('events');",
       "const { promisify } = require('node:util');",
+      "const { CloudflareSocket } = require('socket-like');",
       'class Client extends EventEmitter {}',
-      'module.exports = { lookup: typeof dns.lookup, promisify: typeof promisify, emitter: new Client() instanceof EventEmitter };',
+      'module.exports = {',
+      '  lookup: typeof dns.lookup, promisify: typeof promisify, emitter: new Client() instanceof EventEmitter, socket: typeof CloudflareSocket,',
+      "  sockets: () => (CloudflareSocket ? new CloudflareSocket().sockets() : Promise.resolve('none')),",
+      '};',
       '',
     ].join('\n'),
-    // And an ES module importing a bare built-in.
+    'node_modules/socket-like/package.json': JSON.stringify({
+      name: 'socket-like',
+      exports: { '.': { workerd: { import: './esm/index.mjs', require: './dist/index.js' }, default: './dist/empty.js' } },
+    }),
+    'node_modules/socket-like/dist/index.js': [
+      "const { EventEmitter } = require('events');",
+      "class CloudflareSocket extends EventEmitter { async sockets() { const mod = await import('cloudflare:sockets'); return typeof mod.connect; } }",
+      'exports.CloudflareSocket = CloudflareSocket;',
+      '',
+    ].join('\n'),
+    'node_modules/socket-like/dist/empty.js': 'exports.default = {};\n',
+    'node_modules/socket-like/esm/index.mjs': "import cf from '../dist/index.js';\nexport const CloudflareSocket = cf.CloudflareSocket;\n",
+    // An ES module importing a bare built-in, and `process` both ways.
     'node_modules/esm-like/package.json': JSON.stringify({ name: 'esm-like', type: 'module', main: 'index.js' }),
-    'node_modules/esm-like/index.js': "import { lookup } from 'dns';\nexport const esmLookup = typeof lookup;\n",
+    'node_modules/esm-like/index.js': [
+      "import { lookup } from 'dns';",
+      "import process from 'node:process';",
+      "import bareProcess from 'process';",
+      'export const esmLookup = typeof lookup;',
+      "export const sameProcess = process === bareProcess && typeof process.env === 'object';",
+      '',
+    ].join('\n'),
   };
-  const EXPECTED = { lookup: 'function', promisify: 'function', emitter: true, esmLookup: 'function' };
+  const USE = `import pg from 'pg-like';
+import { esmLookup, sameProcess } from 'esm-like';
+export async function readAll() { const { sockets, ...rest } = pg; return { ...rest, esmLookup, sameProcess, sockets: await sockets() }; }
+`;
+  const IN_WORKERD = { lookup: 'function', promisify: 'function', emitter: true, socket: 'function', esmLookup: 'function', sameProcess: true, sockets: 'function' };
+  // Node takes pg-cloudflare's stub, as pg expects outside workerd.
+  const IN_NODE = { ...IN_WORKERD, socket: 'undefined', sockets: 'none' };
 
-  it('bundles them for an API function and a server page, and both run in workerd', async () => {
+  it('bundles them for an API function and a server page, which run in workerd and on the Node server', async () => {
     const app = await buildApp({
       ...PG_LIKE,
-      'src/api/db.ts': "import pg from 'pg-like';\nimport { esmLookup } from 'esm-like';\nexport async function GET() { return { ...pg, esmLookup }; }\n",
+      'src/lib/use.ts': USE,
+      'src/api/db.ts': "import { readAll } from '../lib/use';\nexport async function GET() { return readAll(); }\n",
       'src/pages/db.tsx': `import { useLoaderData } from '@celsian/vura-core';
-import pg from 'pg-like';
-import { esmLookup } from 'esm-like';
+import { readAll } from '../lib/use';
 export const page = { mode: 'server' };
-export async function loader() { return { ...pg, esmLookup }; }
+export async function loader() { return readAll(); }
 export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}</main>; }
 `,
     });
     expect(app.warnings).toEqual([]);
     expect(readManifest(app.dist).functions?.map(fn => fn.name)).toEqual(['vura_pages']);
+    const pageText = (html: string) => html.replaceAll('&quot;', '"');
     await withFunction('api_db', async (mf) => {
       const res = await mf.dispatchFetch('https://app.example/api/db');
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual(EXPECTED);
+      expect(await res.json()).toEqual(IN_WORKERD);
     }, app.dist);
     await withFunction('vura_pages', async (mf) => {
       const res = await mf.dispatchFetch('https://app.example/db');
       expect(res.status).toBe(200);
-      const html = (await res.text()).replaceAll('&quot;', '"');
-      expect(html).toContain(`DB:${JSON.stringify(EXPECTED)}`);
+      expect(pageText(await res.text())).toContain(`DB:${JSON.stringify(IN_WORKERD)}`);
     }, app.dist);
+    const [api, page] = await nodeFetch(app.dist, ['/api/db', '/db']);
+    expect(api).toEqual({ status: 200, body: JSON.stringify(IN_NODE) });
+    expect(page!.status).toBe(200);
+    expect(pageText(page!.body)).toContain(`DB:${JSON.stringify(IN_NODE)}`);
   }, 90_000);
 
   it('gives a require() of every built-in workerd provides what Node would', async () => {
@@ -869,6 +905,27 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
       // Node's require() gives an object or, for events, a class. Never undefined.
       for (const name of WORKER_NODE_BUILTINS) expect([name, types[name]]).toEqual([name, expect.stringMatching(/^(object|function)$/)]);
       expect(types.events).toBe('function');
+    }, app.dist);
+  }, 90_000);
+
+  it('builds an API function needing a built-in workerd lacks, which then says so when it starts', async () => {
+    const app = await buildApp({
+      'node_modules/agent-like/package.json': JSON.stringify({ name: 'agent-like', main: 'index.js' }),
+      'node_modules/agent-like/index.js': "module.exports = typeof require('_http_agent');\n",
+      'src/api/agent.ts': "import agent from 'agent-like';\nexport async function GET() { return { agent }; }\n",
+      'src/api/sqlite.ts': "import { DatabaseSync } from 'node:sqlite';\nexport async function GET() { return { sqlite: typeof DatabaseSync }; }\n",
+      'src/api/fine.ts': 'export async function GET() { return { fine: true }; }\n',
+    });
+    expect(app.warnings).toEqual([
+      '[vura] Worker functions (dist/functions) cannot load node:_http_agent (node_modules/agent-like/index.js), node:sqlite (src/api/sqlite.ts): ' +
+      'workerd does not provide it under nodejs_compat. A function that imports one throws when it starts. The Node server serves it.',
+    ]);
+    for (const [name, specifier] of [['api_agent', 'node:_http_agent'], ['api_sqlite', 'node:sqlite']] as const) {
+      await expect(withFunction(name, async (mf) => { await mf.dispatchFetch('https://app.example/'); }, app.dist))
+        .rejects.toThrow(`${specifier} is not available in a Worker function: workerd does not provide it under nodejs_compat.`);
+    }
+    await withFunction('api_fine', async (mf) => {
+      expect(await (await mf.dispatchFetch('https://app.example/api/fine')).json()).toEqual({ fine: true });
     }, app.dist);
   }, 90_000);
 });

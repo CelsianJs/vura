@@ -1,4 +1,4 @@
-import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets } from '@celsian/vura-core/build';
+import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER } from '@celsian/vura-core/build';
 import type { Plugin } from 'esbuild';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -575,6 +575,8 @@ async function buildInto(
           absWorkingDir: root,
           plugins: [serverEsmResolvePlugin],
           external: sharedRuntimeExternals,
+          // A dependency's require() of a built-in needs a real `require`.
+          banner: { js: NODE_REQUIRE_BANNER },
         });
         if (cache.enabled && preRes.metafile) {
           const emittedRels = Object.keys(preRes.metafile.outputs)

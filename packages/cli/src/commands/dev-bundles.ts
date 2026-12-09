@@ -12,6 +12,7 @@
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { generateClientPageEntry, vuraActionsStubPlugin, vuraBrowserResolvePlugin } from '@celsian/vura-core';
 import type { PageRoute } from '@celsian/vura-core';
+import { NODE_REQUIRE_BANNER } from '@celsian/vura-core/build';
 import type { BuildContext, BuildResult } from 'esbuild';
 import { clientEntriesPlugin, clientEntryPoint, clientEntryText, layoutSpecifiers } from './client-entries.js';
 import { DEV_CACHE_SUBPATH, SERVER_EXTERNALS, devJsxImportSource } from './shared.js';
@@ -103,6 +104,7 @@ export function createDevBundler(projectRoot: string) {
         target: 'es2022',
         platform: 'node',
         external: SERVER_EXTERNALS,
+        banner: { js: NODE_REQUIRE_BANNER },
         ...(groupIndex === 0 ? { jsx: 'automatic', jsxImportSource } : {}),
       }, names, keep ? JSON.stringify(['server', groupIndex, group]) : undefined);
       group.forEach((filePath, index) => bundles.set(filePath, built[index]!));
