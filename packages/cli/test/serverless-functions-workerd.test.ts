@@ -957,23 +957,24 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
     const app = await buildApp({
       'node_modules/agent-like/package.json': JSON.stringify({ name: 'agent-like', main: 'index.js' }),
       'node_modules/agent-like/index.js': "module.exports = typeof require('_http_agent');\n",
-      'src/api/sqlite.ts': "import { DatabaseSync } from 'node:sqlite';\nexport async function GET() { return { sqlite: typeof DatabaseSync }; }\n",
+      // node:sqlite would do too, but Node 20 lacks it and the Node server must start here.
+      'src/api/http.ts': "import { Agent } from 'node:_http_agent';\nexport async function GET() { return { agent: typeof Agent }; }\n",
       'src/api/agent.ts': "import agent from 'agent-like';\nexport const route = { kind: 'task' };\nexport async function POST() { return { agent }; }\n",
       'src/api/fine.ts': 'export async function GET() { return { fine: true }; }\n',
     });
     const warning = '[vura] These need a Node built-in workerd does not provide under nodejs_compat, so they run on dedicated compute instead of as Worker functions: ' +
-      'task /api/agent needs node:_http_agent (node_modules/agent-like/index.js); /api/sqlite needs node:sqlite (src/api/sqlite.ts). The Node server serves them.';
+      'task /api/agent needs node:_http_agent (node_modules/agent-like/index.js); /api/http needs node:_http_agent (src/api/http.ts). The Node server serves them.';
     expect(app.warnings).toEqual([warning]);
 
     const check = async () => {
       const manifest = readManifest(app.dist);
       const route = (pattern: string) => manifest.api.find(r => r.urlPattern === pattern)!;
-      expect(route('/api/sqlite')).toMatchObject({ kind: 'hot', config: { compute: { class: 'dedicated' } } });
-      expect(route('/api/sqlite').config.compute).toEqual({ class: 'dedicated' });
+      expect(route('/api/http')).toMatchObject({ kind: 'hot', config: { compute: { class: 'dedicated' } } });
+      expect(route('/api/http').config.compute).toEqual({ class: 'dedicated' });
       expect(route('/api/agent')).toMatchObject({ kind: 'task', config: { compute: { class: 'dedicated' } } });
       expect(route('/api/fine')).toMatchObject({ kind: 'serverless', config: { compute: { class: 'function' } } });
       // No function that would throw at upload is left for a host to find.
-      expect(existsSync(join(app.dist, 'functions', 'api_sqlite'))).toBe(false);
+      expect(existsSync(join(app.dist, 'functions', 'api_http'))).toBe(false);
       expect(existsSync(join(app.dist, 'functions', 'task_api_agent'))).toBe(false);
       expect(existsSync(join(app.dist, 'functions', 'api_fine', 'index.js'))).toBe(true);
       // The hot deploy templates come with the hot route.
@@ -983,8 +984,8 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
     await withFunction('api_fine', async (mf) => {
       expect(await (await mf.dispatchFetch('https://app.example/api/fine')).json()).toEqual({ fine: true });
     }, app.dist);
-    const [sqlite] = await nodeFetch(app.dist, ['/api/sqlite']);
-    expect(sqlite).toEqual({ status: 200, body: JSON.stringify({ sqlite: 'function' }) });
+    const [http] = await nodeFetch(app.dist, ['/api/http']);
+    expect(http).toEqual({ status: 200, body: JSON.stringify({ agent: 'function' }) });
 
     // A cached build restores the functions stage, and places and warns the same.
     expect(existsSync(join(app.root, '.vura', 'cache', 'build', 'functions.json'))).toBe(true);
@@ -994,13 +995,13 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
 
   it('places every API route on dedicated compute when the hooks file needs a built-in workerd lacks, in one warning naming it', async () => {
     const app = await buildApp({
-      'src/api/_hooks.ts': "import { DatabaseSync } from 'node:sqlite';\nexport const onRequest = [() => { void DatabaseSync; }];\n",
+      'src/api/_hooks.ts': "import { Agent } from 'node:_http_agent';\nexport const onRequest = [() => { void Agent; }];\n",
       'src/api/a.ts': 'export async function GET() { return { a: true }; }\n',
       'src/api/b.ts': 'export async function GET() { return { b: true }; }\n',
       'src/api/job.ts': "export const route = { kind: 'task' };\nexport async function POST() { return { job: true }; }\n",
     });
     expect(app.warnings).toEqual([
-      '[vura] The hooks file src/api/_hooks.ts needs node:sqlite (src/api/_hooks.ts), which workerd does not provide under nodejs_compat. ' +
+      '[vura] The hooks file src/api/_hooks.ts needs node:_http_agent (src/api/_hooks.ts), which workerd does not provide under nodejs_compat. ' +
       'The hooks run before every API route, so every API route runs on dedicated compute instead of as a Worker function: /api/a, /api/b. The Node server serves them.',
     ]);
     const manifest = readManifest(app.dist);
