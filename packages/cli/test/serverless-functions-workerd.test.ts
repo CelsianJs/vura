@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
 import { join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { buildCommand } from '../src/commands/build.js';
 import { WORKER_NODE_BUILTINS } from '../../core/src/node-builtins.js';
@@ -111,7 +111,7 @@ const roots = new Set<string>();
  * its root, its dist and each warning printed. `packages` are linked in from
  * the CLI's own node_modules, what-framework always among them.
  */
-async function buildApp(files: Record<string, string>, packages: string[] = []): Promise<{ root: string; dist: string; warnings: string[] }> {
+async function buildApp(files: Record<string, string>, packages: string[] = []): Promise<{ root: string; dist: string; warnings: string[]; logs: string[] }> {
   const root = mkdtempSync(join(tmpdir(), 'vura-serverless-functions-'));
   roots.add(root);
   mkdirSync(join(root, 'node_modules'));
@@ -126,13 +126,14 @@ async function buildApp(files: Record<string, string>, packages: string[] = []):
   return { root, ...await buildIn(root) };
 }
 
-/** Run `vura build` in `root`, returning its dist and each warning printed. */
-async function buildIn(root: string): Promise<{ dist: string; warnings: string[] }> {
+/** Run `vura build` in `root`, returning its dist and each warning and line printed. */
+async function buildIn(root: string): Promise<{ dist: string; warnings: string[]; logs: string[] }> {
   const cwd = process.cwd();
   const { log, warn } = console;
   const warnings: string[] = [];
+  const logs: string[] = [];
   process.chdir(root);
-  console.log = () => {};
+  console.log = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
   console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); };
   try {
     await buildCommand([]);
@@ -141,7 +142,7 @@ async function buildIn(root: string): Promise<{ dist: string; warnings: string[]
     console.warn = warn;
     process.chdir(cwd);
   }
-  return { dist: join(root, 'dist'), warnings };
+  return { dist: join(root, 'dist'), warnings, logs };
 }
 
 let dist = '';
@@ -942,6 +943,38 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
     expect(api).toEqual({ status: 200, body: JSON.stringify(expected) });
   }, 90_000);
 
+  it('gives a require() of a package with a CommonJS main and an ES module the CommonJS build, as Node does', async () => {
+    const app = await buildApp({
+      // node-fetch 2's shape: no `exports`, a CommonJS `main` and an ES
+      // `module`, required from a CommonJS dependency.
+      'node_modules/dualpkg/package.json': JSON.stringify({ name: 'dualpkg', main: 'index.js', module: 'esm/index.mjs' }),
+      'node_modules/dualpkg/index.js': "module.exports = function greet() { return 'cjs'; };\n",
+      'node_modules/dualpkg/esm/index.mjs': "export default function greet() { return 'esm'; }\n",
+      'node_modules/caller/package.json': JSON.stringify({ name: 'caller', main: 'index.js' }),
+      'node_modules/caller/index.js': "const greet = require('dualpkg');\nmodule.exports = () => greet();\n",
+      'src/api/dual.ts': "import call from 'caller';\nexport async function GET() { return { greeting: call() }; }\n",
+      'src/pages/dual.tsx': `import { useLoaderData } from '@celsian/vura-core';
+import call from 'caller';
+export const page = { mode: 'server' };
+export async function loader() { return { greeting: call() }; }
+export default function Dual() { return <main>GREETING:{useLoaderData().greeting}</main>; }
+`,
+    });
+    expect(app.warnings).toEqual([]);
+    await withFunction('api_dual', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/dual');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ greeting: 'cjs' });
+    }, app.dist);
+    await withFunction('vura_pages', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/dual');
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('GREETING:cjs');
+    }, app.dist);
+    const [api] = await nodeFetch(app.dist, ['/api/dual']);
+    expect(api).toEqual({ status: 200, body: JSON.stringify({ greeting: 'cjs' }) });
+  }, 90_000);
+
   it('bundles ws into an API function, as it does into the pages function', async () => {
     const app = await buildApp({
       'src/api/socket.ts': "import WebSocket from 'ws';\nexport async function GET() { return { ws: typeof WebSocket, open: WebSocket.OPEN }; }\n",
@@ -962,6 +995,9 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
       'src/api/agent.ts': "import agent from 'agent-like';\nexport const route = { kind: 'task' };\nexport async function POST() { return { agent }; }\n",
       'src/api/fine.ts': 'export async function GET() { return { fine: true }; }\n',
     });
+    // The summary counts the built manifest, as the route table does.
+    expect(app.logs).toContain('  Found 3 API routes');
+    expect(app.logs).toContain('  API routes: 1 serverless, 1 hot, 1 task');
     const warning = '[vura] These need a Node built-in workerd does not provide under nodejs_compat, so they run on dedicated compute instead of as Worker functions: ' +
       'task /api/agent needs node:_http_agent (node_modules/agent-like/index.js); /api/http needs node:_http_agent (src/api/http.ts). The Node server serves them.';
     expect(app.warnings).toEqual([warning]);
@@ -988,7 +1024,12 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
     expect(http).toEqual({ status: 200, body: JSON.stringify({ agent: 'function' }) });
 
     // A cached build restores the functions stage, and places and warns the same.
-    expect(existsSync(join(app.root, '.vura', 'cache', 'build', 'functions.json'))).toBe(true);
+    const cacheDir = join(app.root, '.vura', 'cache', 'build');
+    expect(existsSync(join(cacheDir, 'functions.json'))).toBe(true);
+    // The save finished before the prune: the stage holds the skipped route's
+    // output, and no half-copied stage is left behind.
+    expect(existsSync(join(cacheDir, 'functions', 'api_http', 'route.js'))).toBe(true);
+    expect(readdirSync(cacheDir).filter(name => name.startsWith('.functions.tmp-'))).toEqual([]);
     expect((await buildIn(app.root)).warnings).toEqual([warning]);
     await check();
   }, 90_000);
@@ -1014,5 +1055,41 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
     expect(existsSync(join(app.dist, 'functions', 'task_api_job', 'index.js'))).toBe(true);
     const [a] = await nodeFetch(app.dist, ['/api/a']);
     expect(a).toEqual({ status: 200, body: JSON.stringify({ a: true }) });
+  }, 90_000);
+
+  it('leaves those routes to the Lambda adapter, which bundles each one for Node, with the hooks file too', async () => {
+    const lambdaConfig = `import { lambdaAdapter } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('../../adapter-lambda/dist/index.js', import.meta.url))).href)};
+export default { adapter: lambdaAdapter() };
+`;
+    const lambdaFunctions = (distDir: string) => readdirSync(join(distDir, 'lambda'), { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && existsSync(join(distDir, 'lambda', entry.name, 'index.js')))
+      .map(entry => entry.name).sort();
+
+    const own = await buildApp({
+      'vura.config.js': lambdaConfig,
+      'src/api/http.ts': "import { Agent } from 'node:_http_agent';\nexport async function GET() { return { agent: typeof Agent }; }\n",
+      'src/api/fine.ts': 'export async function GET() { return { fine: true }; }\n',
+    });
+    expect(own.warnings).toEqual([
+      '[vura] This needs a Node built-in workerd does not provide under nodejs_compat, so its Worker function in dist/functions throws when it starts: ' +
+      '/api/http needs node:_http_agent (src/api/http.ts). The lambda adapter gets it as before, and the Node server serves it.',
+    ]);
+    expect(lambdaFunctions(own.dist)).toEqual(['api_fine_get', 'api_http_get']);
+    expect(readManifest(own.dist).api.find(r => r.urlPattern === '/api/http')).toMatchObject({ kind: 'serverless', config: { compute: { class: 'function' } } });
+    expect(existsSync(join(own.dist, 'functions', 'api_http', 'index.js'))).toBe(true);
+
+    const hooks = await buildApp({
+      'vura.config.js': lambdaConfig,
+      'src/api/_hooks.ts': "import { Agent } from 'node:_http_agent';\nexport const onRequest = [() => { void Agent; }];\n",
+      'src/api/a.ts': 'export async function GET() { return { a: true }; }\n',
+      'src/api/b.ts': 'export async function GET() { return { b: true }; }\n',
+    });
+    expect(hooks.warnings).toEqual([
+      '[vura] The hooks file src/api/_hooks.ts needs node:_http_agent (src/api/_hooks.ts), which workerd does not provide under nodejs_compat. ' +
+      'The hooks run before every API route, so every API function in dist/functions throws when it starts: /api/a, /api/b. ' +
+      'The lambda adapter gets them as before, and the Node server serves them.',
+    ]);
+    expect(lambdaFunctions(hooks.dist)).toEqual(['api_a_get', 'api_b_get']);
+    expect(readManifest(hooks.dist).api.every(r => r.kind === 'serverless')).toBe(true);
   }, 90_000);
 });

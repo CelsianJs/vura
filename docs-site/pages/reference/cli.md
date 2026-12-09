@@ -80,7 +80,7 @@ No flags. Reads the first project config it finds in the current directory: `vur
 
   Root: /home/user/my-app
   Scanning routes...
-  Found 3 API routes (2 serverless, 0 hot, 1 task)
+  Found 3 API routes
   Found 4 pages
   Using What Framework JSX runtime
   Bundling 1 browser page entry...
@@ -91,6 +91,7 @@ No flags. Reads the first project config it finds in the current directory: `vur
     ◆ / → dist/static/index.html
   Building...
   Precompressed static assets (8 brotli and gzip files)
+  API routes: 2 serverless, 0 hot, 1 task
   Server entry: /home/user/my-app/dist/server/entry.js
   Functions: 2 serverless bundles
   Tasks: 1 task entry
@@ -107,7 +108,7 @@ No flags. Reads the first project config it finds in the current directory: `vur
     ◆ PAGE               /                              static
 ```
 
-That is the default scaffold plus a task route and a `server` page. Function routes are counted as `serverless`, the manifest's name for them. The client page `/dashboard` is also rendered at build time: its HTML shell is static and its bundle hydrates it.
+That is the default scaffold plus a task route and a `server` page. Function routes are counted as `serverless`, the manifest's name for them. The counts come from the built manifest, so a route the build moves to dedicated compute counts as `hot`. The client page `/dashboard` is also rendered at build time: its HTML shell is static and its bundle hydrates it.
 
 `dist/Dockerfile` and `dist/fly.toml` are emitted only when hot routes are present in the project.
 

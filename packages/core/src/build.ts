@@ -787,6 +787,7 @@ export async function build(
   // Built-ins workerd lacks, by output under dist/functions. Cached with the
   // stage, so a cached build places and warns the same as a fresh one.
   let unavailable: Record<string, UnavailableBuiltin[]> = fnHit?.meta?.unavailable ?? {};
+  let fnSave: Promise<void> | undefined;
 
   if (!fnHit) {
     const fnInputs = new Set<string>();
@@ -812,13 +813,14 @@ export async function build(
       if (!norm.startsWith(fnPrefix) && !inp.startsWith(functionsDir + sep)) fnInputs.add(inp);
     }
     if (cache && fnCacheOutputs.length > 0) {
-      void cache.saveStage('functions', fnKey, fnInputs, functionsDir, outDir, [...new Set(fnCacheOutputs)], { unavailable });
+      fnSave = cache.saveStage('functions', fnKey, fnInputs, functionsDir, outDir, [...new Set(fnCacheOutputs)], { unavailable });
     }
   }
 
   // What needs a built-in workerd lacks runs on dedicated compute, and its
-  // function directory is left out (pruned below).
-  const offWorkers = placeOffWorkers(manifest, unavailable, globalHooksFile, units);
+  // function directory is left out (pruned below), when dist/functions is
+  // what deploys.
+  const offWorkers = placeOffWorkers(manifest, unavailable, globalHooksFile, units, config.adapter?.name ?? null);
   if (offWorkers.skipped.size > 0) {
     manifest = offWorkers.manifest;
     const skippedDirs = [...offWorkers.skipped].map(dir => join(functionsDir, dir) + sep);
@@ -858,6 +860,9 @@ export async function build(
   // would have produced. See pruneStaleOutputs for why it sweeps rather than
   // wipes first.
   await pruneStaleOutputs(serverDir, serverWritten);
+  // The functions stage copies every output into the cache in the
+  // background, skipped ones too: let it finish before they are pruned.
+  if (offWorkers.skipped.size > 0) await fnSave;
   await pruneStaleOutputs(functionsDir, functionsWritten);
 
   // 5. Run adapter if configured
@@ -934,6 +939,11 @@ const describeUses = (uses: UnavailableBuiltin[]) => [...new Set(uses.map(use =>
  * hooks file that needs one moves every serverless API route, since the
  * hooks run before each. The Node server serves them all, as before.
  *
+ * Only when `dist/functions` is what deploys: no adapter, or the Vura
+ * adapter. Another adapter builds its own output from the manifest (Lambda
+ * bundles each route from source for Node, and skips a hot route), so there
+ * the manifest stays as it is and the warning says the functions throw.
+ *
  * Returns the manifest and the function directories to leave out, and prints
  * one warning. Never fails the build.
  */
@@ -942,6 +952,8 @@ function placeOffWorkers(
   unavailable: Record<string, UnavailableBuiltin[]>,
   globalHooksFile: string | null,
   units: ReadonlyMap<ApiRoute, string>,
+  /** The configured adapter's name, or null. */
+  adapter: string | null,
 ): { manifest: RouteManifest; skipped: Set<string> } {
   const hooksUses = unavailable['_global-hooks.js'] ?? [];
   const moved = new Map<ApiRoute, UnavailableBuiltin[]>();
@@ -950,21 +962,31 @@ function placeOffWorkers(
     if (uses.length > 0 || (hooksUses.length > 0 && route.kind === 'serverless')) moved.set(route, uses);
   }
   if (moved.size === 0) return { manifest, skipped: new Set() };
+  const place = adapter === null || adapter === 'vura';
 
   const notes: string[] = [];
   if (hooksUses.length > 0) {
     const api = [...moved.keys()].filter(route => route.kind === 'serverless').map(route => route.urlPattern);
     notes.push(`The hooks file ${globalHooksFile} needs ${describeUses(hooksUses)}, which workerd does not provide under nodejs_compat. ` +
-      `The hooks run before every API route, so every API route runs on dedicated compute instead of as a Worker function: ${api.join(', ')}.`);
+      `The hooks run before every API route, so ${place
+        ? 'every API route runs on dedicated compute instead of as a Worker function'
+        : 'every API function in dist/functions throws when it starts'}: ${api.join(', ')}.`);
   }
   const own = [...moved].filter(([route, uses]) => uses.length > 0 && (hooksUses.length === 0 || route.kind === 'task'))
     .sort(([a], [b]) => a.urlPattern.localeCompare(b.urlPattern));
   if (own.length > 0) {
-    notes.push(`${own.length === 1 ? 'This needs' : 'These need'} a Node built-in workerd does not provide under nodejs_compat, ` +
-      `so ${own.length === 1 ? 'it runs' : 'they run'} on dedicated compute instead of as ${own.length === 1 ? 'a Worker function' : 'Worker functions'}: ` +
+    const one = own.length === 1;
+    notes.push(`${one ? 'This needs' : 'These need'} a Node built-in workerd does not provide under nodejs_compat, so ${place
+      ? `${one ? 'it runs' : 'they run'} on dedicated compute instead of as ${one ? 'a Worker function' : 'Worker functions'}`
+      : `${one ? 'its Worker function' : 'their Worker functions'} in dist/functions ${one ? 'throws when it starts' : 'throw when they start'}`}: ` +
       own.map(([route, uses]) => `${route.kind === 'task' ? 'task ' : ''}${route.urlPattern} needs ${describeUses(uses)}`).join('; ') + '.');
   }
-  console.warn(`[vura] ${notes.join(' ')} The Node server serves ${moved.size === 1 ? 'it' : 'them'}.`);
+  const them = moved.size === 1 ? 'it' : 'them';
+  const served = place
+    ? `The Node server serves ${them}.`
+    : `The ${adapter?.replace(/^adapter-/, '')} adapter gets ${them} as before, and the Node server serves ${them}.`;
+  console.warn(`[vura] ${notes.join(' ')} ${served}`);
+  if (!place) return { manifest, skipped: new Set() };
 
   // What the compiler writes for `compute: { class: 'dedicated' }`. A
   // Function's memory and CPU are not a dedicated size, so they go.

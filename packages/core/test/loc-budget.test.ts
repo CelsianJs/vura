@@ -430,7 +430,14 @@ describe('A1.4 success metric', () => {
     //   caught tr46's require('punycode/')), and WORKER_MAIN_FIELDS. Worker
     //   bundles drop their externals, ws among them. Measured: 14225. Ceiling
     //   14250 (25 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14250);
+    // Placing off Workers only where dist/functions deploys (2026-12-09):
+    //   +26. placeOffWorkers takes the adapter's name: with no adapter or the
+    //   Vura adapter it moves the routes as above; under another (Lambda
+    //   bundles each route from source and skips a hot one) the manifest
+    //   stays and the warning says the Worker functions throw. build() awaits
+    //   the functions-stage cache save before pruning skipped folders.
+    //   Measured: 14251. Ceiling 14275 (24 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14275);
 
   });
 });

@@ -230,11 +230,7 @@ async function buildInto(
   console.log('  Scanning routes...');
   const manifest = await buildManifest(root, config);
 
-  const serverlessCount = manifest.api.filter(r => r.kind === 'serverless').length;
-  const hotCount = manifest.api.filter(r => r.kind === 'hot').length;
-  const taskCount = manifest.api.filter(r => r.kind === 'task').length;
-
-  console.log(`  Found ${plural(manifest.api.length, 'API route')} (${serverlessCount} serverless, ${hotCount} hot, ${taskCount} task)`);
+  console.log(`  Found ${plural(manifest.api.length, 'API route')}`);
   console.log(`  Found ${plural(manifest.pages.length, 'page')}`);
 
   // Shared esbuild helpers
@@ -657,6 +653,11 @@ async function buildInto(
   if (built.status === 'rejected') throw built.reason;
   const result = built.value;
   if (precompressed.value > 0) console.log(`  Precompressed static assets (${precompressed.value} brotli and gzip files)`);
+  // From the built manifest, as the route table: a route can move to hot.
+  if (result.manifest.api.length > 0) {
+    const count = (kind: string) => result.manifest.api.filter(r => r.kind === kind).length;
+    console.log(`  API routes: ${count('serverless')} serverless, ${count('hot')} hot, ${count('task')} task`);
+  }
 
   console.log(`  Server entry: ${join(distDir, relative(outDir, result.serverEntry))}`);
   console.log(`  Functions: ${plural(result.functions.length, 'serverless bundle')}`);

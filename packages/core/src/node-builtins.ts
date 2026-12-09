@@ -73,9 +73,12 @@ export const WORKER_CONDITIONS: readonly string[] = ['workerd', 'worker', 'modul
  * Package fields a Worker bundle reads for a package without `exports`.
  * Platform 'neutral' reads none, so a package found only through `main`, such
  * as punycode, which tr46 requires as `require('punycode/')`, failed with
- * "Could not resolve". The ES module build first, as for the conditions.
+ * "Could not resolve". `main` first, as Node and esbuild's own defaults read
+ * it: with `module` first, a `require()` of a package with a CommonJS `main`
+ * and an ES `module`, such as node-fetch 2, got the ES namespace object
+ * instead of the function Node gives.
  */
-export const WORKER_MAIN_FIELDS: readonly string[] = ['module', 'main'];
+export const WORKER_MAIN_FIELDS: readonly string[] = ['main', 'module'];
 
 /**
  * The first lines of a Node ESM bundle, giving it a real `require`. esbuild
