@@ -369,8 +369,14 @@ function firstError(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).split('\n')[0]!;
 }
 
-/** Whether any module the middleware imports, the middleware included, imports the middleware: then it may change `config` before the runtime reads it. */
+/**
+ * Whether any module the middleware imports, the middleware included, imports
+ * the middleware: then it may change `config` before the runtime reads it.
+ * A middleware path the metafile does not list cannot be checked, so it
+ * answers true and the matcher is dropped rather than trusted unchecked.
+ */
 function importsMiddleware(meta: Metafile, middleware: string): boolean {
+  if (!meta.inputs[middleware]) return true;
   return [...reachable(meta, [middleware])].some(input => meta.inputs[input]!.imports.some(imported => imported.path === middleware));
 }
 
