@@ -161,7 +161,9 @@ is shipped: support must be proven by the caller, not guessed from provider name
 | `middleware` | No routes. Asked before a static file is served | The manifest has `middleware` |
 
 At most one entry has each kind, and names are unique. A `middleware` entry
-may carry `matcher`, the patterns of the middleware's `config.matcher`.
+may carry `matcher`, the patterns of the middleware's `config.matcher`, when
+they are literals the module never changes. Without it, the middleware may run
+on any path.
 
 The build writes the table, empty if need be, whenever the app has server
 pages, actions or middleware. It leaves it out for an app with none of them,

@@ -392,14 +392,15 @@ describe('A1.4 success metric', () => {
     //   functions' 503 for paths unloadable middleware may guard, one warning,
     //   the cache stage, and the comments on the one-pages-Worker tradeoff),
     //   new code-generation.ts (the syntax-tree pass that finds eval, Function
-    //   and WebAssembly a request can reach, and the file each came from),
+    //   and WebAssembly a request can reach, and the file each came from, and
+    //   the check that middleware never reads its config again),
     //   adapter-pages.ts (+59: a neutral
     //   bundler that takes several entries, virtual modules, external
     //   built-ins and a check-only mode), runtime/middleware.ts (+73:
     //   respondWithMiddleware, middlewareDecision and internalErrorResponse),
     //   build.ts (+33: wiring, build.workerFunctions and the functions table)
-    //   and config.ts (+7). Measured: 13879. Ceiling 13895 (16 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(13895);
+    //   and config.ts (+7). Measured: 13965. Ceiling 13981 (16 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(13981);
 
   });
 });

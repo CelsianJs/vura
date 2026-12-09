@@ -55,7 +55,7 @@ import { HOOK_HELPERS_SOURCE, RUN_API_REQUEST_SOURCE } from './hooks.js';
 import { PARSE_BODY_SOURCE } from './body-parser.js';
 import { QUERY_FROM_URL_SOURCE } from './match.js';
 import { hashKey, type BuildCache } from './build-cache.js';
-import { requestTimeCodeGeneration, type CodeGenerationUse } from './code-generation.js';
+import { onlyDeclared, requestTimeCodeGeneration, type CodeGenerationUse } from './code-generation.js';
 import { compileMatcher, INTERNAL_PREFIXES } from './runtime/middleware.js';
 
 export const PAGES_FUNCTION = 'vura_pages';
@@ -391,16 +391,29 @@ function firstError(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).split('\n')[0]!;
 }
 
-/** The patterns of the middleware's `config.matcher`, when its source states them as literals. */
-function readMatcher(source: string): string[] | undefined {
+/**
+ * The patterns of the middleware's `config.matcher`, when its source states
+ * them as literals and never reads `config` again. The runtime reads
+ * `config.matcher` after the module ran, so `config.matcher.push(...)` or
+ * `Object.assign(config, ...)` makes it match more than the literal says.
+ * Without a literal matcher, the middleware may run on any path.
+ */
+async function readMatcher(source: string, filePath: string): Promise<string[] | undefined> {
+  let patterns: unknown;
   try {
     const matcher = parseStaticObjectExport(source, 'config', 'middleware config')?.matcher;
-    const patterns = typeof matcher === 'string' ? [matcher] : matcher;
-    if (!Array.isArray(patterns) || patterns.length === 0) return undefined;
-    return patterns.every(p => typeof p === 'string' && p.startsWith('/')) ? patterns as string[] : undefined;
+    patterns = typeof matcher === 'string' ? [matcher] : matcher;
   } catch {
     return undefined;
   }
+  if (!Array.isArray(patterns) || patterns.length === 0 || !patterns.every(p => typeof p === 'string' && p.startsWith('/'))) return undefined;
+  return await onlyDeclared(source, 'config', filePath) ? patterns as string[] : undefined;
+}
+
+/** A page that says `compute: { class: 'function' }`, which keeps it in the pages function over the code generation check. */
+function saysFunction(page: PageRoute): boolean {
+  const compute = page.config.compute;
+  return typeof compute === 'object' && compute !== null && (compute as { class?: unknown }).class === 'function';
 }
 
 /** A page `compute` schema 1 does not define, such as `{ class: 'hot' }`. `pageComputeClass` keeps such a page on the hot server. */
@@ -447,6 +460,8 @@ export async function emitPlatformFunctions(options: {
   const sourceDir = join(functionsDir, FUNCTION_SOURCES_DIR);
   const metaKey = (file: string) => relative(projectRoot, file).split(sep).join('/');
   const notes: string[] = [];
+  // Warnings that leave nothing out, cached with the stage and printed again on a hit.
+  const warnings: string[] = [];
   let complete = true;
   const leaveOut = (note: string) => { notes.push(note); complete = false; };
 
@@ -490,7 +505,7 @@ export async function emitPlatformFunctions(options: {
     written.push(join(sourceDir, file));
   }
 
-  const matcher = manifest.middleware ? readMatcher(await readFile(join(projectRoot, manifest.middleware), 'utf8').catch(() => '')) : undefined;
+  const matcher = manifest.middleware ? await readMatcher(await readFile(join(projectRoot, manifest.middleware), 'utf8').catch(() => ''), manifest.middleware) : undefined;
   const pagesArtifact = (): FunctionArtifact =>
     ({ name: PAGES_FUNCTION, kind: 'pages', routes: pages.map(page => ({ pattern: page.urlPattern, methods: ['GET', 'HEAD'] })) });
   const artifacts: Record<Exclude<UnitKey, 'api-middleware'>, () => FunctionArtifact> = {
@@ -501,11 +516,12 @@ export async function emitPlatformFunctions(options: {
   const middlewareOutputs = apiFunctions.map(fn => `${fn.name}/middleware.js`);
   const tableOf = (ok: Set<UnitKey>) => (['pages', 'actions', 'middleware'] as const).filter(key => ok.has(key)).map(key => artifacts[key]());
 
-  const key = cache ? hashKey([cache.envKey, 'platform-functions', ...sources.flat(), ...apiFunctions.flatMap(fn => [fn.name, fn.pattern])]) : '';
-  const hit = cache ? await cache.tryRestoreStage<FunctionArtifact[]>('platform-functions', key, functionsDir, outDir) : null;
+  const key = cache ? hashKey([cache.envKey, 'platform-functions:2', ...sources.flat(), ...apiFunctions.flatMap(fn => [fn.name, fn.pattern])]) : '';
+  const hit = cache ? await cache.tryRestoreStage<{ functions: FunctionArtifact[]; warnings: string[] }>('platform-functions', key, functionsDir, outDir) : null;
   if (hit) {
-    report(notes.concat(isrNotes(manifest, hit.meta)));
-    return { functions: hit.meta, written: [...written, ...hit.meta.map(fn => join(functionsDir, fn.name, 'index.js')), ...middlewareOutputs.map(file => join(functionsDir, file))] };
+    const { functions } = hit.meta;
+    report([...notes, ...hit.meta.warnings, ...isrNotes(manifest, functions)]);
+    return { functions, written: [...written, ...functions.map(fn => join(functionsDir, fn.name, 'index.js')), ...middlewareOutputs.map(file => join(functionsDir, file))] };
   }
 
   // One esbuild call for everything, as for every other bundle kind. Only a
@@ -565,7 +581,7 @@ export async function emitPlatformFunctions(options: {
     try {
       return await requestTimeCodeGeneration(await readFile(item.outfile, 'utf8'), inputs);
     } catch (error) {
-      notes.push(`${metaKey(item.outfile)} could not be checked for code generation: ${firstError(error)}.`);
+      warnings.push(`${metaKey(item.outfile)} could not be checked for code generation: ${firstError(error)}.`);
       return [];
     }
   };
@@ -577,9 +593,7 @@ export async function emitPlatformFunctions(options: {
     const uses = await usesIn(item);
     // Only a warning. The code may never run, and switching the middleware
     // off would leave the routes it guards unguarded or unavailable.
-    if (uses.length === 0) continue;
-    complete = false;
-    notes.push(`${manifest.middleware} uses ${describe(uses)}. It still runs in the Worker functions, where a request that reaches that code answers 500.`);
+    if (uses.length > 0) warnings.push(`${manifest.middleware} uses ${describe(uses)}. It still runs in the Worker functions, where a request that reaches that code answers 500.`);
   }
   for (const item of byKey('actions')) {
     const uses = await usesIn(item);
@@ -590,20 +604,24 @@ export async function emitPlatformFunctions(options: {
   const pagesUnit = byKey('pages')[0];
   const pageGraphs = new Map(pages.map(page => [page, graphOf([page.filePath, ...page.layouts ?? []])]));
   const fromPage = (file: string | null) => file !== null && [...pageGraphs.values()].some(graph => graph.has(file));
+  const kept = new Set<PageRoute>();
   while (pagesUnit && !middlewareProblem) {
-    // The middleware's own uses were reported above.
+    // The middleware's own uses were reported above. A use no page's imports
+    // reach, as in generated code, is every page's.
     const uses = (await usesIn(pagesUnit)).filter(use => fromPage(use.file) || !middlewareGraph.has(use.file ?? ''));
-    if (uses.length === 0) break;
-    ok.delete('pages');
     const flagged = new Map<PageRoute, CodeGenerationUse[]>();
     for (const page of pages) {
-      const own = uses.filter(use => use.file !== null && pageGraphs.get(page)!.has(use.file));
-      if (own.length > 0) flagged.set(page, own);
+      const own = uses.filter(use => !fromPage(use.file) || pageGraphs.get(page)!.has(use.file!));
+      if (own.length === 0 || kept.has(page)) continue;
+      if (!saysFunction(page)) {
+        flagged.set(page, own);
+        continue;
+      }
+      kept.add(page);
+      warnings.push(`${page.filePath} uses ${describe(own)}. It stays in ${PAGES_FUNCTION} because it says compute: { class: 'function' }.`);
     }
-    if (flagged.size === 0) {
-      pagesProblem = `they use ${describe(uses)}`;
-      break;
-    }
+    if (flagged.size === 0) break;
+    ok.delete('pages');
     for (const [page, own] of flagged) leaveOut(`${page.filePath} stays on the hot server: it uses ${describe(own)}.`);
     pages = pages.filter(page => !flagged.has(page));
     if (pages.length === 0) break;
@@ -636,12 +654,12 @@ export async function emitPlatformFunctions(options: {
   }
 
   const functions = tableOf(ok);
-  report(notes.concat(isrNotes(manifest, functions)));
+  report([...notes, ...warnings, ...isrNotes(manifest, functions)]);
   // Cached only when complete: what failed recorded no inputs, so a cached
   // partial result would never notice the fix.
   if (cache && complete) {
     void cache.saveStage('platform-functions', key, new Set(Object.keys(meta.inputs)), functionsDir, outDir,
-      [...functions.map(fn => `${fn.name}/index.js`), ...middlewareOutputs], functions);
+      [...functions.map(fn => `${fn.name}/index.js`), ...middlewareOutputs], { functions, warnings });
   }
   return {
     functions,

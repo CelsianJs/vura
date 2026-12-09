@@ -91,22 +91,29 @@ on the hot server, and one warning names it:
 - A page whose code generates code where a request can run it. workerd
   allows `eval`, the `Function` constructor and WebAssembly compiled from
   bytes while a module loads, and refuses them inside a request with a 500.
-  So code at a module's top level is fine, and so is a `try` whose `catch`
-  handles the refusal. The build reads each bundle's syntax tree for the
-  rest and traces each use to the pages that import it. It catches
-  `eval(...)`, `(0, eval)(...)`, `Function(...)`, `new Function`,
-  `new globalThis.Function`, `const C = Function`, and
+  So code at a module's top level is fine. So is a feature check: a call
+  with only string-literal arguments, in a `try` whose `catch` throws
+  nothing, such as `try { new Function('') } catch {}`. The build reads each
+  bundle's syntax tree for the rest and traces each use to the pages that
+  import it. It catches `eval(...)`, `(0, eval)(...)`, `Function(...)`,
+  `new Function`, `new globalThis.Function`, `const C = Function`, and
   `WebAssembly.compile`, `compileStreaming`, `instantiate`,
-  `instantiateStreaming` and `Module`. It cannot follow every alias. A page
-  whose code generation it misses can say `compute: { class: 'dedicated' }`.
+  `instantiateStreaming` and `Module`. It skips zod 4, which turns its
+  code generation off on Workers. It cannot follow every alias. A page
+  whose code generation it misses can say `compute: { class: 'dedicated' }`,
+  and a page it flags wrongly can say `compute: { class: 'function' }` to
+  stay in `vura_pages`, with a warning.
 - Server actions that cannot be bundled, or that generate code the same way.
 - Middleware that cannot be bundled. Every server page then stays on the hot
   server too, and the manifest says so: `resolveMiddlewarePlacement` gives
-  `dedicated`. An API function never runs without middleware that may guard
-  it. A route its literal `config.matcher` rules out runs as before. Any other
-  route answers 503 on Workers until the platform serves it from the hot
-  server, and the warning lists those routes. With no literal matcher, that is
-  every API route.
+  `dedicated`. An API route its literal `config.matcher` rules out runs as
+  before. Any other API route answers 503 on Workers rather than run without
+  the middleware, until the platform serves it from the hot server, and the
+  warning lists those routes. With no literal matcher, that is every API
+  route. A matcher counts as literal only when the middleware module never
+  reads `config` again, since `config.matcher.push(...)` or
+  `Object.assign(config, ...)` would make it match more than it says. Another
+  module that imports `config` and changes it is not seen.
 
 Middleware that only generates code where a request can run it keeps running
 in Workers, with a warning. A dependency often holds such code without ever
@@ -135,7 +142,8 @@ around it, as the Node server does. It caps the request body at
 
 An edge strips the `x-vura-middleware` headers before it answers. The
 manifest's middleware entry carries the `config.matcher` patterns when they
-are literals, and `middlewareMayRun` from `@celsian/vura-contract` says
+are literals the module never changes, and `middlewareMayRun` from
+`@celsian/vura-contract` says
 whether a path needs the middleware asked at all.
 
 An error that nothing else catches, in the middleware or elsewhere, gets the

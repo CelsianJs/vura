@@ -104,17 +104,28 @@ export default function middleware(ctx) {
 
 const roots = new Set<string>();
 
-/** Scaffold `files` into a fresh project, run `vura build` there, and return its dist and each warning printed. */
-async function buildApp(files: Record<string, string>): Promise<{ dist: string; warnings: string[] }> {
+/**
+ * Scaffold `files` into a fresh project, run `vura build` there, and return
+ * its root, its dist and each warning printed. `packages` are linked in from
+ * the CLI's own node_modules, what-framework always among them.
+ */
+async function buildApp(files: Record<string, string>, packages: string[] = []): Promise<{ root: string; dist: string; warnings: string[] }> {
   const root = mkdtempSync(join(tmpdir(), 'vura-serverless-functions-'));
   roots.add(root);
   mkdirSync(join(root, 'node_modules'));
-  symlinkSync(fileURLToPath(new URL('../node_modules/what-framework', import.meta.url)), join(root, 'node_modules/what-framework'), 'junction');
+  for (const name of ['what-framework', ...packages]) {
+    symlinkSync(fileURLToPath(new URL(`../node_modules/${name}`, import.meta.url)), join(root, 'node_modules', name), 'junction');
+  }
   writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module' }) + '\n');
   for (const [file, content] of Object.entries(files)) {
     mkdirSync(join(root, file, '..'), { recursive: true });
     writeFileSync(join(root, file), content);
   }
+  return { root, ...await buildIn(root) };
+}
+
+/** Run `vura build` in `root`, returning its dist and each warning printed. */
+async function buildIn(root: string): Promise<{ dist: string; warnings: string[] }> {
   const cwd = process.cwd();
   const { log, warn } = console;
   const warnings: string[] = [];
@@ -446,6 +457,12 @@ export default function Page() { return <p>{'${name}:' + String(useLoaderData().
       'src/pages/global.tsx': page('GLOBAL', "return { value: new globalThis.Function('return 1')() };", loaderData),
       'src/pages/alias.tsx': page('ALIAS', "const C = Function; return { value: new C('return 1')() };", loaderData),
       'src/pages/wasm.tsx': page('WASM', 'return { value: typeof await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])) };', loaderData),
+      // ajv's compileSchema: new Function in a try whose catch logs and rethrows.
+      'src/pages/ajv.tsx': page('AJV', "return { value: compile('return 1')() };",
+        loaderData + "function compile(source) { try { return new Function('self', source); } catch (e) { console.error(e); throw e; } }\n"),
+      // eta's compile: an aliased Function in a try whose catch rethrows.
+      'src/pages/eta.tsx': page('ETA', "return { value: compile('return 2')() };",
+        loaderData + "function compile(source) { try { const ctor = Function; return new ctor('it', source); } catch (e) { if (e instanceof SyntaxError) throw new Error('parse: ' + e.message); throw e; } }\n"),
       // Look like code generation and are not, or run only at startup.
       'src/pages/method.tsx': page('METHOD', 'return { value: new Interpreter().run(2) };',
         loaderData + 'class Interpreter { eval(node) { return node * 2; } run(node) { return this.eval(node); } }\n'),
@@ -453,9 +470,17 @@ export default function Page() { return <p>{'${name}:' + String(useLoaderData().
       'src/pages/guarded.tsx': page('GUARDED', "try { new Function(''); return { value: 'allowed' }; } catch { return { value: 'refused' }; }", loaderData),
       'src/lib/compiled.ts': "export const viaFunction = new globalThis.Function('return 40')();\nexport const viaEval = (0, eval)('2');\n",
       'src/pages/startup.tsx': page('STARTUP', 'return { value: viaFunction + viaEval };', loaderData + "import { viaFunction, viaEval } from '../lib/compiled';\n"),
-    });
-    const kept = ['/guarded', '/method', '/ok', '/startup', '/string'];
-    const hot = ['/sqlite', '/codegen', '/call', '/indirect', '/global', '/alias', '/wasm'];
+      // zod 4 aliases Function for its JIT, and turns the JIT off on Workers.
+      'src/pages/zod.tsx': page('ZOD', "const user = User.parse({ name: 'Ada', age: 36 }); return { value: user.name + '/' + user.age + '/' + User.safeParse({ name: 1 }).success };",
+        loaderData + "import { z } from 'zod';\nconst User = z.object({ name: z.string(), age: z.number().int() });\n"),
+      // Code generation the scan finds, kept in the Worker by the page's own say.
+      'src/pages/trusted.tsx': `${loaderData}export const page = { mode: 'server', compute: { class: 'function' } };
+export async function loader() { const later = () => new Function('return 1'); return { value: typeof later }; }
+export default function Page() { return <p>{'TRUSTED:' + useLoaderData().value}</p>; }
+`,
+    }, ['zod']);
+    const kept = ['/guarded', '/method', '/ok', '/startup', '/string', '/trusted', '/zod'];
+    const hot = ['/sqlite', '/codegen', '/call', '/indirect', '/global', '/alias', '/wasm', '/ajv', '/eta'];
     const manifest = readManifest(app.dist);
     expect(manifest.functions!.map(fn => fn.name)).toEqual(['vura_pages']);
     expect(manifest.functions![0]!.routes.map(route => route.pattern).sort()).toEqual(kept);
@@ -465,12 +490,15 @@ export default function Page() { return <p>{'${name}:' + String(useLoaderData().
     expect(app.warnings[0]).toContain('node:sqlite');
     for (const pattern of hot) expect(app.warnings[0]).toContain(`src/pages${pattern}.tsx stays on the hot server`);
     expect(app.warnings[0]).toContain('WebAssembly.compile');
-    for (const pattern of kept) expect(app.warnings[0]).not.toContain(`src/pages${pattern}.tsx`);
+    for (const pattern of kept.filter(p => p !== '/trusted')) expect(app.warnings[0]).not.toContain(`src/pages${pattern}.tsx`);
+    expect(app.warnings[0]).toContain("src/pages/trusted.tsx uses Function where a request can run it (src/pages/trusted.tsx), which workerd refuses after startup. It stays in vura_pages because it says compute: { class: 'function' }.");
     expect(app.warnings[0]).not.toContain('src/lib/compiled.ts');
+    expect(app.warnings[0]).not.toContain('zod');
 
     // What the build kept renders in workerd, the startup code generation included.
     await withFunction('vura_pages', async (mf) => {
-      for (const [path, text] of [['/ok', 'OK:fine'], ['/method', 'METHOD:4'], ['/string', 'STRING:10'], ['/guarded', 'GUARDED:refused'], ['/startup', 'STARTUP:42']]) {
+      for (const [path, text] of [['/ok', 'OK:fine'], ['/method', 'METHOD:4'], ['/string', 'STRING:10'], ['/guarded', 'GUARDED:refused'],
+        ['/startup', 'STARTUP:42'], ['/zod', 'ZOD:Ada/36/false'], ['/trusted', 'TRUSTED:function']]) {
         const res = await mf.dispatchFetch(`https://app.example${path}`);
         expect(res.status, path).toBe(200);
         expect(await res.text(), path).toContain(text);
@@ -525,6 +553,10 @@ export default function middleware(ctx) {
     expect(app.warnings).toHaveLength(1);
     expect(app.warnings[0]).toContain('src/middleware.ts uses eval');
     expect(app.warnings[0]).toContain('node_modules/legacy-helper/index.js');
+    // A warning that leaves nothing out does not stop the stage from being
+    // cached, and a cached build prints it again.
+    expect(existsSync(join(app.root, '.vura', 'cache', 'build', 'platform-functions.json'))).toBe(true);
+    expect((await buildIn(app.root)).warnings).toEqual(app.warnings);
     await withFunction('api_admin_secret', async (mf) => {
       const denied = await mf.dispatchFetch('https://app.example/api/admin/secret');
       expect(denied.status).toBe(401);
@@ -571,6 +603,56 @@ export default function middleware(ctx) {
       const res = await mf.dispatchFetch('https://app.example/api/public');
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ public: true });
+    }, app.dist);
+  }, 60_000);
+
+  // The runtime reads config.matcher after the module ran, so a module that
+  // changes it matches more than its literal says.
+  for (const [how, change] of [
+    ['push', "config.matcher.push('/api/admin/:path*');"],
+    ['Object.assign', "Object.assign(config, { matcher: ['/dashboard', '/api/admin/:path*'] });"],
+    ['a reassigned matcher', "config.matcher = ['/dashboard', '/api/admin/:path*'];"],
+  ] as const) {
+    it(`treats a matcher changed by ${how} as no literal matcher when the middleware cannot load`, async () => {
+      const app = await buildApp({
+        'src/middleware.ts': `import { DatabaseSync } from 'node:sqlite';
+export const config = { matcher: ['/dashboard'] };
+${change}
+export default function middleware(ctx) {
+  if (!DatabaseSync || !ctx.cookies.has('session')) return ctx.deny(401);
+}
+`,
+        'src/api/admin/secret.ts': "export async function GET() { return { secret: 'TOP' }; }\n",
+      });
+      expect(app.warnings[0]).toContain('from the hot server: /api/admin/secret.');
+      await withFunction('api_admin_secret', async (mf) => {
+        const res = await mf.dispatchFetch('https://app.example/api/admin/secret');
+        expect(res.status).toBe(503);
+        expect(await res.text()).not.toContain('TOP');
+      }, app.dist);
+    }, 60_000);
+  }
+
+  it('carries no matcher for middleware that changes its own, so the edge asks it about every file', async () => {
+    const app = await buildApp({
+      'src/middleware.ts': `export const config = { matcher: ['/dashboard'] };
+config.matcher.push('/reports/:path*', '/api/admin/:path*');
+export default function middleware(ctx) {
+  if (!ctx.cookies.has('session')) return ctx.deny(401);
+}
+`,
+      'src/api/admin/secret.ts': "export async function GET() { return { secret: 'TOP' }; }\n",
+    });
+    const manifest = readManifest(app.dist);
+    expect(manifest.functions).toEqual([{ name: 'vura_middleware', kind: 'middleware', routes: [] }]);
+    expect(middlewareMayRun(manifest, '/reports/q3.txt')).toBe(true);
+    await withFunction('vura_middleware', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/reports/q3.txt');
+      expect(res.status).toBe(401);
+      expect(res.headers.get('x-vura-middleware')).toBe('respond');
+    }, app.dist);
+    await withFunction('api_admin_secret', async (mf) => {
+      expect((await mf.dispatchFetch('https://app.example/api/admin/secret')).status).toBe(401);
     }, app.dist);
   }, 60_000);
 
