@@ -389,17 +389,18 @@ describe('A1.4 success metric', () => {
     //   generated vura_pages, vura_actions and vura_middleware entries, the
     //   API functions' middleware.js, the actions body limit, the Node
     //   built-ins workerd provides, the per-page fallback, the API
-    //   functions' 503 for paths unloadable middleware may guard, one warning,
+    //   functions' 503 when the middleware cannot load, one warning,
     //   the cache stage, and the comments on the one-pages-Worker tradeoff),
     //   new code-generation.ts (the syntax-tree pass that finds eval, Function
     //   and WebAssembly a request can reach, and the file each came from, and
-    //   the check that middleware never reads its config again),
+    //   the middleware's literal matcher, read from its syntax tree),
     //   adapter-pages.ts (+59: a neutral
     //   bundler that takes several entries, virtual modules, external
     //   built-ins and a check-only mode), runtime/middleware.ts (+73:
     //   respondWithMiddleware, middlewareDecision and internalErrorResponse),
     //   build.ts (+33: wiring, build.workerFunctions and the functions table)
-    //   and config.ts (+7). Measured: 13965. Ceiling 13981 (16 lines headroom).
+    //   and config.ts (+7). Measured: 13965, then 13959 once the matcher
+    //   came from the syntax tree. Ceiling 13981 (22 lines headroom).
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(13981);
 
   });

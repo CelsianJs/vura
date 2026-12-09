@@ -15,7 +15,9 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { createServer, type AddressInfo } from 'node:net';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -200,6 +202,90 @@ function readManifest(from = dist): RouteManifest {
 const placementOf = (manifest: RouteManifest, pattern: string) =>
   resolvePagePlacement(manifest, manifest.pages.find(p => p.urlPattern === pattern)!);
 
+/** A port nothing listens on, for one Node server. */
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+
+/** Start the app's Node server (the hot server), request each path in order, and stop it. */
+async function nodeFetch(from: string, paths: string[]): Promise<Array<{ status: number; body: string }>> {
+  const port = await freePort();
+  const child = spawn(process.execPath, [join(from, 'server', 'entry.js')], {
+    cwd: join(from, '..'),
+    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', NODE_ENV: 'production' },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr!.on('data', chunk => { stderr += chunk; });
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  try {
+    for (let tries = 0; ; tries++) {
+      if (child.exitCode !== null || tries === 100) throw new Error(`the Node server did not start: ${stderr}`);
+      try {
+        await fetch(`http://127.0.0.1:${port}/__vura/ready-probe`);
+        break;
+      } catch {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+    const results: Array<{ status: number; body: string }> = [];
+    for (const path of paths) {
+      const res = await fetch(`http://127.0.0.1:${port}${path}`);
+      results.push({ status: res.status, body: await res.text() });
+    }
+    return results;
+  } finally {
+    child.kill();
+    await exited;
+  }
+}
+
+/**
+ * Middleware whose `config.matcher`, as the runtime reads it once the module
+ * ran, covers `pattern` while a literal in the source says only '/dashboard'.
+ * Each is a module Node runs as written. The TS namespace is the exception
+ * that proves the reading: its top-level literal is what the runtime reads.
+ */
+const CHANGED_MATCHERS: Array<[string, (pattern: string) => Record<string, string>]> = [
+  ['direct eval', pattern => ({
+    'src/middleware.ts': `export const config = { matcher: ['/dashboard'] };\neval("config.matcher.push('${pattern}')");\n`,
+  })],
+  ['a namespace import of itself', pattern => ({
+    'src/middleware.ts': `import * as own from './middleware';\nexport const config = { matcher: ['/dashboard'] };\nown.config.matcher.push('${pattern}');\n`,
+  })],
+  ['a named import of itself', pattern => ({
+    'src/middleware.ts': `import { config as own } from './middleware';\nexport const config = { matcher: ['/dashboard'] };\nown.matcher.push('${pattern}');\n`,
+  })],
+  ['a helper that imports config back', pattern => ({
+    'src/middleware.ts': `import { protect } from './lib/protect';\nexport const config = { matcher: ['/dashboard'] };\nprotect('${pattern}');\n`,
+    'src/lib/protect.ts': "import { config } from '../middleware';\nexport function protect(pattern: string) { config.matcher.push(pattern); }\n",
+  })],
+  ['&& after the literal', pattern => ({
+    'src/middleware.ts': `export const config = { matcher: ['/dashboard'] } && { matcher: ['/dashboard', '${pattern}'] };\n`,
+  })],
+  ['a TS namespace that declares its own config first', pattern => ({
+    'src/middleware.ts': `namespace Legacy { export const config = { matcher: ['/dashboard'] }; }\nexport const config = { matcher: ['/dashboard', '${pattern}'] };\n`,
+  })],
+  ['push', pattern => ({
+    'src/middleware.ts': `export const config = { matcher: ['/dashboard'] };\nconfig.matcher.push('${pattern}');\n`,
+  })],
+  ['Object.assign', pattern => ({
+    'src/middleware.ts': `export const config = { matcher: ['/dashboard'] };\nObject.assign(config, { matcher: ['/dashboard', '${pattern}'] });\n`,
+  })],
+  ['a reassigned matcher', pattern => ({
+    'src/middleware.ts': `export const config = { matcher: ['/dashboard'] };\nconfig.matcher = ['/dashboard', '${pattern}'];\n`,
+  })],
+];
+
+const SESSION_GATE = `export default function middleware(ctx) {
+  if (!ctx.cookies.has('session')) return ctx.deny(401);
+}
+`;
+
 describe('vura build: serverless pages, actions and middleware', () => {
   it('lists the emitted functions in the manifest, and places each page', () => {
     const manifest = readManifest();
@@ -376,7 +462,7 @@ describe('vura build: serverless pages, actions and middleware', () => {
       const res = await mf.dispatchFetch('https://app.example/__vura/action', {
         method: 'POST',
         headers: { 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-vura-action': 'greet#greet' },
-        body: JSON.stringify({ args: ['x'.repeat(20 * 1024 * 1024)] }),
+        body: JSON.stringify({ args: ['x'.repeat(2 * 1024 * 1024)] }),
       });
       expect(res.status).toBe(413);
       expect(await res.json()).toMatchObject({ statusCode: 413, code: 'PAYLOAD_TOO_LARGE', error: expect.stringContaining('1048576 byte limit') });
@@ -460,6 +546,8 @@ export default function Page() { return <p>{'${name}:' + String(useLoaderData().
       // ajv's compileSchema: new Function in a try whose catch logs and rethrows.
       'src/pages/ajv.tsx': page('AJV', "return { value: compile('return 1')() };",
         loaderData + "function compile(source) { try { return new Function('self', source); } catch (e) { console.error(e); throw e; } }\n"),
+      // A literal probe in a try is still code generation when the catch rethrows the refusal.
+      'src/pages/rethrow.tsx': page('RETHROW', "try { return { value: new Function('return 3')() }; } catch (e) { console.error(e); throw e; }", loaderData),
       // eta's compile: an aliased Function in a try whose catch rethrows.
       'src/pages/eta.tsx': page('ETA', "return { value: compile('return 2')() };",
         loaderData + "function compile(source) { try { const ctor = Function; return new ctor('it', source); } catch (e) { if (e instanceof SyntaxError) throw new Error('parse: ' + e.message); throw e; } }\n"),
@@ -480,7 +568,7 @@ export default function Page() { return <p>{'TRUSTED:' + useLoaderData().value}<
 `,
     }, ['zod']);
     const kept = ['/guarded', '/method', '/ok', '/startup', '/string', '/trusted', '/zod'];
-    const hot = ['/sqlite', '/codegen', '/call', '/indirect', '/global', '/alias', '/wasm', '/ajv', '/eta'];
+    const hot = ['/sqlite', '/codegen', '/call', '/indirect', '/global', '/alias', '/wasm', '/ajv', '/rethrow', '/eta'];
     const manifest = readManifest(app.dist);
     expect(manifest.functions!.map(fn => fn.name)).toEqual(['vura_pages']);
     expect(manifest.functions![0]!.routes.map(route => route.pattern).sort()).toEqual(kept);
@@ -567,7 +655,7 @@ export default function middleware(ctx) {
     }, app.dist);
   }, 60_000);
 
-  it('answers 503 on the API routes middleware a Worker cannot load may guard, and says so', async () => {
+  it('answers 503 on every API route when middleware a Worker cannot load, whatever its matcher says, and says so', async () => {
     const app = await buildApp({
       'src/middleware.ts': `import { DatabaseSync } from 'node:sqlite';
 export const config = { matcher: ['/api/admin/:path*', '/dashboard'] };
@@ -582,78 +670,88 @@ export default function middleware(ctx) {
     expect(app.warnings).toHaveLength(1);
     expect(app.warnings[0]).toContain('src/middleware.ts cannot run in a Worker');
     expect(app.warnings[0]).toContain('node:sqlite');
-    expect(app.warnings[0]).toContain('answer 503 on Workers rather than run unguarded, until a platform serves them from the hot server: /api/admin/secret.');
-    expect(app.warnings[0]).not.toContain('/api/public');
+    expect(app.warnings[0]).toContain(' API routes answer 503 on Workers rather than run without it, until a platform serves them from the hot server: ');
+    for (const route of ['/api/admin/secret', '/api/public']) expect(app.warnings[0]).toContain(route);
     const manifest = readManifest(app.dist);
     expect(manifest.functions).toEqual([]);
     expect(resolveMiddlewarePlacement(manifest)).toBe('dedicated');
     expect(placementOf(manifest, '/dashboard')).toEqual({ placement: 'dedicated' });
     for (const name of ['vura_pages', 'vura_middleware']) expect(existsSync(join(app.dist, 'functions', name))).toBe(false);
 
-    await withFunction('api_admin_secret', async (mf) => {
-      const res = await mf.dispatchFetch('https://app.example/api/admin/secret', { headers: { cookie: 'session=1' } });
-      expect(res.status).toBe(503);
-      expect(res.headers.get('content-type')).toBe('application/json');
-      expect(res.headers.get('cache-control')).toBe('private, no-store');
-      expect(res.headers.get('x-content-type-options')).toBe('nosniff');
-      expect(await res.json()).toEqual({ error: 'Service Unavailable' });
-    }, app.dist);
-    // A route the matcher rules out runs as API functions ran before middleware.
-    await withFunction('api_public', async (mf) => {
-      const res = await mf.dispatchFetch('https://app.example/api/public');
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ public: true });
-    }, app.dist);
+    // The matcher is not consulted: a module that ran can cover more than its literal.
+    for (const [fn, path] of [['api_admin_secret', '/api/admin/secret'], ['api_public', '/api/public']]) {
+      await withFunction(fn, async (mf) => {
+        const res = await mf.dispatchFetch(`https://app.example${path}`, { headers: { cookie: 'session=1' } });
+        expect(res.status, path).toBe(503);
+        expect(res.headers.get('content-type')).toBe('application/json');
+        expect(res.headers.get('cache-control')).toBe('private, no-store');
+        expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+        expect(await res.json()).toEqual({ error: 'Service Unavailable' });
+      }, app.dist);
+    }
   }, 60_000);
 
-  // The runtime reads config.matcher after the module ran, so a module that
-  // changes it matches more than its literal says.
-  for (const [how, change] of [
-    ['push', "config.matcher.push('/api/admin/:path*');"],
-    ['Object.assign', "Object.assign(config, { matcher: ['/dashboard', '/api/admin/:path*'] });"],
-    ['a reassigned matcher', "config.matcher = ['/dashboard', '/api/admin/:path*'];"],
-  ] as const) {
-    it(`treats a matcher changed by ${how} as no literal matcher when the middleware cannot load`, async () => {
+  for (const [how, shape] of CHANGED_MATCHERS) {
+    it(`answers 503 on a guarded API route when middleware a Worker cannot load changes its matcher by ${how}`, async () => {
+      const files = shape('/api/admin/:path*');
       const app = await buildApp({
-        'src/middleware.ts': `import { DatabaseSync } from 'node:sqlite';
-export const config = { matcher: ['/dashboard'] };
-${change}
-export default function middleware(ctx) {
+        ...files,
+        'src/middleware.ts': `import { DatabaseSync } from 'node:sqlite';\n${files['src/middleware.ts']}export default function middleware(ctx) {
   if (!DatabaseSync || !ctx.cookies.has('session')) return ctx.deny(401);
 }
 `,
         'src/api/admin/secret.ts': "export async function GET() { return { secret: 'TOP' }; }\n",
       });
-      expect(app.warnings[0]).toContain('from the hot server: /api/admin/secret.');
+      expect(resolveMiddlewarePlacement(readManifest(app.dist))).toBe('dedicated');
       await withFunction('api_admin_secret', async (mf) => {
         const res = await mf.dispatchFetch('https://app.example/api/admin/secret');
         expect(res.status).toBe(503);
         expect(await res.text()).not.toContain('TOP');
       }, app.dist);
     }, 60_000);
+
+    it(`gives the edge no matcher to skip files by when middleware changes its matcher by ${how}`, async () => {
+      const files = shape('/reports/:path*');
+      const app = await buildApp({
+        ...files,
+        'src/middleware.ts': files['src/middleware.ts'] + SESSION_GATE,
+        'public/reports/q3.txt': 'Q3 SECRET',
+      });
+      const manifest = readManifest(app.dist);
+      const literal = how.startsWith('a TS namespace') ? { matcher: ['/dashboard', '/reports/:path*'] } : {};
+      expect(manifest.functions).toEqual([{ name: 'vura_middleware', kind: 'middleware', routes: [], ...literal }]);
+      expect(middlewareMayRun(manifest, '/reports/q3.txt')).toBe(true);
+      // What the edge asks: the Worker runs the module and guards the file.
+      await withFunction('vura_middleware', async (mf) => {
+        const res = await mf.dispatchFetch('https://app.example/reports/q3.txt');
+        expect(res.status).toBe(401);
+        expect(res.headers.get('x-vura-middleware')).toBe('respond');
+      }, app.dist);
+      // The hot server guards it too: the change is real, not an artifact of the Worker.
+      const [node] = await nodeFetch(app.dist, ['/reports/q3.txt']);
+      expect(node!.status).toBe(401);
+      expect(node!.body).not.toContain('Q3 SECRET');
+    }, 60_000);
   }
 
-  it('carries no matcher for middleware that changes its own, so the edge asks it about every file', async () => {
+  it('keeps the literal matcher when only a page changes its own copy of config, as Node does', async () => {
     const app = await buildApp({
-      'src/middleware.ts': `export const config = { matcher: ['/dashboard'] };
-config.matcher.push('/reports/:path*', '/api/admin/:path*');
-export default function middleware(ctx) {
-  if (!ctx.cookies.has('session')) return ctx.deny(401);
-}
+      'src/middleware.ts': `export const config = { matcher: ['/dashboard'] };\n${SESSION_GATE}`,
+      'src/pages/admin.tsx': `import { config } from '../middleware';
+config.matcher.push('/reports/:path*');
+export const page = { mode: 'server' };
+export default function Admin() { return <p>ADMIN:{config.matcher.join(',')}</p>; }
 `,
-      'src/api/admin/secret.ts': "export async function GET() { return { secret: 'TOP' }; }\n",
+      'public/reports/q3.txt': 'Q3 SECRET',
     });
     const manifest = readManifest(app.dist);
-    expect(manifest.functions).toEqual([{ name: 'vura_middleware', kind: 'middleware', routes: [] }]);
-    expect(middlewareMayRun(manifest, '/reports/q3.txt')).toBe(true);
-    await withFunction('vura_middleware', async (mf) => {
-      const res = await mf.dispatchFetch('https://app.example/reports/q3.txt');
-      expect(res.status).toBe(401);
-      expect(res.headers.get('x-vura-middleware')).toBe('respond');
-    }, app.dist);
-    await withFunction('api_admin_secret', async (mf) => {
-      expect((await mf.dispatchFetch('https://app.example/api/admin/secret')).status).toBe(401);
-    }, app.dist);
+    expect(manifest.functions!.find(fn => fn.kind === 'middleware')).toEqual({ name: 'vura_middleware', kind: 'middleware', routes: [], matcher: ['/dashboard'] });
+    expect(middlewareMayRun(manifest, '/reports/q3.txt')).toBe(false);
+    // The page ran its push first, and the middleware still reads its own literal.
+    const [admin, file] = await nodeFetch(app.dist, ['/admin', '/reports/q3.txt']);
+    expect(admin!.status).toBe(200);
+    expect(admin!.body).toContain('/reports/:path*');
+    expect(file).toEqual({ status: 200, body: 'Q3 SECRET' });
   }, 60_000);
 
   it('answers 503 on every API route when middleware a Worker cannot load has no literal matcher', async () => {

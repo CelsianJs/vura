@@ -416,9 +416,9 @@ export function resolvePagePlacement(manifest: RouteManifest, page: PageRoute): 
  * - `function`: in Workers. The pages and API functions run it, and the
  *   middleware function answers for static files.
  * - `dedicated`: only on the hot server, because the build could not bundle it
- *   for a Worker. This build's API functions answer 503 on a path it may match
- *   rather than run without it, so serve the API routes, server pages and
- *   files it may match from the hot server.
+ *   for a Worker. This build's API functions answer 503 on every path but the
+ *   framework's own rather than run without it, so serve the API routes,
+ *   server pages and files it may match from the hot server.
  * - `legacy`: a build without a function table, from before it existed or
  *   with Worker functions turned off. Its API functions run without the
  *   middleware, as they always did.

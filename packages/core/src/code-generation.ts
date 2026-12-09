@@ -31,6 +31,7 @@ interface Node {
 interface ParsedFile {
   program: Node;
   comments?: Array<{ type: string; value: string; start: number }>;
+  errors?: unknown[];
 }
 
 /** A use a request can reach, and the input file it came from, when the bundle says. */
@@ -203,22 +204,49 @@ export async function requestTimeCodeGeneration(code: string, inputs: ReadonlySe
   return [...uses.values()];
 }
 
+/** `x as T`, `x satisfies T`, `<T>x`: the expression inside. */
+function withoutTypes(node: Node | undefined): Node | undefined {
+  while (node && ['TSAsExpression', 'TSSatisfiesExpression', 'TSTypeAssertion'].includes(node.type)) node = node.expression as Node;
+  return node;
+}
+
+const keyName = (key: Node) => key.type === 'Identifier' ? key.name as string : key.type === 'StringLiteral' ? key.value as string : null;
+
 /**
- * Whether a module reads its top-level binding `name` nowhere but where it is
- * declared, so other modules see the literal it was declared with. Any other
- * read, such as `config.matcher.push(...)` or `Object.assign(config, ...)`, or
- * source that does not parse, answers false.
+ * The middleware's `config.matcher`, when its source states it as a literal
+ * the runtime is sure to read: a top-level `export const config = { ... }`
+ * holding only plain properties, `matcher` a string or an array of strings,
+ * and `config` read nowhere else in the module. Direct `eval` counts as a
+ * read. Anything else, or source that does not parse cleanly, answers
+ * undefined: the middleware may run on any path. Whether another module
+ * imports `config` back is the caller's to check, by the import graph.
  */
-export async function onlyDeclared(source: string, name: string, filePath: string): Promise<boolean> {
+export async function literalMatcher(source: string, filePath: string): Promise<string[] | undefined> {
   const plugins = /\.[mc]?tsx?$/.test(filePath) ? (filePath.endsWith('x') ? ['typescript', 'jsx'] : ['typescript']) : ['jsx'];
+  let file: ParsedFile;
   try {
-    let read = false;
-    walk((await parseModule(source, plugins)).program, (node, parent, key) => {
-      if (node.type === 'Identifier' && node.name === name && !(parent && isName(parent, key))) read = true;
-      return !read;
-    });
-    return !read;
+    file = await parseModule(source, plugins);
   } catch {
-    return false;
+    return undefined;
   }
+  if ((file.errors ?? []).length > 0) return undefined;
+  const declarator = (file.program.body as Node[]).flatMap(statement => {
+    const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration as Node | null : null;
+    return declaration?.type === 'VariableDeclaration' && declaration.kind === 'const' ? declaration.declarations as Node[] : [];
+  }).find(candidate => isIdentifier(candidate.id, new Set(['config'])));
+  const object = withoutTypes(declarator?.init as Node | undefined);
+  if (object?.type !== 'ObjectExpression') return undefined;
+  const properties = object.properties as Node[];
+  if (!properties.every(property => property.type === 'ObjectProperty' && !property.computed)) return undefined;
+  const matchers = properties.filter(property => keyName(property.key as Node) === 'matcher');
+  if (matchers.length !== 1) return undefined;
+  const value = matchers[0]!.value as Node;
+  const items = value.type === 'ArrayExpression' ? value.elements as Array<Node | null> : [value];
+  if (items.length === 0 || !items.every(item => item?.type === 'StringLiteral' && (item.value as string).startsWith('/'))) return undefined;
+  let read = false;
+  walk(file.program, (node, parent, key) => {
+    if (isIdentifier(node, new Set(['config', 'eval'])) && !(parent && isName(parent, key))) read = true;
+    return !read;
+  });
+  return read ? undefined : items.map(item => item!.value as string);
 }

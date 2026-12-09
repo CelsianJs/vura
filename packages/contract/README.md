@@ -162,8 +162,8 @@ is shipped: support must be proven by the caller, not guessed from provider name
 
 At most one entry has each kind, and names are unique. A `middleware` entry
 may carry `matcher`, the patterns of the middleware's `config.matcher`, when
-they are literals the module never changes. Without it, the middleware may run
-on any path.
+the build is sure the runtime reads them as written. Without it, the
+middleware may run on any path.
 
 The build writes the table, empty if need be, whenever the app has server
 pages, actions or middleware. It leaves it out for an app with none of them,
@@ -185,9 +185,9 @@ validated it and still does not. `{ class: 'function' }` or no `compute` gives
 - `function`: in Workers. The `pages` and API functions run it, and the
   `middleware` function answers for static files.
 - `dedicated`: only on the hot server. The table has no `middleware` entry.
-  This build's API functions answer 503 on a path it may match rather than run
-  without it. Serve API routes, server pages and the files it may match from
-  the hot server.
+  This build's API functions answer 503 on every path but the framework's own
+  rather than run without it. Serve API routes, server pages and the files it
+  may match from the hot server.
 - `legacy`: no table. API functions run without it, as before the table.
 
 `middlewareMayRun(manifest, pathname)` says whether the middleware may run

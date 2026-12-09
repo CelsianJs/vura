@@ -106,14 +106,10 @@ on the hot server, and one warning names it:
 - Server actions that cannot be bundled, or that generate code the same way.
 - Middleware that cannot be bundled. Every server page then stays on the hot
   server too, and the manifest says so: `resolveMiddlewarePlacement` gives
-  `dedicated`. An API route its literal `config.matcher` rules out runs as
-  before. Any other API route answers 503 on Workers rather than run without
-  the middleware, until the platform serves it from the hot server, and the
-  warning lists those routes. With no literal matcher, that is every API
-  route. A matcher counts as literal only when the middleware module never
-  reads `config` again, since `config.matcher.push(...)` or
-  `Object.assign(config, ...)` would make it match more than it says. Another
-  module that imports `config` and changes it is not seen.
+  `dedicated`. Every API route then answers 503 on Workers rather than run
+  without the middleware, until the platform serves it from the hot server,
+  and the warning lists those routes. The matcher does not narrow that: a
+  module that ran can match more than its source says.
 
 Middleware that only generates code where a request can run it keeps running
 in Workers, with a warning. A dependency often holds such code without ever
@@ -141,10 +137,19 @@ around it, as the Node server does. It caps the request body at
   `cache-control: private, no-store`.
 
 An edge strips the `x-vura-middleware` headers before it answers. The
-manifest's middleware entry carries the `config.matcher` patterns when they
-are literals the module never changes, and `middlewareMayRun` from
-`@celsian/vura-contract` says
-whether a path needs the middleware asked at all.
+manifest's middleware entry carries the `config.matcher` patterns when the
+runtime is sure to read them as written, and `middlewareMayRun` from
+`@celsian/vura-contract` says whether a path needs the middleware asked at
+all. The build carries them only when:
+
+- the module has a top-level `export const config = { ... }`, with only plain
+  properties (a type assertion or `satisfies` around it is fine);
+- `matcher` is a string or an array of strings;
+- the module reads `config` nowhere else, and has no direct `eval`;
+- no module the middleware imports, the middleware itself included, imports
+  the middleware back.
+
+Otherwise the entry has no matcher, and the middleware may run on any path.
 
 An error that nothing else catches, in the middleware or elsewhere, gets the
 Node server's answer: a 500 with `{"error":"Internal Server Error"}` and
