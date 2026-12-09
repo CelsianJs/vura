@@ -1,0 +1,229 @@
+<!-- description: What vura build writes into dist/, where each page, API route and bundle ends up, and why each one is bundled separately. -->
+# Build output
+
+`vura build` writes everything into `dist/`. This page describes what ends up
+where, and the one property of it that changes how you write code.
+
+Each CLI build prepares its artifacts in a staging directory. After the build
+and adapter finish, the CLI moves the previous `dist/` to a backup and renames
+the staged output into place. Readers can briefly see no `dist/` between the
+two renames. Start production processes from the completed build output.
+
+A failure before publication leaves the previous output in place. If the final
+rename fails, the CLI attempts to restore the backup. If that also fails or
+publication is interrupted, check `.vura-build-lock/`. After confirming no
+publisher is running, restore `.vura-build-lock/dist` to `dist/` if `dist/` is
+missing and the backup exists. Remove the lock directory once the desired
+output is in place, then retry the build.
+
+```
+dist/
+  server/
+    entry.js            the server, self-contained
+    package.json        { "type": "module" }
+    pages/**            server and hybrid page modules, and their layouts
+    api/**              API route modules
+    actions/**          server action modules
+    middleware.js       src/middleware.ts, if the project has one
+  static/
+    index.html          prerendered static and hybrid pages
+    <route>/index.html
+    _then/pages/*.js    browser bundles for client and hybrid pages, content-hashed
+    _then/pages/_chunks/*.js  code those bundles share (only with build.splitting)
+  public/**             authored downloads and other public assets
+  precompressed-public/**  generated encodings of public assets for the Node server
+  functions/**          per-route bundles for serverless targets
+  package.json          { "type": "module" } + pinned runtime dependencies
+```
+
+Run the server with `node dist/server/entry.js`; that is what a Dockerfile's
+`CMD` points at too. `dist/static/` is what a CDN serves.
+
+Each client or hybrid page gets one self-contained browser bundle, named after
+its content so it can be cached forever; the built-in server sends it as
+`immutable`.
+
+With `build.splitting: true`, a module that more than one page's entry imports
+goes into a shared chunk under `_then/pages/_chunks/`, and each page's HTML
+preloads the chunks its entry needs (`<link rel="modulepreload">`). A visit then
+downloads fewer bytes in total, since What Framework arrives once for the whole
+site, but the first page makes one request per chunk instead of one. Turn it
+on when your server or CDN speaks HTTP/2 or HTTP/3; the built-in Node server
+speaks HTTP/1.1.
+
+---
+
+## Incremental build cache and parallel precompression
+
+`vura build` keeps a content-addressed build cache under `.vura/cache/build` so
+warm rebuilds skip unchanged esbuild stages and compression work:
+
+- **Content-addressed stage cache:** each build stage is keyed by a SHA-256 hash
+  of its actual esbuild metafile inputs (project source files hashed by content,
+  `node_modules` inputs fingerprinted by size/mtime/inode stat metadata),
+  combined with `package.json`, `vura.config.*`, Node/esbuild/What versions, and
+  core build-module signatures.
+- **Reflink restores and overlapped writes:** unchanged stage outputs restore
+  with copy-on-write reflinks (`COPYFILE_FICLONE`) when the filesystem supports
+  them. Background cache writes overlap with subsequent build phases and flush
+  before atomic `dist/` publication.
+- **Fresh build-time rendering:** static and hybrid page HTML rendering always
+  executes fresh so dynamic build-time loaders stay current.
+- **Parallel precompression:** compressible assets of 1 KiB or larger are
+  precompressed to `.br` (Brotli quality 9 with adaptive `BROTLI_PARAM_LGWIN`
+  capped at 16 / 64 KiB to keep encoder memory bounded) and `.gz` (level 9),
+  cached by source content hash. Up to 16 workers restore cached variants in
+  parallel while a 4-slot semaphore caps concurrent native encoders.
+- **Bypass the cache:** set `VURA_NO_CACHE=1` to force a cold build without
+  reading or writing `.vura/cache/build`.
+
+---
+
+## Each server module is bundled separately
+
+This is worth knowing before you write anything that expects shared state.
+
+`dist/server/entry.js` inlines its dependencies. The modules beside it (a page,
+an API route, an action, middleware) are each bundled on their own, and each
+resolves `@celsian/vura-core` through an internal shim that inlines **its own
+copy** of the runtime. Every page and every layout is its own bundle.
+
+The upside is that a serverless target can ship one route without the rest of
+the application. The consequence is that **a module-level value is not shared
+between them**.
+
+```ts
+// src/lib/cache.ts
+export const cache = new Map();   // NOT one Map in a built app
+```
+
+A page and an API route that both import this get a `Map` each. In `vura dev`
+they share one, because dev loads modules through Node's cache, so this is a
+class of bug that only appears in production.
+
+**For genuinely process-wide state, key it on a symbol:**
+
+```ts
+const KEY = Symbol.for('myapp.cache');
+const store = globalThis as unknown as { [KEY]?: Map<string, unknown> };
+export const cache = (store[KEY] ??= new Map());
+```
+
+`Symbol.for` returns the same symbol for the same string in every copy, so
+every bundle reaches the same object. Vura's own loader context and action
+registry work exactly this way.
+
+For state that must survive a restart or be shared across instances, this is
+still the wrong tool. Use a database, or Redis, or a [hot route](/ladder/4-hot)
+if you want it in memory and addressable.
+
+### `instanceof` across the boundary
+
+The same split means a class from `@celsian/vura-core` is a different class
+object in each bundle:
+
+```ts
+// in an API route
+throw notFound('No such user');
+```
+
+```ts
+// somewhere in the entry bundle
+if (err instanceof HttpError) { … }   // false, for the error above
+```
+
+Vura handles this internally for the errors it raises: every `HttpError` carries
+a `Symbol.for('vura.http-error')` brand, and Vura recognises its own errors by
+that brand rather than by `instanceof`, so a thrown `HttpError` reaches the
+client with the right status from any bundle. A registry symbol is the same
+symbol in every copy, which is exactly what a class is not.
+
+The reverse also holds: an error Vura did not construct does not carry the
+brand, so a library error that happens to have a `statusCode` field cannot pick
+its own HTTP status. It gets a sanitised 500.
+
+If you write your own error class and compare it with `instanceof` across a page
+and an API route, it will not match. Compare a discriminant field instead, or
+use a registry symbol the way Vura does:
+
+```ts
+export class AppError extends Error {
+  readonly kind = 'AppError' as const;
+}
+
+function isAppError(e: unknown): e is AppError {
+  return e instanceof Error && (e as AppError).kind === 'AppError';
+}
+```
+
+---
+
+## What reaches the browser
+
+Only two things: the content-hashed bundles under `dist/static/_then/pages/`,
+and whatever is inlined in a prerendered HTML file.
+
+A `static` page ships **no** framework JavaScript at all. A `client` or
+`hybrid` page ships one bundle, built for the browser, which is where
+`what-framework` is inlined (a browser has no module resolver).
+
+Files under `src/actions/` are never opened for a browser bundle. An import
+that lands there is replaced with a generated fetch stub before the bundler
+reads the file, so a credential in an action module cannot reach the client.
+See [server actions](/reference/actions).
+
+Everything else on the server side keeps `what-framework` external, so a
+running app holds one copy of the framework per process rather than one per
+page.
+
+---
+
+## The generated `package.json` files
+
+Three are written, and the difference between them matters for containers.
+
+| File | Contents |
+|---|---|
+| `dist/package.json` | `{ "type": "module" }` **plus the runtime dependencies** the server bundles kept external, with the version pinned to what the project has installed |
+| `dist/server/package.json` | `{ "type": "module" }` only |
+| `dist/functions/package.json` | `{ "type": "module" }` only |
+
+The two inner ones exist so Node treats those subtrees as ESM even when the
+project itself has no `package.json` or defaults to CommonJS.
+
+The one that carries dependencies is **`dist/package.json`**:
+
+```json
+{
+  "type": "module",
+  "dependencies": { "what-framework": "0.15.0" }
+}
+```
+
+A Dockerfile that copies `dist/` and runs `npm install --omit=dev` from
+`dist/` therefore installs exactly what `entry.js` needs. Running it from
+`dist/server/` installs nothing, which is a container that starts and then dies
+on its first request with `ERR_MODULE_NOT_FOUND`. The
+[Docker guide](/self-host/docker) uses the correct path.
+
+---
+
+## Reproducing a problem
+
+If something works in `vura dev` and not in a built app, the difference is
+almost always one of the above: dev shares module instances and a build does
+not. Build it and boot it:
+
+```bash
+vura build
+node dist/server/entry.js
+```
+
+To see whether a value is inlined rather than imported, look for the import:
+
+```bash
+grep -c "from \"what-framework\"" dist/server/pages/*.js
+```
+
+A server page bundle should import it. If it has no imports at all, it inlined
+a copy.
