@@ -700,14 +700,14 @@ export async function build(
   // they ran middleware, and no pages, actions or middleware functions.
   const workerFunctions = config.build?.workerFunctions !== false;
   const apiMiddleware = workerFunctions && Boolean(manifest.middleware);
-  const apiFunctionNames: string[] = [];
+  const apiFunctions: Array<{ name: string; pattern: string }> = [];
 
   for (const route of serverlessRoutes) {
     const funcName = route.urlPattern.replace(/[/:*]/g, '_').replace(/^_/, '');
     const funcDir = join(functionsDir, funcName);
 
     const entryCode = generateFunctionEntry(route, projectRoot, globalHooksFile, config.security, apiMiddleware);
-    apiFunctionNames.push(funcName);
+    apiFunctions.push({ name: funcName, pattern: route.urlPattern });
     const entryPath = join(funcDir, 'index.js');
     routeJobs.push({ filePath: route.filePath, outfile: join(funcDir, 'route.js') });
     fnCacheOutputs.push(`${funcName}/route.js`);
@@ -807,7 +807,7 @@ export async function build(
   const platform = workerFunctions
     ? await emitPlatformFunctions({
         manifest, projectRoot, outDir, corePackageDir: CORE_PACKAGE_DIR, globalHooksFile, security: config.security,
-        bodyLimit: checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit'), apiFunctions: apiFunctionNames, cache,
+        bodyLimit: checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit'), apiFunctions, cache,
       })
     : { functions: undefined, written: [] };
   for (const file of platform.written) functionsWritten.add(file);

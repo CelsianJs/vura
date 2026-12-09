@@ -182,9 +182,10 @@ validated it and still does not. `{ class: 'function' }` or no `compute` gives
 - `none`: the app has none.
 - `function`: in Workers. The `pages` and API functions run it, and the
   `middleware` function answers for static files.
-- `dedicated`: only on the hot server. The table has no `middleware` entry, so
-  this build's API functions run without it. Serve API routes, server pages
-  and the files it may match from the hot server.
+- `dedicated`: only on the hot server. The table has no `middleware` entry.
+  This build's API functions answer 503 on a path it may match rather than run
+  without it. Serve API routes, server pages and the files it may match from
+  the hot server.
 - `legacy`: no table. API functions run without it, as before the table.
 
 `middlewareMayRun(manifest, pathname)` says whether the middleware may run

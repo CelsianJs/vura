@@ -88,16 +88,29 @@ on the hot server, and one warning names it:
 
 - A page that imports something a Worker lacks, such as `node:sqlite`.
   Only that page is left out.
-- A page whose code reaches `eval` or `new Function`, which Workers refuse.
-  The build looks for both in each bundle and traces them to the pages that
-  import them. A schema compiler that compiles while its module loads is the
-  usual source.
-- Server actions that cannot be bundled, or that reach `eval`.
-- Middleware that cannot be bundled, or that reaches `eval`. Every server page
-  then stays on the hot server too, and each API function runs without it.
-  The manifest says so: `resolveMiddlewarePlacement` gives `dedicated`, and a
-  platform that reads it serves API routes, pages and the files the
-  middleware may match from the hot server.
+- A page whose code generates code where a request can run it. workerd
+  allows `eval`, the `Function` constructor and WebAssembly compiled from
+  bytes while a module loads, and refuses them inside a request with a 500.
+  So code at a module's top level is fine, and so is a `try` whose `catch`
+  handles the refusal. The build reads each bundle's syntax tree for the
+  rest and traces each use to the pages that import it. It catches
+  `eval(...)`, `(0, eval)(...)`, `Function(...)`, `new Function`,
+  `new globalThis.Function`, `const C = Function`, and
+  `WebAssembly.compile`, `compileStreaming`, `instantiate`,
+  `instantiateStreaming` and `Module`. It cannot follow every alias. A page
+  whose code generation it misses can say `compute: { class: 'dedicated' }`.
+- Server actions that cannot be bundled, or that generate code the same way.
+- Middleware that cannot be bundled. Every server page then stays on the hot
+  server too, and the manifest says so: `resolveMiddlewarePlacement` gives
+  `dedicated`. An API function never runs without middleware that may guard
+  it. A route its literal `config.matcher` rules out runs as before. Any other
+  route answers 503 on Workers until the platform serves it from the hot
+  server, and the warning lists those routes. With no literal matcher, that is
+  every API route.
+
+Middleware that only generates code where a request can run it keeps running
+in Workers, with a warning. A dependency often holds such code without ever
+calling it, and turning the middleware off would leave its routes unguarded.
 
 A page with `revalidate` renders on every request in `vura_pages`, which has
 no ISR cache. The warning names it. Mark it dedicated to keep the ISR cache.

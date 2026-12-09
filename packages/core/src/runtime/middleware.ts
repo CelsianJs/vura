@@ -106,7 +106,7 @@ export interface MiddlewareResult {
  * guard 401 its own cache purges would be a debugging nightmare, and neither
  * path is part of the application's routing.
  */
-const INTERNAL_PREFIXES = ['/__vura/', '/__tasks'];
+export const INTERNAL_PREFIXES = ['/__vura/', '/__tasks'];
 
 interface CompiledMatcher {
   regex: RegExp;

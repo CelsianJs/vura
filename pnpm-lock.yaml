@@ -151,6 +151,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@babel/parser':
+        specifier: ^7.29.17
+        version: 7.29.17
       '@celsian/core':
         specifier: ^0.8.0
         version: 0.8.0(ws@8.23.1)

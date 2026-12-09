@@ -431,45 +431,54 @@ describe('vura build: what cannot run in a Worker', () => {
   }, 60_000);
 
   it('leaves out only the pages a Worker cannot load, and serves the rest', async () => {
+    const page = (name: string, loader: string, extra = '') => `${extra}export const page = { mode: 'server' };
+export async function loader() { ${loader} }
+export default function Page() { return <p>{'${name}:' + String(useLoaderData().value)}</p>; }
+`;
+    const loaderData = "import { useLoaderData } from '@celsian/vura-core';\n";
     const app = await buildApp({
-      'src/pages/ok.tsx': "export const page = { mode: 'server' };\nexport default function Ok() { return <p>OK-PAGE</p>; }\n",
-      'src/pages/sqlite.tsx': `import { DatabaseSync } from 'node:sqlite';
-export const page = { mode: 'server' };
-export async function loader() { return { open: typeof DatabaseSync }; }
-export default function Sqlite() { return <p>SQLITE</p>; }
-`,
-      'src/pages/codegen.tsx': `export const page = { mode: 'server' };
-export async function loader() { return { n: new Function('return 1')() }; }
-export default function Codegen() { return <p>CODEGEN</p>; }
-`,
-      // Compiled while the module loads, as a schema validator compiles its
-      // schemas: workerd would refuse the whole upload.
-      'src/lib/compiled.ts': "export const isString = new Function('value', 'return typeof value === \"string\"');\n",
-      'src/pages/schema.tsx': `import { isString } from '../lib/compiled';
-export const page = { mode: 'server' };
-export default function Schema() { return <p>{String(isString('x'))}</p>; }
-`,
+      'src/pages/ok.tsx': page('OK', "return { value: 'fine' };", loaderData),
+      'src/pages/sqlite.tsx': page('SQLITE', 'return { value: typeof DatabaseSync };', loaderData + "import { DatabaseSync } from 'node:sqlite';\n"),
+      // Code generation a request runs, which workerd refuses after startup.
+      'src/pages/codegen.tsx': page('CODEGEN', "return { value: new Function('return 1')() };", loaderData),
+      'src/pages/call.tsx': page('CALL', "return { value: Function('return 1')() };", loaderData),
+      'src/pages/indirect.tsx': page('INDIRECT', "return { value: (0, eval)('1') };", loaderData),
+      'src/pages/global.tsx': page('GLOBAL', "return { value: new globalThis.Function('return 1')() };", loaderData),
+      'src/pages/alias.tsx': page('ALIAS', "const C = Function; return { value: new C('return 1')() };", loaderData),
+      'src/pages/wasm.tsx': page('WASM', 'return { value: typeof await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])) };', loaderData),
+      // Look like code generation and are not, or run only at startup.
+      'src/pages/method.tsx': page('METHOD', 'return { value: new Interpreter().run(2) };',
+        loaderData + 'class Interpreter { eval(node) { return node * 2; } run(node) { return this.eval(node); } }\n'),
+      'src/pages/string.tsx': page('STRING', "// eval(code) in a comment\n  return { value: 'eval(code)'.length };", loaderData),
+      'src/pages/guarded.tsx': page('GUARDED', "try { new Function(''); return { value: 'allowed' }; } catch { return { value: 'refused' }; }", loaderData),
+      'src/lib/compiled.ts': "export const viaFunction = new globalThis.Function('return 40')();\nexport const viaEval = (0, eval)('2');\n",
+      'src/pages/startup.tsx': page('STARTUP', 'return { value: viaFunction + viaEval };', loaderData + "import { viaFunction, viaEval } from '../lib/compiled';\n"),
     });
+    const kept = ['/guarded', '/method', '/ok', '/startup', '/string'];
+    const hot = ['/sqlite', '/codegen', '/call', '/indirect', '/global', '/alias', '/wasm'];
     const manifest = readManifest(app.dist);
-    expect(manifest.functions).toEqual([{ name: 'vura_pages', kind: 'pages', routes: [{ pattern: '/ok', methods: ['GET', 'HEAD'] }] }]);
-    for (const pattern of ['/sqlite', '/codegen', '/schema']) expect(placementOf(manifest, pattern)).toEqual({ placement: 'dedicated' });
+    expect(manifest.functions!.map(fn => fn.name)).toEqual(['vura_pages']);
+    expect(manifest.functions![0]!.routes.map(route => route.pattern).sort()).toEqual(kept);
+    for (const pattern of hot) expect(placementOf(manifest, pattern)).toEqual({ placement: 'dedicated' });
 
     expect(app.warnings).toHaveLength(1);
-    expect(app.warnings[0]).toContain('src/pages/sqlite.tsx');
     expect(app.warnings[0]).toContain('node:sqlite');
-    expect(app.warnings[0]).toContain('src/pages/codegen.tsx');
-    expect(app.warnings[0]).toContain('src/pages/schema.tsx');
-    expect(app.warnings[0]).toContain('src/lib/compiled.ts');
-    expect(app.warnings[0]).not.toContain('src/pages/ok.tsx');
+    for (const pattern of hot) expect(app.warnings[0]).toContain(`src/pages${pattern}.tsx stays on the hot server`);
+    expect(app.warnings[0]).toContain('WebAssembly.compile');
+    for (const pattern of kept) expect(app.warnings[0]).not.toContain(`src/pages${pattern}.tsx`);
+    expect(app.warnings[0]).not.toContain('src/lib/compiled.ts');
 
+    // What the build kept renders in workerd, the startup code generation included.
     await withFunction('vura_pages', async (mf) => {
-      const res = await mf.dispatchFetch('https://app.example/ok');
-      expect(res.status).toBe(200);
-      expect(await res.text()).toContain('OK-PAGE');
+      for (const [path, text] of [['/ok', 'OK:fine'], ['/method', 'METHOD:4'], ['/string', 'STRING:10'], ['/guarded', 'GUARDED:refused'], ['/startup', 'STARTUP:42']]) {
+        const res = await mf.dispatchFetch(`https://app.example${path}`);
+        expect(res.status, path).toBe(200);
+        expect(await res.text(), path).toContain(text);
+      }
     }, app.dist);
     const entry = readFileSync(join(app.dist, 'server', 'entry.source.mjs'), 'utf8');
-    for (const pattern of ['/sqlite', '/codegen', '/schema']) expect(entry).toContain(JSON.stringify(pattern));
-  }, 60_000);
+    for (const pattern of hot) expect(entry).toContain(JSON.stringify(pattern));
+  }, 90_000);
 
   it('runs middleware using node:crypto, and an API route its matcher does not cover answers as before', async () => {
     const app = await buildApp({
@@ -497,31 +506,86 @@ export default function middleware(ctx) {
     }, app.dist);
   }, 60_000);
 
-  it('runs API functions without middleware a Worker cannot load, and says so in the manifest', async () => {
+  it('keeps a guard running when its dependency has code generation a request may never reach', async () => {
+    // The shape of depd, which http-errors and body-parser pull in: eval
+    // inside a function nothing here calls.
     const app = await buildApp({
-      'src/middleware.ts': `import { DatabaseSync } from 'node:sqlite';
-export const config = { matcher: ['/dashboard/:path*'] };
+      'node_modules/legacy-helper/package.json': JSON.stringify({ name: 'legacy-helper', main: 'index.js' }),
+      'node_modules/legacy-helper/index.js': "exports.wrap = function wrap(fn) { return eval('(' + fn + ')'); };\nexports.ready = true;\n",
+      'src/middleware.ts': `import { ready } from 'legacy-helper';
+export const config = { matcher: ['/api/admin/:path*'] };
 export default function middleware(ctx) {
-  if (!DatabaseSync) return ctx.deny();
+  if (!ready || !ctx.cookies.has('session')) return ctx.deny(401);
 }
 `,
+      'src/api/admin/secret.ts': "export async function GET() { return { secret: 'TOP' }; }\n",
+    });
+    const manifest = readManifest(app.dist);
+    expect(resolveMiddlewarePlacement(manifest)).toBe('function');
+    expect(app.warnings).toHaveLength(1);
+    expect(app.warnings[0]).toContain('src/middleware.ts uses eval');
+    expect(app.warnings[0]).toContain('node_modules/legacy-helper/index.js');
+    await withFunction('api_admin_secret', async (mf) => {
+      const denied = await mf.dispatchFetch('https://app.example/api/admin/secret');
+      expect(denied.status).toBe(401);
+      expect(await denied.text()).not.toContain('TOP');
+      const allowed = await mf.dispatchFetch('https://app.example/api/admin/secret', { headers: { cookie: 'session=1' } });
+      expect(allowed.status).toBe(200);
+      expect(await allowed.json()).toEqual({ secret: 'TOP' });
+    }, app.dist);
+  }, 60_000);
+
+  it('answers 503 on the API routes middleware a Worker cannot load may guard, and says so', async () => {
+    const app = await buildApp({
+      'src/middleware.ts': `import { DatabaseSync } from 'node:sqlite';
+export const config = { matcher: ['/api/admin/:path*', '/dashboard'] };
+export default function middleware(ctx) {
+  if (!DatabaseSync || !ctx.cookies.has('session')) return ctx.deny(401);
+}
+`,
+      'src/api/admin/secret.ts': "export async function GET() { return { secret: 'TOP' }; }\n",
       'src/api/public.ts': 'export async function GET() { return { public: true }; }\n',
       'src/pages/dashboard.tsx': "export const page = { mode: 'server' };\nexport default function Dashboard() { return <p>DASH</p>; }\n",
     });
     expect(app.warnings).toHaveLength(1);
-    expect(app.warnings[0]).toContain('src/middleware.ts');
+    expect(app.warnings[0]).toContain('src/middleware.ts cannot run in a Worker');
     expect(app.warnings[0]).toContain('node:sqlite');
+    expect(app.warnings[0]).toContain('answer 503 on Workers rather than run unguarded, until a platform serves them from the hot server: /api/admin/secret.');
+    expect(app.warnings[0]).not.toContain('/api/public');
     const manifest = readManifest(app.dist);
     expect(manifest.functions).toEqual([]);
     expect(resolveMiddlewarePlacement(manifest)).toBe('dedicated');
     expect(placementOf(manifest, '/dashboard')).toEqual({ placement: 'dedicated' });
     for (const name of ['vura_pages', 'vura_middleware']) expect(existsSync(join(app.dist, 'functions', name))).toBe(false);
-    // As API functions did before they ran middleware, rather than refusing
-    // every request, including ones the matcher never covered.
+
+    await withFunction('api_admin_secret', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/admin/secret', { headers: { cookie: 'session=1' } });
+      expect(res.status).toBe(503);
+      expect(res.headers.get('content-type')).toBe('application/json');
+      expect(res.headers.get('cache-control')).toBe('private, no-store');
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(await res.json()).toEqual({ error: 'Service Unavailable' });
+    }, app.dist);
+    // A route the matcher rules out runs as API functions ran before middleware.
     await withFunction('api_public', async (mf) => {
       const res = await mf.dispatchFetch('https://app.example/api/public');
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ public: true });
+    }, app.dist);
+  }, 60_000);
+
+  it('answers 503 on every API route when middleware a Worker cannot load has no literal matcher', async () => {
+    const app = await buildApp({
+      'src/middleware.ts': "import { DatabaseSync } from 'node:sqlite';\nexport default function middleware(ctx) { if (!DatabaseSync) return ctx.deny(); }\n",
+      'src/api/public.ts': 'export async function GET() { return { public: true }; }\n',
+    });
+    expect(app.warnings).toHaveLength(1);
+    expect(app.warnings[0]).toContain('from the hot server: /api/public.');
+    expect(resolveMiddlewarePlacement(readManifest(app.dist))).toBe('dedicated');
+    await withFunction('api_public', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/public');
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: 'Service Unavailable' });
     }, app.dist);
   }, 60_000);
 
