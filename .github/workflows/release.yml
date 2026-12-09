@@ -6,8 +6,18 @@ name: Release JS packages
 # provenance. This publisher attaches provenance (the publish script gates it
 # on NPM_PROVENANCE and the GitHub OIDC env). workflow_dispatch against a tag
 # stays as the manual fallback.
+#
+# The npm dist-tag comes from the dispatch input, else the NPM_DIST_TAG
+# repository variable, else `latest`. A tag push has no inputs, so set the
+# variable before pushing a tag that must not become `latest`, and delete it
+# after. See RELEASING.md.
 on:
   workflow_dispatch:
+    inputs:
+      dist_tag:
+        description: npm dist-tag to publish under. Empty uses the NPM_DIST_TAG repository variable, else latest.
+        required: false
+        type: string
   push:
     tags:
       - 'v*'
@@ -90,6 +100,7 @@ jobs:
       - run: node scripts/publish-packages.mjs
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_DIST_TAG: ${{ inputs.dist_tag || vars.NPM_DIST_TAG || 'latest' }}
           # Provenance is explicit opt-in: only this GitHub-hosted publisher has
           # a Sigstore-accepted OIDC identity (Depot emulates the GHA env but
           # its identity token is rejected with a 400).

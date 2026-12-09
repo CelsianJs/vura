@@ -147,6 +147,61 @@ upload or registry-propagation recovery path. Use verification-only recovery
 after all uploads succeed. Record both the immutable payload commit and the
 reviewed tooling/workflow commit in release evidence.
 
+### Publishing under `next`, then moving `latest`
+
+A release that `npm install` users must not get yet publishes under another
+dist-tag, such as `next`, and moves `latest` later. Vura 0.12.0 does this: it
+publishes under `next` before the Vura platform opens serverless to every
+team, and moves to `latest` after.
+
+Both publishers pass `NPM_DIST_TAG` to `scripts/publish-packages.mjs`. They
+take it from the `dist_tag` input of a manual run, else the `NPM_DIST_TAG`
+repository variable, else `latest`. A tag push has no inputs, so it reads the
+repository variable.
+
+1. Set the variable before pushing the tag:
+
+   ```sh
+   gh variable set NPM_DIST_TAG --repo CelsianJs/vura --body next
+   ```
+
+2. Push the tag. The publish plan in the job log names the dist-tag. A manual
+   run of `release.yml` or `publish-recovery.yml` takes `-f dist_tag=next`
+   instead.
+3. Once the publish finishes, delete the variable, so the next release goes
+   to `latest`:
+
+   ```sh
+   gh variable delete NPM_DIST_TAG --repo CelsianJs/vura
+   ```
+
+4. Confirm every package with `npm view <package> dist-tags`: `next` is the
+   new version and `latest` the previous one.
+
+This only works for packages already on npm. npm gives a package `latest` on
+its first publication whatever the tag, and a first publication is a separate
+reviewed step anyway (see above).
+
+To move `latest` later, run `dist-tag.yml`:
+
+```sh
+gh workflow run dist-tag.yml --repo CelsianJs/vura --ref main -f version=X.Y.Z
+```
+
+It checks that every public package has the version, and moves nothing if
+one does not. Then it runs `npm dist-tag add <package>@X.Y.Z latest` on each,
+reads every package's dist-tags back, and fails naming any package whose tag
+did not move. It never publishes, and a rerun skips packages already moved.
+`-f tag=<tag>` moves another tag. `-f dry_run=true` prints the plan and the
+current tags and changes nothing. The same dry run works locally without
+credentials:
+
+```sh
+VURA_DIST_TAG_VERSION=X.Y.Z node scripts/move-dist-tag.mjs --dry-run
+```
+
+Record the workflow run and the final dist-tags in the release evidence.
+
 ---
 
 ## Docs site — vura.io
