@@ -807,3 +807,68 @@ export default function Admin() { return <p>ADMIN:{config.matcher.join(',')}</p>
     }, app.dist);
   }, 60_000);
 });
+
+describe('vura build: Node built-ins a dependency requires', () => {
+  // pg 8.x in miniature: CommonJS that requires bare built-ins (`dns`,
+  // `events`) and a `node:` one, and extends a built-in class as it loads.
+  const PG_LIKE: Record<string, string> = {
+    'node_modules/pg-like/package.json': JSON.stringify({ name: 'pg-like', main: 'index.js' }),
+    'node_modules/pg-like/index.js': [
+      "const dns = require('dns');",
+      "const EventEmitter = require('events');",
+      "const { promisify } = require('node:util');",
+      'class Client extends EventEmitter {}',
+      'module.exports = { lookup: typeof dns.lookup, promisify: typeof promisify, emitter: new Client() instanceof EventEmitter };',
+      '',
+    ].join('\n'),
+    // And an ES module importing a bare built-in.
+    'node_modules/esm-like/package.json': JSON.stringify({ name: 'esm-like', type: 'module', main: 'index.js' }),
+    'node_modules/esm-like/index.js': "import { lookup } from 'dns';\nexport const esmLookup = typeof lookup;\n",
+  };
+  const EXPECTED = { lookup: 'function', promisify: 'function', emitter: true, esmLookup: 'function' };
+
+  it('bundles them for an API function and a server page, and both run in workerd', async () => {
+    const app = await buildApp({
+      ...PG_LIKE,
+      'src/api/db.ts': "import pg from 'pg-like';\nimport { esmLookup } from 'esm-like';\nexport async function GET() { return { ...pg, esmLookup }; }\n",
+      'src/pages/db.tsx': `import { useLoaderData } from '@celsian/vura-core';
+import pg from 'pg-like';
+import { esmLookup } from 'esm-like';
+export const page = { mode: 'server' };
+export async function loader() { return { ...pg, esmLookup }; }
+export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}</main>; }
+`,
+    });
+    expect(app.warnings).toEqual([]);
+    expect(readManifest(app.dist).functions?.map(fn => fn.name)).toEqual(['vura_pages']);
+    await withFunction('api_db', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/db');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(EXPECTED);
+    }, app.dist);
+    await withFunction('vura_pages', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/db');
+      expect(res.status).toBe(200);
+      const html = (await res.text()).replaceAll('&quot;', '"');
+      expect(html).toContain(`DB:${JSON.stringify(EXPECTED)}`);
+    }, app.dist);
+  }, 90_000);
+
+  it('gives a require() of every built-in workerd provides what Node would', async () => {
+    const app = await buildApp({
+      'node_modules/requires-all/package.json': JSON.stringify({ name: 'requires-all', main: 'index.js' }),
+      'node_modules/requires-all/index.js': `module.exports = {\n${WORKER_NODE_BUILTINS.map(name => `  ${JSON.stringify(name)}: typeof require(${JSON.stringify(name)}),`).join('\n')}\n};\n`,
+      'src/api/all.ts': "import all from 'requires-all';\nexport async function GET() { return all; }\n",
+    });
+    expect(app.warnings).toEqual([]);
+    await withFunction('api_all', async (mf) => {
+      const res = await mf.dispatchFetch('https://app.example/api/all');
+      expect(res.status).toBe(200);
+      const types = await res.json() as Record<string, string>;
+      expect(Object.keys(types)).toEqual([...WORKER_NODE_BUILTINS]);
+      // Node's require() gives an object or, for events, a class. Never undefined.
+      for (const name of WORKER_NODE_BUILTINS) expect([name, types[name]]).toEqual([name, expect.stringMatching(/^(object|function)$/)]);
+      expect(types.events).toBe('function');
+    }, app.dist);
+  }, 90_000);
+});

@@ -26,6 +26,7 @@
 import type { PluginBuild } from 'esbuild';
 import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { builtinModules } from 'node:module';
 import { join, dirname, extname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMissingDir, type RouteManifest, type ApiRoute, type PageRoute } from './manifest.js';
@@ -40,7 +41,8 @@ import { PARSE_BODY_SOURCE } from './body-parser.js';
 import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 import { hashKey, type BuildCache } from './build-cache.js';
-import { emitPlatformFunctions } from './function-build.js';
+import { emitPlatformFunctions, WORKER_NODE_BUILTINS } from './function-build.js';
+import { workerNodeBuiltinsPlugin } from './adapter-pages.js';
 import type { FunctionArtifact } from '@celsian/vura-contract';
 
 
@@ -851,13 +853,12 @@ export async function build(
 
 // Node built-ins that must be kept external in all server-side bundles.
 // 'node:*' covers the prefixed form; bare names cover older import styles.
-const NODE_EXTERNAL_BUILTINS = [
-  'ws',
-  'node:*',
-  'http', 'https', 'fs', 'fs/promises', 'path', 'os', 'url', 'crypto',
-  'stream', 'events', 'buffer', 'util', 'assert', 'zlib', 'net', 'tls',
-  'child_process', 'worker_threads', 'perf_hooks', 'v8', 'vm',
-];
+// Every bare name Node has, not a hand-picked few: a dependency's
+// require('dns') failed the bundle as an unknown package, and esbuild's own
+// list for platform 'node' lacks inspector/promises and readline/promises.
+// A Worker bundle (platform 'neutral') also runs workerNodeBuiltinsPlugin,
+// which covers every built-in workerd provides, in a require() too.
+const NODE_EXTERNAL_BUILTINS = ['ws', 'node:*', ...builtinModules];
 
 interface RouteModuleJob {
   /** Source path relative to the project root. */
@@ -952,7 +953,7 @@ async function bundleRouteModules(
     jsxImportSource: '@celsian/vura-core',
     absWorkingDir: projectRoot,
     nodePaths: [join(projectRoot, 'node_modules'), join(process.cwd(), 'node_modules')],
-    plugins: [vuraCoreSelfResolvePlugin()],
+    plugins: [vuraCoreSelfResolvePlugin(), ...(platform === 'neutral' ? [workerNodeBuiltinsPlugin(WORKER_NODE_BUILTINS)] : [])],
     external: externalList,
     ...(platform === 'neutral' ? { banner: { js: 'const process = globalThis.process || { env: {} };' } } : {}),
   }, collectInputs);
@@ -977,7 +978,7 @@ async function bundleTaskEntries(
     platform: 'neutral',
     absWorkingDir: projectRoot,
     nodePaths: [join(projectRoot, 'node_modules'), join(process.cwd(), 'node_modules')],
-    plugins: [vuraCoreSelfResolvePlugin()],
+    plugins: [vuraCoreSelfResolvePlugin(), workerNodeBuiltinsPlugin(WORKER_NODE_BUILTINS)],
     external: [...NODE_EXTERNAL_BUILTINS],
     banner: { js: 'const process = globalThis.process || { env: {} };' },
   }, collectInputs);

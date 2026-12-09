@@ -247,6 +247,40 @@ export async function bundlePagesModule(options: {
   await bundleNeutralModule({ ...rest, entries: [{ sourcePath, outfile }], shim: pagesRuntimeShimContents(options.corePackageDir) });
 }
 
+/** Where {@link workerNodeBuiltinsPlugin} puts the module a `require()` of a built-in loads. */
+const NODE_REQUIRE_NAMESPACE = 'vura-node-require';
+
+/**
+ * Leaves `builtins` (named without `node:`) for the runtime to provide, as
+ * `node:` imports, in an ESM bundle for a host with Node compatibility.
+ *
+ * An `import` stays external. A `require()` cannot: esbuild turns a
+ * `require()` of an external into a call to the host's `require`, and an ES
+ * module Worker has none, so workerd refused the Worker at startup with
+ * "Dynamic require of "events" is not supported". Such a call instead loads
+ * a small CommonJS module that imports the built-in and exports what Node's
+ * `require()` returns: the default export, or the namespace when there is
+ * none. Any CommonJS dependency that requires a built-in needs this, as pg
+ * does with `require('dns')` and `require('events')`.
+ */
+export function workerNodeBuiltinsPlugin(builtins: readonly string[]) {
+  const names = builtins.map(name => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&')).join('|');
+  const filter = new RegExp(`^(?:node:)?(?:${names})$`);
+  return {
+    name: 'vura-worker-node-builtins',
+    setup(build: PluginBuild) {
+      build.onResolve({ filter }, args => {
+        const path = args.path.startsWith('node:') ? args.path : `node:${args.path}`;
+        return args.kind === 'require-call' ? { path, namespace: NODE_REQUIRE_NAMESPACE } : { path, external: true };
+      });
+      build.onLoad({ filter: /.*/, namespace: NODE_REQUIRE_NAMESPACE }, args => ({
+        loader: 'js',
+        contents: `import * as builtin from ${JSON.stringify(args.path)};\nmodule.exports = 'default' in builtin ? builtin.default : builtin;\n`,
+      }));
+    },
+  };
+}
+
 /**
  * The bundler behind {@link bundlePagesModule}, for any generated module that
  * must run with no `node_modules` and no Node built-ins: what-framework and
@@ -332,15 +366,8 @@ export async function bundleNeutralModule(options: {
           resolveDir: corePackageDir,
           contents: virtualModules[args.path]!,
         }));
-        if (nodeBuiltins.length > 0) {
-          const names = nodeBuiltins.map(name => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&')).join('|');
-          build.onResolve({ filter: new RegExp(`^(?:node:)?(?:${names})$`) }, args => ({
-            path: args.path.startsWith('node:') ? args.path : `node:${args.path}`,
-            external: true,
-          }));
-        }
       },
-    }],
+    }, ...(nodeBuiltins.length > 0 ? [workerNodeBuiltinsPlugin(nodeBuiltins)] : [])],
     // what-server reads process.env.NODE_ENV on its CSRF-cookie path. Vura
     // passes csrf:false so that branch never runs, but a bare `process` in a
     // Worker is a ReferenceError at module scope if anything else reaches for

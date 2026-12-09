@@ -401,7 +401,17 @@ describe('A1.4 success metric', () => {
     //   build.ts (+33: wiring, build.workerFunctions and the functions table)
     //   and config.ts (+7). Measured: 13965, then 13959 once the matcher
     //   came from the syntax tree. Ceiling 13981 (22 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(13981);
+    // Node built-ins a dependency requires, in a Worker (2026-12-09): +34.
+    //   adapter-pages.ts holds workerNodeBuiltinsPlugin, which leaves every
+    //   built-in workerd provides to the runtime and gives a require() of one
+    //   a small CommonJS module importing it: esbuild left that require() to
+    //   the host's `require`, and an ES module Worker has none, so pg failed
+    //   the build on require('dns') and, once listed, the Worker at startup.
+    //   bundleNeutralModule's inline copy of the import half moves into it.
+    //   build.ts uses it for the API, hooks and task bundles and takes
+    //   NODE_EXTERNAL_BUILTINS from node:module's builtinModules instead of a
+    //   hand-picked 21. Measured: 13993. Ceiling 14015 (22 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14015);
 
   });
 });
