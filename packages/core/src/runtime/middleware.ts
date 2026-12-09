@@ -259,3 +259,58 @@ export function createMiddlewareRunner(mod: MiddlewareModule | null | undefined)
     },
   };
 }
+
+// ─── Web Response hosts ───
+
+/**
+ * Run middleware in front of `next` for a host that answers with a Web
+ * `Response`: the page and API functions `vura build` emits. The Node server's
+ * rules: a Response from middleware is the answer; otherwise its headers go
+ * onto the route's response wherever the route did not set the same header;
+ * and a request the matcher let through is answered `private, no-store`, the
+ * middleware's own response included. Default security headers are the
+ * caller's to add afterwards, so middleware's value for one wins, as on Node.
+ */
+export async function respondWithMiddleware(
+  runner: MiddlewareRunner,
+  request: Request,
+  next: (request: Request) => Response | Promise<Response>,
+): Promise<Response> {
+  if (!runner.enabled) return next(request);
+  const outcome = await runner.run(request);
+  const response = outcome.response ?? await next(request);
+  const extra = outcome.response ? undefined : outcome.headers;
+  if (outcome.matched !== true && !extra) return response;
+  // Copied rather than edited: a Response.redirect() or fetch() answer has
+  // immutable headers.
+  const headers = new Headers(response.headers);
+  if (extra) {
+    for (const [name, value] of extra) {
+      if (name !== 'set-cookie' && !headers.has(name)) headers.set(name, value);
+    }
+    if (!headers.has('set-cookie')) for (const cookie of extra.getSetCookie()) headers.append('set-cookie', cookie);
+  }
+  if (outcome.matched === true) headers.set('cache-control', 'private, no-store');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/**
+ * Middleware's decision for a request an edge will answer from static
+ * storage, where no Vura code runs. `x-vura-middleware: respond` means send
+ * this response instead of the file. `next` (a 204) means serve the file,
+ * adding these headers where the file's own do not set them, and, with
+ * `x-vura-middleware-private: 1`, answer it `cache-control: private, no-store`.
+ */
+export async function middlewareDecision(runner: MiddlewareRunner, request: Request): Promise<Response> {
+  const outcome = runner.enabled ? await runner.run(request) : {};
+  if (outcome.response) {
+    const headers = new Headers(outcome.response.headers);
+    headers.set('x-vura-middleware', 'respond');
+    if (outcome.matched === true) headers.set('cache-control', 'private, no-store');
+    return new Response(outcome.response.body, { status: outcome.response.status, statusText: outcome.response.statusText, headers });
+  }
+  const headers = new Headers(outcome.headers);
+  headers.set('x-vura-middleware', 'next');
+  if (outcome.matched === true) headers.set('x-vura-middleware-private', '1');
+  return new Response(null, { status: 204, headers });
+}

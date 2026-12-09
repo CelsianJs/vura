@@ -49,6 +49,8 @@ complete existing `RouteManifest` fields:
 - Optional `middleware` source path and optional `actions` with source path,
   module ID, and exported names in original order.
 - `timestamp`: a parseable date-time string. Producers SHOULD use ISO 8601 UTC.
+- Optional `functions`: the Worker functions `vura build` wrote beside the API
+  functions. See "Worker functions and page placement".
 
 Schema version and npm package version are independent. Package `0.8.2` introduces
 schema `1`; compatible package releases need not change the schema number.
@@ -145,6 +147,32 @@ derived and declared requirements, and returns `compatible`, `requiredFeatures`,
 `unsupportedFeatures`, and field-path `diagnostics`. Invalid manifests throw;
 unsupported targets return `compatible: false`. No built-in provider support matrix
 is shipped: support must be proven by the caller, not guessed from provider names.
+
+## Worker functions and page placement
+
+`vura build` lists in `functions` each Worker it wrote under
+`dist/functions/<name>/index.js`. The scanner never writes it. Each entry has a
+`name` matching `vura_[a-z0-9_]+`, a `kind`, and the `routes` it serves:
+
+| Kind | Serves | Valid only when |
+| --- | --- | --- |
+| `pages` | `GET` and `HEAD` for each listed page pattern | Each pattern is a `server` page without `compute.class: 'dedicated'` |
+| `actions` | `GET` and `POST` on `ACTION_ENDPOINT` (`/__vura/action`) | The manifest has `actions` |
+| `middleware` | No routes. Asked before a static file is served | The manifest has `middleware` |
+
+At most one entry has each kind, and names are unique. A page's
+`config.compute.class` takes `function` or `dedicated`; `pageComputeClass`
+reads it.
+
+`resolvePagePlacement(manifest, page)` says where a page is served:
+
+- `static`: every mode but `server`. Hybrid pages are prebuilt files.
+- `function`: a server page listed by a `pages` entry, with its `functionName`.
+- `dedicated`: any other server page, which stays in the hot server entry.
+
+The table is optional and needs no required feature. A manifest without it,
+or a reader that ignores it, places every server page `dedicated`, which every
+build still serves. It does not change schema 1.
 
 ## Rolling deployment and rollback
 

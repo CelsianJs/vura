@@ -34,6 +34,26 @@ export interface ActionModule {
   exports: string[];
 }
 
+/**
+ * A Worker function `vura build` emits beside the per-route API and task
+ * functions. API and task functions keep their directory names derived from
+ * the URL pattern (`api_*`, `task_api_*`); these always start with `vura_`, so
+ * the two sets cannot collide.
+ */
+export type FunctionKind = 'pages' | 'actions' | 'middleware';
+export interface FunctionRoute {
+  /** URL pattern in manifest syntax (`:param`, `*rest`). */
+  pattern: string;
+  methods: HttpMethod[];
+}
+export interface FunctionArtifact {
+  /** Directory under `dist/functions/` holding `index.js` and its sibling modules. */
+  name: string;
+  kind: FunctionKind;
+  /** Requests the edge routes to it. Empty for `middleware`, which the edge calls before serving a static file. */
+  routes: FunctionRoute[];
+}
+
 /** Unversioned shape retained for existing source consumers and producers. */
 export interface RouteManifest {
   api: ApiRoute[];
@@ -41,6 +61,8 @@ export interface RouteManifest {
   layouts: LayoutRoute[];
   middleware?: string;
   actions?: ActionModule[];
+  /** Written by `vura build`, never by the scanner. Absent means none were emitted. */
+  functions?: FunctionArtifact[];
   timestamp: string;
 }
 
@@ -93,6 +115,10 @@ const isObject = (value: unknown): value is ObjectValue => {
 const routeKinds = ['serverless', 'hot', 'task'];
 const pageModes = ['static', 'server', 'client', 'hybrid'];
 const httpMethods = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'];
+const functionKinds = ['pages', 'actions', 'middleware'];
+const FUNCTION_NAME = /^vura_[a-z0-9_]{1,35}$/;
+/** The one path server actions answer on, on every target. */
+export const ACTION_ENDPOINT = '/__vura/action';
 
 /** Checks accumulate field-level diagnostics; they never strip unknown metadata. */
 class Check {
@@ -161,6 +187,7 @@ class Check {
       this.optional(value, 'swr', path, (v, p) => {
         if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) this.issue(p, 'Expected a non-negative finite number');
       });
+      this.optional(value, 'compute', path, (v, p) => { this.compute(v, p, true); });
     } else {
       this.optional(value, 'kind', path, (v, p) => this.enum(v, routeKinds, p));
       this.optional(value, 'hot', path, (v, p) => this.boolean(v, p));
@@ -252,6 +279,7 @@ export function validateManifest(input: unknown, options: ParseManifestOptions =
     check.relativePath(action.moduleId, `${actionPath}.moduleId`);
     check.array(action.exports, `${actionPath}.exports`, (name, p) => { check.string(name, p); });
   }));
+  check.optional(value, 'functions', '$', (functions, path) => checkFunctions(check, value, functions, path));
   if (check.string(value.timestamp, '$.timestamp') && !Number.isFinite(Date.parse(value.timestamp))) {
     check.issue('$.timestamp', 'Expected a parseable date-time string');
   }
@@ -274,6 +302,84 @@ export function validateManifest(input: unknown, options: ParseManifestOptions =
     }
   }
   return check.issues.length > 0 ? { success: false, issues: check.issues } : { success: true, manifest };
+}
+
+/**
+ * The function table: well-formed entries, unique names and kinds, and routes
+ * that agree with the rest of the manifest. A pages function may only claim a
+ * server page that has not asked for dedicated compute; the actions and
+ * middleware functions need the actions and middleware they run.
+ */
+function checkFunctions(check: Check, manifest: ObjectValue, functions: unknown, path: string): void {
+  const names = new Set<string>();
+  const kinds = new Set<string>();
+  const pages = Array.isArray(manifest.pages) ? manifest.pages.filter(isObject) : [];
+  check.array(functions, path, (fn, fnPath) => {
+    if (!check.object(fn, fnPath)) return;
+    if (check.string(fn.name, `${fnPath}.name`)) {
+      if (!FUNCTION_NAME.test(fn.name)) check.issue(`${fnPath}.name`, 'Expected vura_ followed by 1 to 35 of a-z, 0-9 or _');
+      else if (names.has(fn.name)) check.issue(`${fnPath}.name`, 'Duplicate function name');
+      names.add(fn.name);
+    }
+    check.enum(fn.kind, functionKinds, `${fnPath}.kind`);
+    if (typeof fn.kind === 'string' && kinds.has(fn.kind)) check.issue(`${fnPath}.kind`, 'Duplicate function kind');
+    if (typeof fn.kind === 'string') kinds.add(fn.kind);
+    check.array(fn.routes, `${fnPath}.routes`, (route, routePath) => {
+      if (!check.object(route, routePath)) return;
+      check.url(route.pattern, `${routePath}.pattern`);
+      check.array(route.methods, `${routePath}.methods`, (method, p) => check.enum(method, httpMethods, p));
+      if (fn.kind === 'pages') {
+        const page = pages.find(candidate => candidate.urlPattern === route.pattern);
+        if (!page || page.mode !== 'server' || pageComputeClass(page as unknown as PageRoute) === 'dedicated') {
+          check.issue(`${routePath}.pattern`, 'A pages function serves only server pages without dedicated compute');
+        }
+        if (Array.isArray(route.methods) && route.methods.some(method => method !== 'GET' && method !== 'HEAD')) {
+          check.issue(`${routePath}.methods`, 'A pages function answers GET and HEAD only');
+        }
+      } else if (fn.kind === 'actions' && route.pattern !== ACTION_ENDPOINT) {
+        check.issue(`${routePath}.pattern`, `An actions function answers ${ACTION_ENDPOINT} only`);
+      }
+    });
+    if (fn.kind === 'middleware' && Array.isArray(fn.routes) && fn.routes.length > 0) {
+      check.issue(`${fnPath}.routes`, 'A middleware function is called by the edge, not routed to');
+    }
+    if (fn.kind === 'middleware' && typeof manifest.middleware !== 'string') {
+      check.issue(`${fnPath}.kind`, 'A middleware function needs the manifest middleware it runs');
+    }
+    if (fn.kind === 'actions' && !(Array.isArray(manifest.actions) && manifest.actions.length > 0)) {
+      check.issue(`${fnPath}.kind`, 'An actions function needs the manifest actions it runs');
+    }
+  });
+}
+
+/**
+ * The compute class a page asked for in `export const page = { compute: { class } }`.
+ * Only a server page renders per request, so only a server page's answer
+ * places anything. `dedicated` keeps it on the hot server; anything else,
+ * including no answer, is `function`.
+ */
+export function pageComputeClass(page: PageRoute): 'function' | 'dedicated' {
+  const compute = isObject(page.config) && isObject(page.config.compute) ? page.config.compute : {};
+  return compute.class === 'dedicated' ? 'dedicated' : 'function';
+}
+
+export type PagePlacement =
+  | { placement: 'static' }
+  | { placement: 'function'; functionName: string }
+  | { placement: 'dedicated' };
+
+/**
+ * Where a validated manifest's page is served from. Build-time modes (static,
+ * client, hybrid) are files. A server page is a function when a pages function
+ * lists its pattern and the hot server otherwise, so a manifest from a build
+ * that emitted no pages function, including every build before the function
+ * table existed, places every server page where it has always been.
+ */
+export function resolvePagePlacement(manifest: RouteManifest, page: PageRoute): PagePlacement {
+  if (page.mode !== 'server') return { placement: 'static' };
+  const fn = manifest.functions?.find(candidate =>
+    candidate.kind === 'pages' && candidate.routes.some(route => route.pattern === page.urlPattern));
+  return fn ? { placement: 'function', functionName: fn.name } : { placement: 'dedicated' };
 }
 
 export function parseManifest(input: unknown, options: ParseManifestOptions = {}): ParsedManifest {

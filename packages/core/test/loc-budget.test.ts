@@ -384,7 +384,17 @@ describe('A1.4 success metric', () => {
     //   runtime/cache.ts (+2) for what-framework 0.16.0 revalidate return/handler types,
     //   cookie-header.ts (+1) for RFC 6265 first-wins cookie parsing.
     //   Measured: 12871. Ceiling 12885 (14 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(12885);
+    // Server pages, server actions and middleware as Worker functions
+    //   (plan/ssr-workers, 2026-12-09): new function-build.ts (+409: the
+    //   generated vura_pages, vura_actions and vura_middleware entries, the
+    //   API functions' middleware.js with its fail-closed stand-in, one
+    //   esbuild call for all three, the cache stage, and the comments on the
+    //   one-pages-Worker tradeoff), adapter-pages.ts (+39: a neutral bundler
+    //   that takes several entries and virtual modules), runtime/middleware.ts
+    //   (+55: respondWithMiddleware and middlewareDecision for the Workers)
+    //   and build.ts (+45: wiring and the manifest's functions table).
+    //   Measured: 13419. Ceiling 13435 (16 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(13435);
 
   });
 });

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`vura build` writes server pages, server actions and middleware as Worker functions.** Beside the API functions in `dist/functions/`, it writes `vura_pages` (every server page, behind the middleware), `vura_actions` (`/__vura/action`, with the global hooks) and `vura_middleware` (the middleware alone, for a host to ask before it serves a static file). Each runs on workerd with no Node built-ins. Hybrid pages stay prebuilt files. A server page with `compute: { class: 'dedicated' }`, or one that imports what a Worker cannot run, stays only in the hot server entry, and the build says why for the second. `dist/server/entry.js` still serves every page, so Node deployments are unchanged.
+- Each API function in `dist/functions/` now runs `src/middleware` first, as the Node server does. Middleware that cannot be bundled for a Worker makes those functions answer 503 instead of skipping it.
+- The manifest gains an optional `functions` table, and `@celsian/vura-contract` gains `resolvePagePlacement` and `pageComputeClass` and validates a page's `compute.class`. The table is additive: schema 1 is unchanged, no required feature is added, and a reader that ignores it keeps every server page on the hot server.
+
 ## 0.11.0 - 2026-12-08
 
 Upgrade all nine published Vura JavaScript packages together. What Framework moves to `^0.16.0` and CelsianJS moves to `^0.8.0`.

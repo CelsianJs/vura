@@ -28,7 +28,7 @@
 import type { PluginBuild } from 'esbuild';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, extname, join, relative, sep } from 'node:path';
 import type { PageRoute, RouteManifest } from './manifest.js';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -151,7 +151,7 @@ export function pagesRuntimeShimContents(packageDir: string): string {
 }
 
 /** An import specifier for `absPath` relative to a file in `fromDir`. */
-function relativeSpecifier(fromDir: string, absPath: string): string {
+export function relativeSpecifier(fromDir: string, absPath: string): string {
   const rel = relative(fromDir, absPath).split(sep).join('/');
   return rel.startsWith('.') ? rel : `./${rel}`;
 }
@@ -243,23 +243,52 @@ export async function bundlePagesModule(options: {
   projectRoot: string;
   corePackageDir: string;
 }): Promise<void> {
-  const { sourcePath, outfile, projectRoot, corePackageDir } = options;
-  const { build: esbuild } = await import('esbuild');
-  const shim = pagesRuntimeShimContents(corePackageDir);
-  const ext = (mod: string) => coreModuleExt(mod, corePackageDir);
+  const { sourcePath, outfile, ...rest } = options;
+  await bundleNeutralModule({ ...rest, entries: [{ sourcePath, outfile }], shim: pagesRuntimeShimContents(options.corePackageDir) });
+}
 
-  await mkdir(dirname(outfile), { recursive: true });
-  await esbuild({
-    entryPoints: [sourcePath],
+/**
+ * The bundler behind {@link bundlePagesModule}, for any generated module that
+ * must run with no `node_modules` and no Node built-ins: what-framework and
+ * core inlined, one copy each. `shim` is what a bare `@celsian/vura-core`
+ * import loads. `virtualModules` maps further bare specifiers to module
+ * source resolved against core, for internals a generated entry needs and a
+ * project's own modules should not see. `define` is esbuild's. Several
+ * entries are one esbuild call and each output is whole on its own; `outdir`
+ * must hold every outfile, and defaults to the directory of the first.
+ */
+export async function bundleNeutralModule(options: {
+  entries: Array<{ sourcePath: string; outfile: string }>;
+  outdir?: string;
+  projectRoot: string;
+  corePackageDir: string;
+  shim: string;
+  virtualModules?: Record<string, string>;
+  define?: Record<string, string>;
+  /** Collect the source files read, for a build cache. */
+  collectInputs?: boolean;
+}): Promise<string[]> {
+  const { entries, projectRoot, corePackageDir, shim, virtualModules = {} } = options;
+  const { build: esbuild } = await import('esbuild');
+  const ext = (mod: string) => coreModuleExt(mod, corePackageDir);
+  const outdir = options.outdir ?? dirname(entries[0]!.outfile);
+  const outExt = extname(entries[0]!.outfile);
+
+  await mkdir(outdir, { recursive: true });
+  const result = await esbuild({
+    entryPoints: entries.map(entry => ({ in: entry.sourcePath, out: relative(outdir, entry.outfile).slice(0, -outExt.length) })),
     bundle: true,
     format: 'esm',
     target: 'es2022',
     platform: 'neutral',
-    outfile,
+    outdir,
+    ...(outExt === '.js' ? {} : { outExtension: { '.js': outExt } }),
+    metafile: options.collectInputs === true,
     jsx: 'automatic',
     jsxImportSource: '@celsian/vura-core',
     absWorkingDir: projectRoot,
     nodePaths: [join(projectRoot, 'node_modules'), join(process.cwd(), 'node_modules')],
+    ...(options.define ? { define: options.define } : {}),
     // what-server's package exports name a `node` condition that resolves to a
     // build importing node:async_hooks. `platform: 'neutral'` does not request
     // that condition, so this picks the runtime-neutral entry — the one that
@@ -282,6 +311,15 @@ export async function bundlePagesModule(options: {
           resolveDir: corePackageDir,
           contents: shim,
         }));
+        for (const name of Object.keys(virtualModules)) {
+          const filter = new RegExp(`^${name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&')}$`);
+          build.onResolve({ filter }, args => ({ path: args.path, namespace: 'vura-core-virtual' }));
+        }
+        build.onLoad({ filter: /.*/, namespace: 'vura-core-virtual' }, args => ({
+          loader: 'js',
+          resolveDir: corePackageDir,
+          contents: virtualModules[args.path]!,
+        }));
       },
     }],
     // what-server reads process.env.NODE_ENV on its CSRF-cookie path. Vura
@@ -290,6 +328,7 @@ export async function bundlePagesModule(options: {
     // it, and the cost of the shim is one line.
     banner: { js: 'const process = globalThis.process || { env: {} };' },
   });
+  return result.metafile ? Object.keys(result.metafile.inputs) : [];
 }
 
 // ─── Prerendered assets ───

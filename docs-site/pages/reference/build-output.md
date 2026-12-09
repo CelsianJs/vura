@@ -32,7 +32,13 @@ dist/
     _then/pages/_chunks/*.js  code those bundles share (only with build.splitting)
   public/**             authored downloads and other public assets
   precompressed-public/**  generated encodings of public assets for the Node server
-  functions/**          per-route bundles for serverless targets
+  functions/
+    api_*/index.js      one Worker per serverless API route, with middleware.js
+    task_*/index.js     one per task route
+    vura_pages/index.js       server pages, unless dedicated (see below)
+    vura_actions/index.js     /__vura/action
+    vura_middleware/index.js  the middleware alone, for static files
+    _sources/**         the generated sources of the vura_* functions
   package.json          { "type": "module" } + pinned runtime dependencies
 ```
 
@@ -50,6 +56,42 @@ downloads fewer bytes in total, since What Framework arrives once for the whole
 site, but the first page makes one request per chunk instead of one. Turn it
 on when your server or CDN speaks HTTP/2 or HTTP/3; the built-in Node server
 speaks HTTP/1.1.
+
+## Worker functions
+
+Everything under `dist/functions/` runs on a Worker runtime such as
+Cloudflare Workers, with no Node built-ins and no `node_modules`. Each
+`<name>/index.js` is self-contained.
+
+`vura_pages` serves every server page in one Worker, behind the project's
+middleware. Hybrid, static and client pages are files in `dist/static/` and
+are in no function. The server entry still serves every page, so a Node
+deployment is unchanged.
+
+One Worker for all pages, rather than one per page, shares layouts, What and
+the renderer, and starts cold once. The cost is one size budget and one cold
+start for every page. A page that needs Node or its own resources can opt out:
+
+```tsx
+export const page = { mode: 'server', compute: { class: 'dedicated' } };
+```
+
+That page stays only in the server entry. A page whose imports cannot be
+bundled for a Worker, such as `node:fs`, also stays there: the build warns and
+leaves `vura_pages` out. Middleware that cannot be bundled makes each API
+function answer 503 rather than run without it.
+
+`vura_actions` serves `GET` and `POST /__vura/action` with the global hooks
+around it, as the Node server does. `vura_middleware` answers whether a static
+file may be served: `x-vura-middleware: respond` with the middleware's own
+response, or a 204 with `x-vura-middleware: next` and the headers to add.
+`x-vura-middleware-private: 1` means the file must go out as
+`cache-control: private, no-store`.
+
+`dist/manifest.json` lists the functions written in its `functions`
+table, and `resolvePagePlacement` from `@celsian/vura-contract` says whether a
+page is static, in a function or on the hot server. `_sources/` is the input
+to those bundles and is not deployed.
 
 ---
 
