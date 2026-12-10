@@ -532,8 +532,7 @@ function assertDeployManifest(
   if (value.actions !== undefined && !Array.isArray(value.actions)) {
     throw invalidManifest(manifestPath, 'actions must be an array');
   }
-  // Only the shape placement reads. `vura build` validates the rest of the
-  // function table, and the platform checks it again on upload.
+  // Only the shape placement reads; the platform validates the rest on upload.
   if (value.functions !== undefined) {
     if (!Array.isArray(value.functions)) throw invalidManifest(manifestPath, 'functions must be an array');
     for (const [index, fn] of value.functions.entries()) {
@@ -551,35 +550,18 @@ function assertDeployManifest(
 }
 
 /*
- * Hot server placement. A port of the platform's deploy rules, so a deploy
- * carries node_modules exactly when the platform will run something on the
- * hot server (Node) and needs them to build its image.
- *
- * Source: vura-platform packages/shared/src/utils/vura-placement.ts,
- * `deployHotServerPlacements(manifest, 'cloudflare')` (vura-platform #418).
- * That module mirrors this repo's contract (`resolvePagePlacement`,
- * `resolveMiddlewarePlacement`, `ACTION_ENDPOINT`); test/deploy.test.ts holds
- * this port equal to the contract on the same manifests. It is a port, not a
- * copy: the platform module also sizes Function memory, places Workers on its
- * retired Fly backend, and validates the function table in full, none of
- * which decides whether a deploy needs node_modules. If the platform changes
- * where it runs a route or page, change it here too.
- *
- * Kept inline rather than imported from @celsian/vura-contract so the adapter
- * takes no new dependency.
+ * What the platform runs on the hot server (Node), whose image needs
+ * node_modules. A port of vura-platform's deployHotServerPlacements(manifest,
+ * 'cloudflare') in packages/shared/src/utils/vura-placement.ts (#418), which
+ * mirrors this repo's contract; test/deploy.test.ts holds it equal to the
+ * contract's page and middleware placement. Not a copy: the rest of that
+ * module (memory sizing, the retired Fly backend, full table validation) does
+ * not decide the upload. If the platform moves a route or page, change it here.
  */
 
-/** The one path server actions answer on, on every target (contract ACTION_ENDPOINT). */
+/** The contract's ACTION_ENDPOINT. */
 const ACTION_ENDPOINT = '/__vura/action';
 
-/**
- * Why the hot server runs a route or page:
- * - `dedicated-route`: an API route or task that asks for Dedicated compute.
- * - `middleware`: an API route the platform moves there because the
- *   middleware cannot run in a Worker, so the build's API Workers answer 503.
- * - `server-page`: a server page the build's pages Worker does not serve.
- * - `server-actions`: /__vura/action, when no actions Worker serves it.
- */
 type HotServerReason = 'dedicated-route' | 'middleware' | 'server-page' | 'server-actions';
 type HotServerPlacement = { path: string; reason: HotServerReason };
 
@@ -609,12 +591,7 @@ function middlewarePlacement(manifest: DeployManifest): 'none' | 'function' | 'd
   return manifest.functions.some((fn) => fn.kind === 'middleware') ? 'function' : 'dedicated';
 }
 
-/**
- * Everything a deploy of this build runs on the hot server, in manifest
- * order. Empty means the platform runs it all on Workers and static storage,
- * so the upload is dist alone. Hybrid pages are prerendered files and never
- * need the hot server.
- */
+/** In manifest order. Empty means the upload is dist alone. Hybrid pages are prerendered files. */
 function hotServerPlacements(manifest: DeployManifest): HotServerPlacement[] {
   const placements: HotServerPlacement[] = [];
   const middlewareOnHotServer = middlewarePlacement(manifest) === 'dedicated';
@@ -628,8 +605,7 @@ function hotServerPlacements(manifest: DeployManifest): HotServerPlacement[] {
     }
   }
 
-  // Server pages: the pages Worker serves the ones it lists, and the hot
-  // server the rest, as before the function table existed.
+  // The pages Worker serves the server pages it lists; the hot server the rest.
   const pagesFunction = manifest.functions?.find((fn) => fn.kind === 'pages');
   let serverPageOnHotServer = false;
   for (const [index, page] of manifest.pages.entries()) {
@@ -643,9 +619,8 @@ function hotServerPlacements(manifest: DeployManifest): HotServerPlacement[] {
 
   if (Array.isArray(manifest.actions) && manifest.actions.length > 0) {
     const actionsInWorker = manifest.functions?.some((fn) => fn.kind === 'actions') === true;
-    // A build with the table keeps actions it could not emit on the hot
-    // server. Before the table, actions ran only on the hot server, and the
-    // platform routes them there only when the deploy has one anyway.
+    // Without the table, the platform routes actions to a hot server only
+    // when the deploy has one anyway.
     const onHotServer = !actionsInWorker && (
       manifest.functions !== undefined
       || manifest.api.some(routeIsDedicated)
@@ -665,15 +640,9 @@ const HOT_SERVER_LABELS: Record<HotServerReason, string> = {
 };
 const MAX_LISTED_PLACEMENTS = 8;
 
-/** Offered with every refusal below: the platform builds the project itself. */
 const BUILD_ON_PLATFORM = 'build on the platform with `vura-platform deploy --git`';
 
-/**
- * Builds a refusal for a deploy that runs part of the build on the hot server
- * and lacks something that server's image is built from. Worded as
- * vura-platform's CLI words its own (vura-platform #418): what the deploy
- * needs, each path that runs there and why, then how to deploy it.
- */
+/** Worded as vura-platform's CLI refusal (#418): what is needed, each path and why, then advice. */
 type HotServerRefusal = (needs: string, advice: string) => Error;
 
 function hotServerRefusal(manifest: DeployManifest, placements: HotServerPlacement[]): HotServerRefusal {
@@ -722,11 +691,7 @@ async function readBuiltManifest(distDir: string): Promise<DeployManifest> {
   return parsed;
 }
 
-/**
- * The hot server's image is built from the project, so a deploy that runs
- * anything there uploads dist, package.json and node_modules from the
- * project root.
- */
+/** The hot server's image is built from dist, package.json and node_modules in the project root. */
 async function assertProjectContext(projectRoot: string, distDir: string, refuse: HotServerRefusal): Promise<void> {
   const root = resolve(projectRoot);
   const built = resolve(distDir);
