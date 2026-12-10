@@ -6,6 +6,17 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deployToVura } from '../src/index.js';
 import { buildManifest } from '@celsian/vura-core';
+import {
+  ACTION_ENDPOINT,
+  parseManifest,
+  resolveMiddlewarePlacement,
+  resolvePagePlacement,
+  type ApiRoute,
+  type FunctionArtifact,
+  type PageMode,
+  type PageRoute,
+  type RouteManifest,
+} from '../../contract/src/index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -585,7 +596,6 @@ describe('deployToVura', () => {
     { label: 'legacy target-hot task', manifest: { api: [{ kind: 'task', config: { target: 'hot' } }], pages: [] } },
     { label: 'WebSocket API route', manifest: { api: [{ kind: 'serverless', hasWebsocket: true }], pages: [] } },
     { label: 'server page', manifest: { api: [], pages: [{ mode: 'server' }] } },
-    { label: 'hybrid page', manifest: { api: [], pages: [{ mode: 'hybrid' }] } },
   ])('fails before upload when a $label lacks project context', async ({ manifest }) => {
     const root = await mkdtemp(join(tmpdir(), 'vura-deploy-context-required-'));
     const built = join(root, 'dist');
@@ -607,6 +617,251 @@ describe('deployToVura', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+/*
+ * The upload carries node_modules only when the platform will run part of
+ * the build on the hot server. These manifests have the shape `vura build`
+ * writes for one app (an API route, a scheduled task, a hybrid page, two
+ * server pages, server actions and middleware), as vura-platform's
+ * placement fixture records it, and each is checked by the contract first.
+ */
+describe('deployToVura node_modules follow the platform placement', () => {
+  const MIDDLEWARE = 'src/middleware.ts';
+  const helloRoute: ApiRoute = {
+    filePath: 'src/api/hello.ts',
+    urlPattern: '/api/hello',
+    methods: ['GET'],
+    kind: 'serverless',
+    hasWebsocket: false,
+    config: { compute: { class: 'function', memory: '1gb' } },
+  };
+  const cleanupTask: ApiRoute = {
+    filePath: 'src/api/tasks/cleanup.ts',
+    urlPattern: '/api/tasks/cleanup',
+    methods: ['POST'],
+    kind: 'task',
+    hasWebsocket: false,
+    config: { kind: 'task', schedule: '0 * * * *', compute: { class: 'function', memory: '1gb' } },
+  };
+
+  function page(filePath: string, urlPattern: string, mode: PageMode, config: Record<string, unknown> = {}): PageRoute {
+    return { filePath, urlPattern, mode, hasLoader: false, hasGetServerData: false, config: { mode, ...config } };
+  }
+
+  const home = page('src/pages/index.tsx', '/', 'static');
+  const blog = page('src/pages/blog.tsx', '/blog', 'hybrid');
+  const dashboard = page('src/pages/dashboard.tsx', '/dashboard', 'server');
+  const docs = page('src/pages/docs/[...path].tsx', '/docs/*path', 'server');
+  const admin = page('src/pages/admin.tsx', '/admin', 'server', { compute: { class: 'dedicated' } });
+
+  const pagesFunction = (patterns: string[]): FunctionArtifact => ({
+    name: 'vura_pages',
+    kind: 'pages',
+    routes: patterns.map((pattern) => ({ pattern, methods: ['GET', 'HEAD'] })),
+  });
+  const actionsFunction: FunctionArtifact = {
+    name: 'vura_actions',
+    kind: 'actions',
+    routes: [{ pattern: ACTION_ENDPOINT, methods: ['GET', 'POST'] }],
+  };
+  const middlewareFunction: FunctionArtifact = {
+    name: 'vura_middleware',
+    kind: 'middleware',
+    routes: [],
+    matcher: ['/dashboard', '/api/:path*'],
+  };
+
+  function vuraApp(options: {
+    pages: PageRoute[];
+    functions?: FunctionArtifact[];
+    api?: ApiRoute[];
+    middleware?: boolean;
+    actions?: boolean;
+  }): RouteManifest {
+    const manifest: RouteManifest = {
+      api: options.api ?? [helloRoute, cleanupTask],
+      pages: options.pages,
+      layouts: [],
+      ...(options.middleware === false ? {} : { middleware: MIDDLEWARE }),
+      ...(options.actions === false
+        ? {}
+        : { actions: [{ filePath: 'src/actions/greet.ts', moduleId: 'greet', exports: ['greet'] }] }),
+      ...(options.functions ? { functions: options.functions } : {}),
+      timestamp: '2026-12-09T00:00:00.000Z',
+    };
+    // Valid by vura's own rules, so the rows are manifests a build can write.
+    parseManifest(manifest, { allowLegacy: true });
+    return manifest;
+  }
+
+  // Vura 0.12: every server page in the pages Worker, middleware in Workers.
+  const workerPagesOnly = vuraApp({
+    pages: [home, blog, dashboard, docs],
+    functions: [pagesFunction(['/dashboard', '/docs/*path']), actionsFunction, middlewareFunction],
+  });
+  // Vura 0.12: a page that asks for dedicated compute stays on the hot server.
+  const dedicatedPage = vuraApp({
+    pages: [admin, home, blog, dashboard, docs],
+    functions: [pagesFunction(['/dashboard', '/docs/*path']), actionsFunction, middlewareFunction],
+  });
+  // Vura 0.12: middleware importing a Node-only module. The build leaves out
+  // the pages and middleware Workers, and its API Workers answer 503.
+  const nodeOnlyMiddleware = vuraApp({
+    pages: [home, blog, dashboard, docs],
+    functions: [actionsFunction],
+  });
+  // Vura 0.12: server actions the build could not emit as a Worker.
+  const actionsOnHotServer = vuraApp({
+    pages: [home, blog],
+    middleware: false,
+    functions: [],
+  });
+  // Vura 0.11: no function table, so server pages run on the hot server.
+  const vura011ServerPages = vuraApp({ pages: [home, blog, dashboard, docs] });
+  // Vura 0.11 without server pages or Dedicated routes: actions stay unrouted
+  // and the deploy never needed node_modules.
+  const vura011NoServerPages = vuraApp({ pages: [home, blog] });
+  const hybridOnly = vuraApp({ api: [], pages: [home, blog], middleware: false, actions: false });
+
+  type Outcome = { entries: string[]; error?: undefined } | { entries?: undefined; error: Error };
+
+  /**
+   * Deploy the manifest from a project with package.json and no node_modules,
+   * as `vura deploy` does (it always passes the working directory).
+   */
+  async function deployWithoutNodeModules(manifest: RouteManifest): Promise<Outcome> {
+    const root = await mkdtemp(join(tmpdir(), 'vura-deploy-placement-'));
+    const built = join(root, 'dist');
+    let uploaded: Buffer | undefined;
+    try {
+      await mkdir(join(built, 'static'), { recursive: true });
+      await writeFile(join(built, 'manifest.json'), JSON.stringify(manifest));
+      await writeFile(join(built, 'static', 'index.html'), '<!doctype html>hi');
+      await writeFile(join(root, 'package.json'), JSON.stringify({ type: 'module' }));
+      vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const value = String(url);
+        if (value.endsWith('/v1/projects/proj_place/deployments')) {
+          const artifact = (init?.body as FormData).get('artifact') as Blob;
+          uploaded = Buffer.from(await artifact.arrayBuffer());
+          return jsonResponse(201, { data: { id: 'dep_place', url: 'place.vura.test', status: 'building' } });
+        }
+        if (value.endsWith('/v1/deployments/dep_place/logs')) return jsonResponse(200, { data: [] });
+        if (value.endsWith('/v1/deployments/dep_place')) return jsonResponse(200, { data: { status: 'ready' } });
+        throw new Error(`unexpected fetch: ${value}`);
+      }));
+
+      try {
+        await deployToVura({
+          distDir: built,
+          projectRoot: root,
+          apiUrl: 'https://api.test',
+          token: 'tok_abc',
+          projectId: 'proj_place',
+          pollIntervalMs: 1,
+          logger: () => {},
+        });
+      } catch (error) {
+        expect(uploaded).toBeUndefined();
+        return { error: error as Error };
+      }
+      return { entries: await listArchive(uploaded!) };
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('uploads dist alone when Worker pages serve every server page', async () => {
+    const outcome = await deployWithoutNodeModules(workerPagesOnly);
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.entries).toContain('manifest.json');
+    expect(outcome.entries).toContain('static/index.html');
+    expect(outcome.entries).not.toContain('package.json');
+    expect(outcome.entries!.some((entry) => entry.startsWith('node_modules'))).toBe(false);
+  });
+
+  it('uploads dist alone for hybrid pages, which are prerendered', async () => {
+    const outcome = await deployWithoutNodeModules(hybridOnly);
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.entries).not.toContain('package.json');
+  });
+
+  it('uploads dist alone for a Vura 0.11 build without server pages or Dedicated routes', async () => {
+    const outcome = await deployWithoutNodeModules(vura011NoServerPages);
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.entries).not.toContain('package.json');
+  });
+
+  it('needs node_modules for a page that asks for dedicated compute, and names it', async () => {
+    const { error } = await deployWithoutNodeModules(dedicatedPage);
+    expect(error?.message).toContain('This build runs these on the hot server: /admin (server page).');
+    expect(error?.message).toContain('when it asks for dedicated compute');
+    expect(error?.message).toMatch(/needs node_modules in the project root/);
+    expect(error?.message).not.toContain('/dashboard');
+  });
+
+  it('needs node_modules when the middleware cannot run in a Worker, and names the routes and pages', async () => {
+    const { error } = await deployWithoutNodeModules(nodeOnlyMiddleware);
+    expect(error?.message).toContain(
+      'This build runs these on the hot server: ' +
+      '/api/hello (API route behind middleware that cannot run in a Worker), ' +
+      '/dashboard (server page), /docs/*path (server page).',
+    );
+    // Tasks are reached at /__tasks, which middleware never sees.
+    expect(error?.message).not.toContain('/api/tasks/cleanup');
+    expect(error?.message).toMatch(/needs node_modules in the project root/);
+  });
+
+  it('needs node_modules when the build keeps server actions on the hot server', async () => {
+    const { error } = await deployWithoutNodeModules(actionsOnHotServer);
+    expect(error?.message).toContain(`This build runs these on the hot server: ${ACTION_ENDPOINT} (server actions).`);
+    expect(error?.message).toMatch(/needs node_modules in the project root/);
+  });
+
+  it('needs node_modules for a Vura 0.11 build with server pages, as before', async () => {
+    const { error } = await deployWithoutNodeModules(vura011ServerPages);
+    expect(error?.message).toContain(
+      'This build runs these on the hot server: ' +
+      `/dashboard (server page), /docs/*path (server page), ${ACTION_ENDPOINT} (server actions).`,
+    );
+    expect(error?.message).toContain('This build has no Worker function table');
+    expect(error?.message).toMatch(/needs node_modules in the project root/);
+  });
+
+  it('refuses a malformed function table before upload', async () => {
+    const malformed = { ...workerPagesOnly, functions: [{ name: 'vura_pages', kind: 'pages', routes: 'all' }] };
+    const { error } = await deployWithoutNodeModules(malformed as unknown as RouteManifest);
+    expect(error?.message).toMatch(/functions\[0\]\.routes must list route patterns.*vura build/);
+  });
+
+  // The adapter ports the platform's placement rules. Hold its pages and
+  // middleware rules equal to this repo's contract on every row.
+  it.each([
+    ['Worker pages only', workerPagesOnly],
+    ['a dedicated page', dedicatedPage],
+    ['Node-only middleware', nodeOnlyMiddleware],
+    ['actions on the hot server', actionsOnHotServer],
+    ['Vura 0.11 server pages', vura011ServerPages],
+    ['Vura 0.11 without server pages', vura011NoServerPages],
+    ['hybrid pages only', hybridOnly],
+  ] as const)('places server pages and middleware as the contract does: %s', async (_label, manifest) => {
+    const { error } = await deployWithoutNodeModules(manifest);
+    const named = error?.message ?? '';
+    for (const entry of manifest.pages) {
+      const onHotServer = resolvePagePlacement(manifest, entry).placement === 'dedicated';
+      expect(named.includes(`${entry.urlPattern} (server page)`), entry.urlPattern).toBe(onHotServer);
+    }
+    const middlewareOnHotServer = resolveMiddlewarePlacement(manifest) === 'dedicated';
+    for (const route of manifest.api) {
+      expect(named.includes(`${route.urlPattern} (API route behind middleware`), route.urlPattern)
+        .toBe(middlewareOnHotServer && route.kind === 'serverless');
     }
   });
 });
