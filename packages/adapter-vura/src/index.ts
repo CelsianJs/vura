@@ -532,18 +532,26 @@ function assertDeployManifest(
   if (value.actions !== undefined && !Array.isArray(value.actions)) {
     throw invalidManifest(manifestPath, 'actions must be an array');
   }
-  // Only the shape placement reads; the platform validates the rest on upload.
+  // The shape placement reads, and the faults that would otherwise ask for
+  // node_modules. The platform refuses the rest of a malformed table itself.
   if (value.functions !== undefined) {
-    if (!Array.isArray(value.functions)) throw invalidManifest(manifestPath, 'functions must be an array');
+    const invalidTable = (detail: string) => new Error(
+      `This build's Worker function table (functions in ${manifestPath}) is invalid: ${detail}. ` +
+      'Run `vura build` again before deploying.',
+    );
+    if (!Array.isArray(value.functions)) throw invalidTable('expected an array');
+    const kinds = new Set<string>();
     for (const [index, fn] of value.functions.entries()) {
-      if (!isRecord(fn) || typeof fn.name !== 'string') {
-        throw invalidManifest(manifestPath, `functions[${index}] must be an object with a name`);
+      const at = `functions[${index}]`;
+      if (!isRecord(fn) || typeof fn.name !== 'string') throw invalidTable(`${at} must be an object with a name`);
+      const kind = String(fn.kind);
+      if (!['pages', 'actions', 'middleware'].includes(kind)) {
+        throw invalidTable(`${at}.kind must be pages, actions or middleware`);
       }
-      if (!['pages', 'actions', 'middleware'].includes(String(fn.kind))) {
-        throw invalidManifest(manifestPath, `functions[${index}].kind must be pages, actions or middleware`);
-      }
-      if (!Array.isArray(fn.routes) || fn.routes.some((route) => !isRecord(route) || typeof route.pattern !== 'string')) {
-        throw invalidManifest(manifestPath, `functions[${index}].routes must list route patterns`);
+      if (kinds.has(kind)) throw invalidTable(`${at}.kind ${kind} appears twice`);
+      kinds.add(kind);
+      if (!Array.isArray(fn.routes) || fn.routes.some((route) => !isRecord(route) || !String(route.pattern).startsWith('/'))) {
+        throw invalidTable(`${at}.routes must list absolute URL patterns`);
       }
     }
   }
@@ -659,10 +667,14 @@ function hotServerRefusal(manifest: DeployManifest, placements: HotServerPlaceme
       'Vura 0.12 and later build them as Workers, unless build: { workerFunctions: false } is set. ';
   } else {
     if (serverPages) {
-      why += 'A server page runs there when it asks for dedicated compute, when it needs something a Worker lacks, ' +
-        'or when the middleware cannot run in a Worker. ';
+      why += 'A server page runs there when the build could not write it as a Worker function: ' +
+        'it asks for compute other than function, it needs a module or code generation a Worker cannot run, ' +
+        'or the middleware cannot run in a Worker. ';
     }
-    if (serverActions) why += 'The server actions run there when the build could not write them as a Worker. ';
+    if (serverActions) {
+      why += 'The server actions run there when the build could not write them as a Worker function, ' +
+        'because they need a module or code generation a Worker cannot run. ';
+    }
   }
   return (needs, advice) => new Error(
     `This build runs these on the hot server, so Vura needs ${needs}: ${listed}. ${why}${advice}`,
@@ -698,7 +710,7 @@ async function assertProjectContext(projectRoot: string, distDir: string, refuse
   if (dirname(built) !== root) {
     throw refuse(
       'the build output directly under the project root',
-      `Received build output at ${distDir}. Build into a directory in the project root, or ${BUILD_ON_PLATFORM}.`,
+      `The build output is at ${built}, not directly under ${root}. Build into a directory there, or ${BUILD_ON_PLATFORM}.`,
     );
   }
 
@@ -706,7 +718,7 @@ async function assertProjectContext(projectRoot: string, distDir: string, refuse
   if (!packageJson?.isFile()) {
     throw refuse(
       'package.json in the project root',
-      `Deploy from the project root, or ${BUILD_ON_PLATFORM}.`,
+      `${root} has none. Deploy from the directory with package.json, or ${BUILD_ON_PLATFORM}.`,
     );
   }
 
@@ -714,7 +726,7 @@ async function assertProjectContext(projectRoot: string, distDir: string, refuse
   if (!nodeModules?.isDirectory()) {
     throw refuse(
       'node_modules in the project root',
-      `Run your package install before deploying, or ${BUILD_ON_PLATFORM}.`,
+      `${root} has none. Run \`npm install\`, \`pnpm install\`, \`yarn install\` or \`bun install\` there, or ${BUILD_ON_PLATFORM}.`,
     );
   }
 }
@@ -762,10 +774,10 @@ export async function deployToVura(options: DeployToVuraOptions): Promise<Deploy
     if (hotServer.length > 0) {
       const refuse = hotServerRefusal(manifest, hotServer);
       if (!projectRoot) {
-        // Only a caller from before projectRoot existed leaves it out.
+        // The vura CLI and buildEnd always pass it, so this is a direct caller.
         throw refuse(
           'a projectRoot deploy context',
-          `Upgrade the Vura CLI or adapter and deploy again, or ${BUILD_ON_PLATFORM}.`,
+          `Pass projectRoot, the directory with package.json and node_modules, to deployToVura, or ${BUILD_ON_PLATFORM}.`,
         );
       }
       await assertProjectContext(projectRoot, distDir, refuse);

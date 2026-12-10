@@ -406,7 +406,14 @@ Deploys the `dist/` build output to the Vura Platform. The command ships in the 
      Install it with: npm install @celsian/vura-adapter-vura
    ```
 
-   The upload is `dist/` alone when the platform can serve the whole build from Worker functions and static files. When it runs part of the build on the hot server, the upload also carries `package.json` and `node_modules` from the current directory, so install your dependencies first. That covers a page or route with `compute: { class: 'dedicated' }`, a server page the build could not write as a Worker function, and API routes behind middleware that cannot run in a Worker. A build without Worker functions (`build: { workerFunctions: false }`, or built with Vura 0.11) runs every server page there. When `node_modules` is missing, the error names each page and route that needs it. To deploy without installing them, build on the platform with `vura-platform deploy --git`.
+   The upload is `dist/` alone when the platform can serve the whole build from Worker functions and static files. When it runs part of the build on the hot server, the upload also carries `package.json` and `node_modules` from the current directory, so install your dependencies first. These run on the hot server:
+
+   - an API route or task with `compute: { class: 'dedicated' }`, a WebSocket route, and a task with a legacy hot marker such as `hot: true`
+   - a server page the build could not write as a Worker function: it asks for compute other than `function`, it needs a module or code generation a Worker cannot run, or the middleware cannot run in a Worker
+   - server actions the build could not write as a Worker function, for the same module and code generation reasons
+   - API routes behind middleware that cannot run in a Worker
+
+   A build without Worker functions (`build: { workerFunctions: false }`, or built with Vura 0.11) runs every server page there, and its server actions too when anything else runs there. When `node_modules` is missing, the error names each page and route that needs it and the directory it checked. To deploy without installing them, build on the platform with `vura-platform deploy --git`.
 
 Exits with code `1` when any step fails. This is not a gate on capability — `vura build` produces deployable artifacts for all self-host targets today regardless of platform access. See the [self-host guides](/self-host/).
 

@@ -8,6 +8,7 @@ import { deployToVura } from '../src/index.js';
 import { buildManifest } from '@celsian/vura-core';
 import {
   ACTION_ENDPOINT,
+  deriveRequiredFeatures,
   parseManifest,
   resolveMiddlewarePlacement,
   resolvePagePlacement,
@@ -613,7 +614,7 @@ describe('deployToVura', () => {
         // A stale supplied manifest must not override the built artifact.
         manifest: { api: [], pages: [] },
         logger: () => {},
-      })).rejects.toThrow(/projectRoot deploy context/);
+      })).rejects.toThrow(/projectRoot deploy context.*Pass projectRoot, the directory with package\.json and node_modules, to deployToVura/);
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -726,7 +727,7 @@ describe('deployToVura node_modules follow the platform placement', () => {
   const vura011NoServerPages = vuraApp({ pages: [home, blog] });
   const hybridOnly = vuraApp({ api: [], pages: [home, blog], middleware: false, actions: false });
 
-  type Outcome = { entries: string[]; error?: undefined } | { entries?: undefined; error: Error };
+  type Outcome = { root: string } & ({ entries: string[]; error?: undefined } | { entries?: undefined; error: Error });
 
   /**
    * Deploy the manifest from a project with package.json and no node_modules,
@@ -765,9 +766,9 @@ describe('deployToVura node_modules follow the platform placement', () => {
         });
       } catch (error) {
         expect(uploaded).toBeUndefined();
-        return { error: error as Error };
+        return { root, error: error as Error };
       }
-      return { entries: await listArchive(uploaded!) };
+      return { root, entries: await listArchive(uploaded!) };
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -800,13 +801,14 @@ describe('deployToVura node_modules follow the platform placement', () => {
   });
 
   it('needs node_modules for a page that asks for dedicated compute, and names it', async () => {
-    const { error } = await deployWithoutNodeModules(dedicatedPage);
+    const { error, root } = await deployWithoutNodeModules(dedicatedPage);
     expect(error?.message).toContain(
       'This build runs these on the hot server, so Vura needs node_modules in the project root: /admin (server page). ' +
-      'A server page runs there when it asks for dedicated compute',
+      'A server page runs there when the build could not write it as a Worker function: it asks for compute other than function',
     );
-    expect(error?.message).toMatch(
-      /Run your package install before deploying, or build on the platform with `vura-platform deploy --git`\.$/,
+    expect(error?.message).toContain(
+      `${root} has none. Run \`npm install\`, \`pnpm install\`, \`yarn install\` or \`bun install\` there, ` +
+      'or build on the platform with `vura-platform deploy --git`.',
     );
     expect(error?.message).not.toContain('/dashboard');
     expect(error?.message).not.toContain('server actions');
@@ -819,7 +821,7 @@ describe('deployToVura node_modules follow the platform placement', () => {
       '/api/hello (API route behind middleware that cannot run in a Worker), ' +
       '/dashboard (server page), /docs/*path (server page).',
     );
-    expect(error?.message).toContain('or when the middleware cannot run in a Worker.');
+    expect(error?.message).toContain('or the middleware cannot run in a Worker.');
     // Tasks are reached at /__tasks, which middleware never sees.
     expect(error?.message).not.toContain('/api/tasks/cleanup');
   });
@@ -829,7 +831,8 @@ describe('deployToVura node_modules follow the platform placement', () => {
     expect(error?.message).toContain(
       'This build runs these on the hot server, so Vura needs node_modules in the project root: ' +
       `${ACTION_ENDPOINT} (server actions). ` +
-      'The server actions run there when the build could not write them as a Worker.',
+      'The server actions run there when the build could not write them as a Worker function, ' +
+      'because they need a module or code generation a Worker cannot run.',
     );
     expect(error?.message).not.toContain('A server page runs there');
   });
@@ -843,10 +846,86 @@ describe('deployToVura node_modules follow the platform placement', () => {
     );
   });
 
-  it('refuses a malformed function table before upload', async () => {
-    const malformed = { ...workerPagesOnly, functions: [{ name: 'vura_pages', kind: 'pages', routes: 'all' }] };
+  // Shapes only a hand-edited or corrupted manifest has. The platform refuses
+  // the table, so the deploy must not ask for node_modules instead.
+  it.each([
+    ['routes that are not a list', [{ name: 'vura_pages', kind: 'pages', routes: 'all' }], 'functions[0].routes must list absolute URL patterns'],
+    ['two pages functions', [
+      { name: 'vura_pages', kind: 'pages', routes: [{ pattern: '/dashboard', methods: ['GET'] }] },
+      { name: 'vura_pages_2', kind: 'pages', routes: [{ pattern: '/docs/*path', methods: ['GET'] }] },
+    ], 'functions[1].kind pages appears twice'],
+    ['a relative page pattern', [
+      { name: 'vura_pages', kind: 'pages', routes: [{ pattern: 'dashboard', methods: ['GET'] }, { pattern: '/docs/*path', methods: ['GET'] }] },
+    ], 'functions[0].routes must list absolute URL patterns'],
+  ])('refuses a function table with %s before upload, without asking for node_modules', async (_label, functions, detail) => {
+    const malformed = { ...workerPagesOnly, functions };
     const { error } = await deployWithoutNodeModules(malformed as unknown as RouteManifest);
-    expect(error?.message).toMatch(/functions\[0\]\.routes must list route patterns.*vura build/);
+    expect(error?.message).toContain(`This build's Worker function table (functions in `);
+    expect(error?.message).toContain(`is invalid: ${detail}. Run \`vura build\` again before deploying.`);
+    expect(error?.message).not.toContain('node_modules');
+  });
+
+  // The platform's compute intent: legacy hot markers count for tasks only,
+  // and the requested class is read from compute.class, then computeClass,
+  // then runtimeClass, trimmed and lowercased.
+  it.each([
+    ['a serverless route with hot: true', { hot: true }, false],
+    ["a serverless route with runtime: 'hot'", { runtime: 'hot' }, false],
+    ["computeClass: ' Dedicated '", { computeClass: ' Dedicated ' }, true],
+    ["runtimeClass: 'DEDICATED'", { runtimeClass: 'DEDICATED' }, true],
+    ["compute.class: 'function' over computeClass: 'dedicated'", { compute: { class: 'function' }, computeClass: 'dedicated' }, false],
+  ] as const)('places %s as the platform does', async (_label, config, onHotServer) => {
+    const route: ApiRoute = { ...helloRoute, config: { ...config } };
+    const { error } = await deployWithoutNodeModules(vuraApp({ api: [route], pages: [home], middleware: false, actions: false }));
+    if (onHotServer) {
+      expect(error?.message).toContain('so Vura needs node_modules in the project root: /api/hello (dedicated route).');
+    } else {
+      expect(error).toBeUndefined();
+    }
+  });
+
+  it("places a task with placement: ' HOT ' on the hot server", async () => {
+    const task: ApiRoute = { ...cleanupTask, config: { kind: 'task', placement: ' HOT ' } };
+    const { error } = await deployWithoutNodeModules(vuraApp({ api: [task], pages: [home], middleware: false, actions: false }));
+    expect(error?.message).toContain('/api/tasks/cleanup (dedicated route).');
+  });
+
+  // For routes as `vura build` writes them, the platform's Dedicated routes
+  // are the ones the contract derives dedicated-compute or websocket for.
+  it('places compiled API routes and tasks as the contract reads them', async () => {
+    const project = await mkdtemp(join(tmpdir(), 'vura-deploy-compiled-routes-'));
+    try {
+      const sources: Record<string, string> = {
+        'plain.ts': 'export function GET() {}',
+        'function.ts': "export const route = { compute: { class: 'function', memory: '4gb' } }; export function GET() {}",
+        'dedicated.ts': "export const route = { compute: { class: 'dedicated' } }; export function GET() {}",
+        'legacy-hot.ts': 'export const route = { hot: true }; export function GET() {}',
+        'kind-hot.ts': "export const route = { kind: 'hot' }; export function GET() {}",
+        'socket.ts': 'export function websocket() {} export function GET() {}',
+        'job.ts': "export const route = { kind: 'task' }; export function POST() {}",
+        'job-hot.ts': "export const route = { kind: 'task', runtime: 'hot' }; export function POST() {}",
+        'job-dedicated.ts': "export const route = { kind: 'task', compute: { class: 'dedicated' } }; export function POST() {}",
+      };
+      await mkdir(join(project, 'src', 'api'), { recursive: true });
+      await writeFile(join(project, 'package.json'), JSON.stringify({ type: 'module' }));
+      for (const [file, source] of Object.entries(sources)) await writeFile(join(project, 'src', 'api', file), source);
+      const manifest = await buildManifest(project);
+      expect(manifest.api).toHaveLength(Object.keys(sources).length);
+
+      const { error } = await deployWithoutNodeModules(manifest);
+      const named = error?.message ?? '';
+      let dedicated = 0;
+      for (const route of manifest.api) {
+        const features = deriveRequiredFeatures({ ...manifest, api: [route], pages: [] });
+        const contractDedicated = features.includes('dedicated-compute') || features.includes('websocket');
+        if (contractDedicated) dedicated++;
+        expect(named.includes(`${route.urlPattern} (dedicated route)`), route.urlPattern).toBe(contractDedicated);
+      }
+      // Both outcomes are exercised: six dedicated, three on Function compute.
+      expect(dedicated).toBe(6);
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
   });
 
   // The adapter ports the platform's placement rules. Hold its pages and
