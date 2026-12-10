@@ -665,22 +665,39 @@ const HOT_SERVER_LABELS: Record<HotServerReason, string> = {
 };
 const MAX_LISTED_PLACEMENTS = 8;
 
-/** Names what runs on the hot server, and why, for a refusal. */
-function describeHotServer(manifest: DeployManifest, placements: HotServerPlacement[]): string {
+/** Offered with every refusal below: the platform builds the project itself. */
+const BUILD_ON_PLATFORM = 'build on the platform with `vura-platform deploy --git`';
+
+/**
+ * Builds a refusal for a deploy that runs part of the build on the hot server
+ * and lacks something that server's image is built from. Worded as
+ * vura-platform's CLI words its own (vura-platform #418): what the deploy
+ * needs, each path that runs there and why, then how to deploy it.
+ */
+type HotServerRefusal = (needs: string, advice: string) => Error;
+
+function hotServerRefusal(manifest: DeployManifest, placements: HotServerPlacement[]): HotServerRefusal {
   const listed = placements
     .slice(0, MAX_LISTED_PLACEMENTS)
-    .map((entry) => `${entry.path} (${HOT_SERVER_LABELS[entry.reason]})`);
-  const more = placements.length > MAX_LISTED_PLACEMENTS
-    ? `, and ${placements.length - MAX_LISTED_PLACEMENTS} more`
-    : '';
+    .map((entry) => `${entry.path} (${HOT_SERVER_LABELS[entry.reason]})`)
+    .join(', ')
+    + (placements.length > MAX_LISTED_PLACEMENTS ? `, and ${placements.length - MAX_LISTED_PLACEMENTS} more` : '');
+  const serverPages = placements.some((entry) => entry.reason === 'server-page');
+  const serverActions = placements.some((entry) => entry.reason === 'server-actions');
   let why = '';
-  if (placements.some((entry) => entry.reason === 'server-page' || entry.reason === 'server-actions')) {
-    why = manifest.functions === undefined
-      ? ' This build has no Worker function table, so its server pages and server actions run there. ' +
-        'Vura 0.12 and later build them as Workers, unless build: { workerFunctions: false } is set.'
-      : ' A server page runs there when it asks for dedicated compute, or when the middleware cannot run in a Worker.';
+  if (manifest.functions === undefined && (serverPages || serverActions)) {
+    why = 'This build has no Worker function table, so every server page and server action runs there. ' +
+      'Vura 0.12 and later build them as Workers, unless build: { workerFunctions: false } is set. ';
+  } else {
+    if (serverPages) {
+      why += 'A server page runs there when it asks for dedicated compute, when it needs something a Worker lacks, ' +
+        'or when the middleware cannot run in a Worker. ';
+    }
+    if (serverActions) why += 'The server actions run there when the build could not write them as a Worker. ';
   }
-  return `This build runs these on the hot server: ${listed.join(', ')}${more}.${why}`;
+  return (needs, advice) => new Error(
+    `This build runs these on the hot server, so Vura needs ${needs}: ${listed}. ${why}${advice}`,
+  );
 }
 
 async function readBuiltManifest(distDir: string): Promise<DeployManifest> {
@@ -707,29 +724,32 @@ async function readBuiltManifest(distDir: string): Promise<DeployManifest> {
 
 /**
  * The hot server's image is built from the project, so a deploy that runs
- * anything there uploads dist, package.json and node_modules. `hotServer`
- * names what runs there, so each refusal says why the deploy needs them.
+ * anything there uploads dist, package.json and node_modules from the
+ * project root.
  */
-async function assertProjectContext(projectRoot: string, distDir: string, hotServer: string): Promise<void> {
+async function assertProjectContext(projectRoot: string, distDir: string, refuse: HotServerRefusal): Promise<void> {
   const root = resolve(projectRoot);
   const built = resolve(distDir);
   if (dirname(built) !== root) {
-    throw new Error(
-      `${hotServer} Deploying it needs the build output directly under the project root. ` +
-      `Received build output at ${distDir}.`,
+    throw refuse(
+      'the build output directly under the project root',
+      `Received build output at ${distDir}. Build into a directory in the project root, or ${BUILD_ON_PLATFORM}.`,
     );
   }
 
   const packageJson = await stat(join(root, 'package.json')).catch(() => null);
   if (!packageJson?.isFile()) {
-    throw new Error(`${hotServer} Deploying it needs package.json in the project root.`);
+    throw refuse(
+      'package.json in the project root',
+      `Deploy from the project root, or ${BUILD_ON_PLATFORM}.`,
+    );
   }
 
   const nodeModules = await stat(join(root, 'node_modules')).catch(() => null);
   if (!nodeModules?.isDirectory()) {
-    throw new Error(
-      `${hotServer} Deploying it needs node_modules in the project root. ` +
-      'Run your package manager install command before deploying.',
+    throw refuse(
+      'node_modules in the project root',
+      `Run your package install before deploying, or ${BUILD_ON_PLATFORM}.`,
     );
   }
 }
@@ -775,14 +795,15 @@ export async function deployToVura(options: DeployToVuraOptions): Promise<Deploy
   const tarballPath = join(tempDir, 'vura-deploy.tar.gz');
   try {
     if (hotServer.length > 0) {
-      const described = describeHotServer(manifest, hotServer);
+      const refuse = hotServerRefusal(manifest, hotServer);
       if (!projectRoot) {
-        throw new Error(
-          `${described} Deploying it needs a projectRoot deploy context. ` +
-          'Upgrade the Vura CLI or adapter and deploy again.',
+        // Only a caller from before projectRoot existed leaves it out.
+        throw refuse(
+          'a projectRoot deploy context',
+          `Upgrade the Vura CLI or adapter and deploy again, or ${BUILD_ON_PLATFORM}.`,
         );
       }
-      await assertProjectContext(projectRoot, distDir, described);
+      await assertProjectContext(projectRoot, distDir, refuse);
       await createProjectContextTarball(projectRoot, distDir, tarballPath);
     } else {
       await createTarball(distDir, tarballPath);

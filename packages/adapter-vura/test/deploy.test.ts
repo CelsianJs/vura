@@ -801,38 +801,46 @@ describe('deployToVura node_modules follow the platform placement', () => {
 
   it('needs node_modules for a page that asks for dedicated compute, and names it', async () => {
     const { error } = await deployWithoutNodeModules(dedicatedPage);
-    expect(error?.message).toContain('This build runs these on the hot server: /admin (server page).');
-    expect(error?.message).toContain('when it asks for dedicated compute');
-    expect(error?.message).toMatch(/needs node_modules in the project root/);
+    expect(error?.message).toContain(
+      'This build runs these on the hot server, so Vura needs node_modules in the project root: /admin (server page). ' +
+      'A server page runs there when it asks for dedicated compute',
+    );
+    expect(error?.message).toMatch(
+      /Run your package install before deploying, or build on the platform with `vura-platform deploy --git`\.$/,
+    );
     expect(error?.message).not.toContain('/dashboard');
+    expect(error?.message).not.toContain('server actions');
   });
 
   it('needs node_modules when the middleware cannot run in a Worker, and names the routes and pages', async () => {
     const { error } = await deployWithoutNodeModules(nodeOnlyMiddleware);
     expect(error?.message).toContain(
-      'This build runs these on the hot server: ' +
+      'This build runs these on the hot server, so Vura needs node_modules in the project root: ' +
       '/api/hello (API route behind middleware that cannot run in a Worker), ' +
       '/dashboard (server page), /docs/*path (server page).',
     );
+    expect(error?.message).toContain('or when the middleware cannot run in a Worker.');
     // Tasks are reached at /__tasks, which middleware never sees.
     expect(error?.message).not.toContain('/api/tasks/cleanup');
-    expect(error?.message).toMatch(/needs node_modules in the project root/);
   });
 
   it('needs node_modules when the build keeps server actions on the hot server', async () => {
     const { error } = await deployWithoutNodeModules(actionsOnHotServer);
-    expect(error?.message).toContain(`This build runs these on the hot server: ${ACTION_ENDPOINT} (server actions).`);
-    expect(error?.message).toMatch(/needs node_modules in the project root/);
+    expect(error?.message).toContain(
+      'This build runs these on the hot server, so Vura needs node_modules in the project root: ' +
+      `${ACTION_ENDPOINT} (server actions). ` +
+      'The server actions run there when the build could not write them as a Worker.',
+    );
+    expect(error?.message).not.toContain('A server page runs there');
   });
 
   it('needs node_modules for a Vura 0.11 build with server pages, as before', async () => {
     const { error } = await deployWithoutNodeModules(vura011ServerPages);
     expect(error?.message).toContain(
-      'This build runs these on the hot server: ' +
-      `/dashboard (server page), /docs/*path (server page), ${ACTION_ENDPOINT} (server actions).`,
+      'This build runs these on the hot server, so Vura needs node_modules in the project root: ' +
+      `/dashboard (server page), /docs/*path (server page), ${ACTION_ENDPOINT} (server actions). ` +
+      'This build has no Worker function table, so every server page and server action runs there.',
     );
-    expect(error?.message).toContain('This build has no Worker function table');
-    expect(error?.message).toMatch(/needs node_modules in the project root/);
   });
 
   it('refuses a malformed function table before upload', async () => {
