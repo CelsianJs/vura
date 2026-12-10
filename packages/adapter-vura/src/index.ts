@@ -77,7 +77,9 @@ export interface DeployToVuraOptions {
   distDir: string;
   /**
    * Project root containing the build directory, package.json, and node_modules/. Required
-   * when the manifest includes Dedicated API routes or server/hybrid pages.
+   * when the platform runs part of the build on the hot server: a Dedicated API route or
+   * task, a server page or server actions no Worker function serves, or API routes behind
+   * middleware that cannot run in a Worker. Hybrid pages are prerendered and never need it.
    */
   projectRoot?: string;
   /** Vura API base URL (e.g. https://api.vura.io). */
@@ -441,19 +443,27 @@ async function createProjectContextTarball(projectRoot: string, distDir: string,
   }
 }
 
+type DeployRouteConfig = Record<string, unknown> & {
+  compute?: { class?: 'function' | 'dedicated' } & Record<string, unknown>;
+};
+
+type DeployFunction = {
+  name: string;
+  kind: 'pages' | 'actions' | 'middleware';
+  routes: Array<{ pattern: string }>;
+};
+
 type DeployManifest = {
   api: Array<{
     kind: 'serverless' | 'hot' | 'task';
+    urlPattern?: string;
     hasWebsocket?: boolean;
-    config?: {
-      compute?: { class?: 'function' | 'dedicated' };
-      hot?: boolean;
-      runtime?: string;
-      placement?: string;
-      target?: string;
-    };
+    config?: DeployRouteConfig;
   }>;
-  pages: Array<{ mode: 'static' | 'server' | 'client' | 'hybrid' }>;
+  pages: Array<{ mode: 'static' | 'server' | 'client' | 'hybrid'; urlPattern?: string }>;
+  middleware?: string;
+  actions?: unknown[];
+  functions?: DeployFunction[];
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -479,6 +489,9 @@ function assertDeployManifest(
     if (!isRecord(route)) throw invalidManifest(manifestPath, `api[${index}] must be an object`);
     if (!['serverless', 'hot', 'task'].includes(String(route.kind))) {
       throw invalidManifest(manifestPath, `api[${index}].kind is missing or unsupported`);
+    }
+    if (route.urlPattern !== undefined && typeof route.urlPattern !== 'string') {
+      throw invalidManifest(manifestPath, `api[${index}].urlPattern must be a string`);
     }
     if (route.hasWebsocket !== undefined && typeof route.hasWebsocket !== 'boolean') {
       throw invalidManifest(manifestPath, `api[${index}].hasWebsocket must be a boolean`);
@@ -508,23 +521,164 @@ function assertDeployManifest(
     if (!['static', 'server', 'client', 'hybrid'].includes(String(page.mode))) {
       throw invalidManifest(manifestPath, `pages[${index}].mode is missing or unsupported`);
     }
+    if (page.urlPattern !== undefined && typeof page.urlPattern !== 'string') {
+      throw invalidManifest(manifestPath, `pages[${index}].urlPattern must be a string`);
+    }
+  }
+
+  if (value.middleware !== undefined && typeof value.middleware !== 'string') {
+    throw invalidManifest(manifestPath, 'middleware must be a string');
+  }
+  if (value.actions !== undefined && !Array.isArray(value.actions)) {
+    throw invalidManifest(manifestPath, 'actions must be an array');
+  }
+  // The shape placement reads, and the faults that would otherwise ask for
+  // node_modules. The platform refuses the rest of a malformed table itself.
+  if (value.functions !== undefined) {
+    const invalidTable = (detail: string) => new Error(
+      `This build's Worker function table (functions in ${manifestPath}) is invalid: ${detail}. ` +
+      'Run `vura build` again before deploying.',
+    );
+    if (!Array.isArray(value.functions)) throw invalidTable('expected an array');
+    const kinds = new Set<string>();
+    for (const [index, fn] of value.functions.entries()) {
+      const at = `functions[${index}]`;
+      if (!isRecord(fn) || typeof fn.name !== 'string') throw invalidTable(`${at} must be an object with a name`);
+      const kind = String(fn.kind);
+      if (!['pages', 'actions', 'middleware'].includes(kind)) {
+        throw invalidTable(`${at}.kind must be pages, actions or middleware`);
+      }
+      if (kinds.has(kind)) throw invalidTable(`${at}.kind ${kind} appears twice`);
+      kinds.add(kind);
+      if (!Array.isArray(fn.routes) || fn.routes.some((route) => !isRecord(route) || !String(route.pattern).startsWith('/'))) {
+        throw invalidTable(`${at}.routes must list absolute URL patterns`);
+      }
+    }
   }
 }
 
-function routeRequiresProjectContext(route: DeployManifest['api'][number]): boolean {
-  const config = route.config;
-  return route.kind === 'hot'
-    || route.hasWebsocket === true
-    || config?.compute?.class === 'dedicated'
-    || config?.hot === true
-    || config?.runtime === 'hot'
-    || config?.placement === 'hot'
-    || config?.target === 'hot';
+/*
+ * What the platform runs on the hot server (Node), whose image needs
+ * node_modules. A port of vura-platform's deployHotServerPlacements(manifest,
+ * 'cloudflare') in packages/shared/src/utils/vura-placement.ts (#418), which
+ * mirrors this repo's contract; test/deploy.test.ts holds it equal to the
+ * contract's page and middleware placement. Not a copy: the rest of that
+ * module (memory sizing, the retired Fly backend, full table validation) does
+ * not decide the upload. If the platform moves a route or page, change it here.
+ */
+
+/** The contract's ACTION_ENDPOINT. */
+const ACTION_ENDPOINT = '/__vura/action';
+
+type HotServerReason = 'dedicated-route' | 'middleware' | 'server-page' | 'server-actions';
+type HotServerPlacement = { path: string; reason: HotServerReason };
+
+function trimmedLower(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed.toLowerCase() : null;
 }
 
-function manifestRequiresProjectContext(manifest: DeployManifest): boolean {
-  return manifest.api.some(routeRequiresProjectContext)
-    || manifest.pages.some((page) => page.mode === 'server' || page.mode === 'hybrid');
+/** The platform's `resolveComputeIntent(route).effectiveClass === 'dedicated'`. */
+function routeIsDedicated(route: DeployManifest['api'][number]): boolean {
+  const config = route.config ?? {};
+  const compute = isRecord(config.compute) ? config.compute : {};
+  const requested = trimmedLower(compute.class ?? config.computeClass ?? config.runtimeClass);
+  const legacyHot = config.hot === true
+    || ['runtime', 'placement', 'target'].some((key) => trimmedLower(config[key]) === 'hot');
+  return requested === 'dedicated'
+    || route.kind === 'hot'
+    || route.hasWebsocket === true
+    || (route.kind === 'task' && legacyHot);
+}
+
+/** The contract's `resolveMiddlewarePlacement`. */
+function middlewarePlacement(manifest: DeployManifest): 'none' | 'function' | 'dedicated' | 'legacy' {
+  if (!manifest.middleware) return 'none';
+  if (manifest.functions === undefined) return 'legacy';
+  return manifest.functions.some((fn) => fn.kind === 'middleware') ? 'function' : 'dedicated';
+}
+
+/** In manifest order. Empty means the upload is dist alone. Hybrid pages are prerendered files. */
+function hotServerPlacements(manifest: DeployManifest): HotServerPlacement[] {
+  const placements: HotServerPlacement[] = [];
+  const middlewareOnHotServer = middlewarePlacement(manifest) === 'dedicated';
+
+  for (const [index, route] of manifest.api.entries()) {
+    const path = route.urlPattern ?? `api[${index}]`;
+    if (routeIsDedicated(route)) {
+      placements.push({ path, reason: 'dedicated-route' });
+    } else if (middlewareOnHotServer && route.kind === 'serverless') {
+      placements.push({ path, reason: 'middleware' });
+    }
+  }
+
+  // The pages Worker serves the server pages it lists; the hot server the rest.
+  const pagesFunction = manifest.functions?.find((fn) => fn.kind === 'pages');
+  let serverPageOnHotServer = false;
+  for (const [index, page] of manifest.pages.entries()) {
+    if (page.mode !== 'server') continue;
+    const inWorker = page.urlPattern !== undefined
+      && pagesFunction?.routes.some((route) => route.pattern === page.urlPattern) === true;
+    if (inWorker) continue;
+    serverPageOnHotServer = true;
+    placements.push({ path: page.urlPattern ?? `pages[${index}]`, reason: 'server-page' });
+  }
+
+  if (Array.isArray(manifest.actions) && manifest.actions.length > 0) {
+    const actionsInWorker = manifest.functions?.some((fn) => fn.kind === 'actions') === true;
+    // Without the table, the platform routes actions to a hot server only
+    // when the deploy has one anyway.
+    const onHotServer = !actionsInWorker && (
+      manifest.functions !== undefined
+      || manifest.api.some(routeIsDedicated)
+      || serverPageOnHotServer
+    );
+    if (onHotServer) placements.push({ path: ACTION_ENDPOINT, reason: 'server-actions' });
+  }
+
+  return placements;
+}
+
+const HOT_SERVER_LABELS: Record<HotServerReason, string> = {
+  'dedicated-route': 'dedicated route',
+  middleware: 'API route behind middleware that cannot run in a Worker',
+  'server-page': 'server page',
+  'server-actions': 'server actions',
+};
+const MAX_LISTED_PLACEMENTS = 8;
+
+const BUILD_ON_PLATFORM = 'build on the platform with `vura-platform deploy --git`';
+
+/** Worded as vura-platform's CLI refusal (#418): what is needed, each path and why, then advice. */
+type HotServerRefusal = (needs: string, advice: string) => Error;
+
+function hotServerRefusal(manifest: DeployManifest, placements: HotServerPlacement[]): HotServerRefusal {
+  const listed = placements
+    .slice(0, MAX_LISTED_PLACEMENTS)
+    .map((entry) => `${entry.path} (${HOT_SERVER_LABELS[entry.reason]})`)
+    .join(', ')
+    + (placements.length > MAX_LISTED_PLACEMENTS ? `, and ${placements.length - MAX_LISTED_PLACEMENTS} more` : '');
+  const serverPages = placements.some((entry) => entry.reason === 'server-page');
+  const serverActions = placements.some((entry) => entry.reason === 'server-actions');
+  let why = '';
+  if (manifest.functions === undefined && (serverPages || serverActions)) {
+    why = 'This build has no Worker function table, so every server page and server action runs there. ' +
+      'Vura 0.12 and later build them as Workers, unless build: { workerFunctions: false } is set. ';
+  } else {
+    if (serverPages) {
+      why += 'A server page runs there when the build could not write it as a Worker function: ' +
+        'it asks for compute other than function, it needs a module or code generation a Worker cannot run, ' +
+        'or the middleware cannot run in a Worker. ';
+    }
+    if (serverActions) {
+      why += 'The server actions run there when the build could not write them as a Worker function, ' +
+        'because they need a module or code generation a Worker cannot run. ';
+    }
+  }
+  return (needs, advice) => new Error(
+    `This build runs these on the hot server, so Vura needs ${needs}: ${listed}. ${why}${advice}`,
+  );
 }
 
 async function readBuiltManifest(distDir: string): Promise<DeployManifest> {
@@ -549,28 +703,30 @@ async function readBuiltManifest(distDir: string): Promise<DeployManifest> {
   return parsed;
 }
 
-async function assertProjectContext(projectRoot: string, distDir: string): Promise<void> {
+/** The hot server's image is built from dist, package.json and node_modules in the project root. */
+async function assertProjectContext(projectRoot: string, distDir: string, refuse: HotServerRefusal): Promise<void> {
   const root = resolve(projectRoot);
   const built = resolve(distDir);
   if (dirname(built) !== root) {
-    throw new Error(
-      'Dedicated routes and server-rendered pages require build output directly under the project root. ' +
-      `Received build output at ${distDir}.`,
+    throw refuse(
+      'the build output directly under the project root',
+      `The build output is at ${built}, not directly under ${root}. Build into a directory there, or ${BUILD_ON_PLATFORM}.`,
     );
   }
 
   const packageJson = await stat(join(root, 'package.json')).catch(() => null);
   if (!packageJson?.isFile()) {
-    throw new Error(
-      'Dedicated routes and server-rendered pages require package.json in the project root.',
+    throw refuse(
+      'package.json in the project root',
+      `${root} has none. Deploy from the directory with package.json, or ${BUILD_ON_PLATFORM}.`,
     );
   }
 
   const nodeModules = await stat(join(root, 'node_modules')).catch(() => null);
   if (!nodeModules?.isDirectory()) {
-    throw new Error(
-      'Dedicated routes and server-rendered pages require node_modules in the project root. ' +
-      'Run your package manager install command before deploying.',
+    throw refuse(
+      'node_modules in the project root',
+      `${root} has none. Run \`npm install\`, \`pnpm install\`, \`yarn install\` or \`bun install\` there, or ${BUILD_ON_PLATFORM}.`,
     );
   }
 }
@@ -604,25 +760,27 @@ export async function deployToVura(options: DeployToVuraOptions): Promise<Deploy
   // The on-disk artifact is authoritative. Never fall back to a supplied
   // in-memory manifest: a missing or stale build cannot be classified safely.
   const manifest = await readBuiltManifest(distDir);
-  const requiresProjectContext = manifestRequiresProjectContext(manifest);
+  const hotServer = hotServerPlacements(manifest);
 
-  // 1. Create a lean dist-only archive for ordinary deployments. Dedicated
-  // and server-rendered deployments need the runtime dependency tree as a
-  // Docker context. Tar intentionally does not receive -h/--dereference:
-  // arbitrary dependency symlinks must never cause files outside the project
-  // to be copied into the upload.
+  // 1. Create a lean dist-only archive when the platform runs everything on
+  // Workers and static storage. A deploy that runs anything on the hot server
+  // needs the runtime dependency tree as a Docker context. Tar intentionally
+  // does not receive -h/--dereference: arbitrary dependency symlinks must
+  // never cause files outside the project to be copied into the upload.
   logger('\x1b[36m[vura]\x1b[0m Packaging build artifacts...\n');
   const tempDir = await mkdtemp(join(tmpdir(), 'vura-deploy-artifact-'));
   const tarballPath = join(tempDir, 'vura-deploy.tar.gz');
   try {
-    if (requiresProjectContext) {
+    if (hotServer.length > 0) {
+      const refuse = hotServerRefusal(manifest, hotServer);
       if (!projectRoot) {
-        throw new Error(
-          'Dedicated routes and server-rendered pages require a projectRoot deploy context. ' +
-          'Upgrade the Vura CLI or adapter and deploy again.',
+        // The vura CLI and buildEnd always pass it, so this is a direct caller.
+        throw refuse(
+          'a projectRoot deploy context',
+          `Pass projectRoot, the directory with package.json and node_modules, to deployToVura, or ${BUILD_ON_PLATFORM}.`,
         );
       }
-      await assertProjectContext(projectRoot, distDir);
+      await assertProjectContext(projectRoot, distDir, refuse);
       await createProjectContextTarball(projectRoot, distDir, tarballPath);
     } else {
       await createTarball(distDir, tarballPath);
