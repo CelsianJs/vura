@@ -7,12 +7,12 @@ The short form of [Deploy with an agent](/platform/deploy-with-an-agent). Status
 
 ```sh
 npx vura-platform@latest whoami --json                 # account and team slugs
-npm run build                                          # in the app folder
+npm run build                                          # in the app folder; skip for Celsian and default Next.js
 npx vura-platform@latest deploy --cwd <app> --team <team-slug> --prod --json
 curl -sI <url> | grep -i x-vura-deployment-id          # must name the new deployment id
 ```
 
-- 0.5.1 and later: `--team` creates or links the project, and the result has `"live": true` once the URL serves it.
+- 0.6.0 and later: `--team` creates or links the project, and the result has `"live": true` once the URL serves it.
 - 0.5.0: run `npx vura-platform@latest projects create <name> --team <team-slug> --cwd <app>` first, then deploy without `--team`, then poll the URL for up to 2 minutes.
 - Monorepo: one project per app. Build, then deploy each app folder with `--cwd`.
 - Without `--prod`: a preview at its own URL. Production is untouched.
@@ -35,8 +35,9 @@ curl -sI <url> | grep -i x-vura-deployment-id          # must name the new deplo
 | Vura `mode: 'server'` pages | No (needs hot approval) | Vura 0.12.0 runs them serverless |
 | Celsian | Yes, in a serverless team | Serverless opens to every team |
 | Next.js `output: "export"` | Yes | - |
-| Next.js default | No (`NEXT_SERVER_BUILD`) | Next.js on Workers ships in the CLI |
-| WebSockets, SSE hubs, `output: "standalone"`, `kind: 'hot'` | Only with hot approval | - |
+| Next.js default (OpenNext) | From vura-platform 0.6.0, in a serverless team; `next/image` is not resized | Serverless opens to every team |
+| WebSockets, SSE hubs, `kind: 'hot'` | Only with hot approval | - |
+| Next.js `output: "standalone"` | No (`NEXT_STANDALONE`) | - |
 | `deploy --git`, Git push | No | The build machine is live |
 
 ## Day two
@@ -49,9 +50,9 @@ vura-platform deployment promote <deployment-id> --json
 vura-platform domains add <domain> --json && vura-platform domains verify <domain> --json
 ```
 
-## Error codes (`--json`, 0.5.1 and later)
+## Error codes (`--json`, 0.6.0 and later)
 
-`NO_PROJECT`, `MONOREPO_ROOT`, `NO_BUILD_OUTPUT`, `NEXT_SERVER_BUILD`, `SERVERLESS_NOT_ENABLED`, `HOT_APPROVAL_REQUIRED`, `DEPLOYMENT_FAILED`. Each comes with a `nextAction`.
+`NO_PROJECT`, `PROJECT_EXISTS`, `MONOREPO_ROOT`, `NO_BUILD_OUTPUT`, `NEXT_STANDALONE`, `SERVERLESS_NOT_ENABLED`, `HOT_APPROVAL_REQUIRED`, `DEPLOYMENT_FAILED`. Each comes with a `nextAction`.
 
 ## Limits
 
