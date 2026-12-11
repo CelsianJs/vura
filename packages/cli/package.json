@@ -1,6 +1,6 @@
 {
   "name": "@celsian/vura-cli",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "Vura CLI — build and deploy full-stack apps",
   "type": "module",
   "main": "dist/index.js",
@@ -28,12 +28,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@celsian/vura-core": "workspace:0.12.0",
+    "@celsian/vura-core": "workspace:0.12.1",
     "esbuild": "^0.28.2",
     "what-framework": "^0.16.0"
   },
   "peerDependencies": {
-    "@celsian/vura-adapter-vura": "0.12.0",
+    "@celsian/vura-adapter-vura": "0.12.1",
     "ws": "^8.23.1"
   },
   "peerDependenciesMeta": {
@@ -45,7 +45,7 @@
     }
   },
   "devDependencies": {
-    "@celsian/vura-adapter-vura": "workspace:0.12.0",
+    "@celsian/vura-adapter-vura": "workspace:0.12.1",
     "@types/ws": "^8.18.1",
     "ws": "^8.23.1",
     "zod": "4.6.7"

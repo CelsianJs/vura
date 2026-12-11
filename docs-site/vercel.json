@@ -95,6 +95,26 @@
       "permanent": false
     },
     {
+      "source": "/v/0.12.1",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.12.1/",
+      "destination": "/",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.12.1/:path*",
+      "destination": "/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/v/0.12.1/:path*/",
+      "destination": "/:path*",
+      "permanent": false
+    },
+    {
       "source": "/v/0.12.0",
       "destination": "/",
       "permanent": false
