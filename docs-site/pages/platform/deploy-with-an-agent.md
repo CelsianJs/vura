@@ -74,7 +74,7 @@ Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` 
 
 **Next.js through OpenNext** needs `vura-platform` 0.6.0 or later. `deploy` builds a default Next.js app itself with a pinned `@opennextjs/cloudflare`, so do not run `next build` first and do not add OpenNext to the app. It needs Next.js 15.5.29 or later in 15.x, or 16.4.5 or later. `next/image` serves the original image without resizing for now. ISR and `revalidate` work through a per-deployment cache.
 
-Next.js Cache Components (`cacheComponents: true`, on by default in a new create-next-app since Next.js 16.5) do not regenerate on Vura yet: a 'use cache' page keeps serving its build-time copy. To keep ISR, remove `cacheComponents` from next.config and set `export const revalidate = <seconds>` on the page. Everything else in Next.js works.
+Next.js Cache Components (`cacheComponents: true`, on in a new create-next-app as of Next.js 16.5.1) don't regenerate on Vura yet: a `'use cache'` page keeps serving its build-time copy. To keep ISR, remove `cacheComponents` from next.config, remove the `'use cache'` directives and their `cacheLife` and `cacheTag` calls, then set `export const revalidate = <seconds>` on the page. The next CLI release warns about this at build time. Everything else in Next.js works.
 
 **Changes when Vura 0.12.0 ships:** `mode: 'server'` pages run serverless instead of needing a hot server. Upgrade with `npm install @celsian/vura-core@0.12 @celsian/vura-cli@0.12 @celsian/vura-adapter-vura@0.12`, rebuild, redeploy.
 

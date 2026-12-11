@@ -34,7 +34,7 @@ curl -sI <url> | grep -i x-vura-deployment-id          # must name the new deplo
 | Vura `mode: 'server'` pages | No (needs hot approval) | Vura 0.12.0 runs them serverless |
 | Celsian | Yes, in a serverless team | Serverless opens to every team |
 | Next.js `output: "export"` | Yes | - |
-| Next.js default (OpenNext) | Yes, in a serverless team; `next/image` is not resized; `cacheComponents` pages do not regenerate (remove it and use `revalidate`) | Serverless opens to every team |
+| Next.js default (OpenNext) | Yes, in a serverless team; `next/image` is not resized; `cacheComponents` pages do not regenerate (remove it, the `'use cache'` directives and their `cacheLife`/`cacheTag` calls, then use `revalidate`) | Serverless opens to every team |
 | WebSockets, SSE hubs, `kind: 'hot'` | Only with hot approval | - |
 | Next.js `output: "standalone"` | No (`NEXT_STANDALONE`) | - |
 | `deploy --git`, Git push | No | The build machine is live |
