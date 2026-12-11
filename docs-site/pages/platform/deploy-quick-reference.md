@@ -47,7 +47,7 @@ vura-platform logs <deployment-id> --source runtime --json                   # o
 vura-platform deployment rollback --json
 vura-platform deployment promote <deployment-id> --json
 vura-platform domains add <domain> --json && vura-platform domains verify <domain> --json
-vura-platform projects delete <project-id> --yes                             # 0.6.1 or later; waits until it is gone
+vura-platform projects delete <project-id> --yes --json                      # 0.6.1 or later; waits until it is gone
 ```
 
 ## Error codes (`--json`)

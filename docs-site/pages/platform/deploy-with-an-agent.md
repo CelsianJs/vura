@@ -74,7 +74,7 @@ Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` 
 
 **Next.js through OpenNext** needs `vura-platform` 0.6.0 or later. `deploy` builds a default Next.js app itself with a pinned `@opennextjs/cloudflare`, so do not run `next build` first and do not add OpenNext to the app. It needs Next.js 15.5.29 or later in 15.x, or 16.4.5 or later. `next/image` serves the original image without resizing for now. ISR and `revalidate` work through a per-deployment cache.
 
-Next.js Cache Components (`cacheComponents: true`, on in a new create-next-app as of Next.js 16.5.1) don't regenerate on Vura yet: a `'use cache'` page keeps serving its build-time copy. To keep ISR, remove `cacheComponents` from next.config, remove the `'use cache'` directives and their `cacheLife` and `cacheTag` calls, then set `export const revalidate = <seconds>` on the page. The next CLI release warns about this at build time. Everything else in Next.js works.
+Next.js Cache Components (`cacheComponents: true`, on in a new create-next-app as of Next.js 16.5.1) don't regenerate on Vura yet: a `'use cache'` page keeps serving its build-time copy. To keep ISR, remove `cacheComponents` from next.config, remove the `'use cache'` directives and their `cacheLife` and `cacheTag` calls, then set `export const revalidate = <seconds>` on the page. Since `vura-platform` 0.6.1, `deploy` warns about this at build time. Everything else in Next.js works.
 
 **Vura server pages** run serverless from Vura 0.12.0 on (`npm create vura@latest` scaffolds the current release). An app on Vura 0.11 or older is refused with `HOT_APPROVAL_REQUIRED`: upgrade with `npm install @celsian/vura-core@0.12 @celsian/vura-cli@0.12 @celsian/vura-adapter-vura@0.12`, rebuild, redeploy.
 
@@ -157,7 +157,7 @@ Serverless code runs on Cloudflare Workers. Raw TCP sockets are blocked, so a Po
 | Purge the edge cache | `vura-platform cache purge --json` |
 | Where each route runs | `vura-platform runtime-map <deployment-id> --json` |
 | Check setup | `vura-platform doctor --json` |
-| Delete a project, such as a test deploy (0.6.1 or later) | `vura-platform projects delete <project-id> --yes`. It waits until the project is gone. Delete only projects you created |
+| Delete a project, such as a test deploy (0.6.1 or later) | `vura-platform projects delete <project-id> --yes`. It waits until the project is gone. If it reaches its time limit (30 minutes, or `--timeout`) it exits with `PROJECT_DELETE_TIMEOUT` while the delete carries on: `projects get <project-id>` returns `PROJECT_NOT_FOUND` once it is gone. Delete only projects you created |
 
 A deploy without `--prod` is a preview at its own URL (the `url` in the result, starting `https://d-`), and leaves production alone.
 
