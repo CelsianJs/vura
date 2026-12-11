@@ -32,9 +32,9 @@
     "@types/ws": "^8.5.14",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.4",
-    "typescript": "^6.0.0",
+    "typescript": "^7.0.2",
     "vite": "^8.2.4",
-    "vitest": "^4.1.12",
+    "vitest": "^5.1.2",
     "what-compiler": "^0.16.0",
     "wrangler": "^4.127.1",
     "ws": "^8.23.1"
@@ -44,7 +44,7 @@
       "workerd"
     ],
     "overrides": {
-      "@types/node": "26.4.0",
+      "@types/node": "26.6.11",
       "js-yaml": "^4.3.2",
       "sharp": "^0.35.5",
       "undici": "^7.30.1",
