@@ -33,28 +33,51 @@ export function parseMinorLine(version) {
   };
 }
 
-function buildVersionRedirects(versionsData) {
+const EXACT_SOURCE_RE = /^\/v\/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\/|$)/;
+
+/** Exact versions named by `/v/<x.y.z>` redirect sources. */
+export function exactVersionsInRedirects(redirects) {
+  const found = new Set();
+  for (const r of redirects ?? []) {
+    const match = typeof r?.source === 'string' ? EXACT_SOURCE_RE.exec(r.source) : null;
+    if (match) found.add(match[1]);
+  }
+  return found;
+}
+
+/** The four redirects for one exact version: to the root while its minor line is latest, else to the archive. */
+export function exactVersionRedirects(exact, entry) {
+  const to = entry.status === 'latest' ? '/' : `/v/${entry.id}/`;
+  const toPath = entry.status === 'latest' ? '/:path*' : `/v/${entry.id}/:path*`;
+  return [
+    { source: `/v/${exact}`, destination: to, permanent: false },
+    { source: `/v/${exact}/`, destination: to, permanent: false },
+    { source: `/v/${exact}/:path*`, destination: toPath, permanent: false },
+    { source: `/v/${exact}/:path*/`, destination: toPath, permanent: false },
+  ];
+}
+
+/**
+ * Version redirects for `versionsData`, keeping every exact version that
+ * `published` names: a patch release moves its minor line's `exact`, and the
+ * previous patch's /v/<x.y.z> links must keep working. A published version
+ * whose minor line is no longer in versions.json keeps its old redirects.
+ */
+export function buildVersionRedirects(versionsData, published = new Set(), previous = []) {
   const redirects = [
     { source: '/v/latest', destination: '/', permanent: false },
     { source: '/v/latest/', destination: '/', permanent: false },
     { source: '/v/latest/:path*', destination: '/:path*', permanent: false },
     { source: '/v/latest/:path*/', destination: '/:path*', permanent: false },
   ];
-  for (const entry of versionsData.versions) {
-    if (entry.status === 'latest') {
-      redirects.push(
-        { source: `/v/${entry.exact}`, destination: '/', permanent: false },
-        { source: `/v/${entry.exact}/`, destination: '/', permanent: false },
-        { source: `/v/${entry.exact}/:path*`, destination: '/:path*', permanent: false },
-        { source: `/v/${entry.exact}/:path*/`, destination: '/:path*', permanent: false },
-      );
+  const byMinor = new Map(versionsData.versions.map((entry) => [entry.id, entry]));
+  const exacts = [...new Set([...versionsData.versions.map((entry) => entry.exact), ...published])];
+  for (const exact of exacts) {
+    const entry = byMinor.get(parseMinorLine(exact).minorLine);
+    if (entry) {
+      redirects.push(...exactVersionRedirects(exact, entry));
     } else {
-      redirects.push(
-        { source: `/v/${entry.exact}`, destination: `/v/${entry.id}/`, permanent: false },
-        { source: `/v/${entry.exact}/`, destination: `/v/${entry.id}/`, permanent: false },
-        { source: `/v/${entry.exact}/:path*`, destination: `/v/${entry.id}/:path*`, permanent: false },
-        { source: `/v/${entry.exact}/:path*/`, destination: `/v/${entry.id}/:path*`, permanent: false },
-      );
+      redirects.push(...previous.filter((r) => exactVersionsInRedirects([r]).has(exact)));
     }
   }
   return redirects;
@@ -114,7 +137,8 @@ function updateVercelRedirects(vercelPath, versionsData, dryRun) {
   const config = JSON.parse(readFileSync(vercelPath, 'utf8'));
   const existing = Array.isArray(config.redirects) ? config.redirects : [];
   const nonVersion = existing.filter((r) => typeof r?.source === 'string' && !r.source.startsWith('/v/'));
-  config.redirects = [...nonVersion, ...buildVersionRedirects(versionsData)];
+  const published = exactVersionsInRedirects(existing);
+  config.redirects = [...nonVersion, ...buildVersionRedirects(versionsData, published, existing)];
   if (!dryRun) {
     writeFileSync(vercelPath, `${JSON.stringify(config, null, 2)}\n`);
   }

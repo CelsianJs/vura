@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseMinorLine, snapshotDocs } from './docs-snapshot.mjs';
+import { exactVersionsInRedirects, parseMinorLine, snapshotDocs } from './docs-snapshot.mjs';
+import { versionRedirectProblems } from './check-version-redirects.mjs';
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const tempDirs = [];
@@ -80,6 +81,62 @@ describe('docs-snapshot', () => {
     for (const id of archivedIds) {
       expect(llms).toContain(`https://vura.io/v/${id}/llms.txt`);
     }
+  });
+
+  it('keeps every published version’s redirects across a patch and then a minor bump', async () => {
+    // Regression: the snapshot rebuilt /v/<x.y.z> redirects from each minor
+    // line's current exact only, so a patch release dropped the previous
+    // patch's links (0.12.0 when 0.12.1 shipped).
+    const dir = createFixture();
+    const files = ['vercel.json', join('docs-site', 'vercel.json')];
+    const exacts = (file) => exactVersionsInRedirects(JSON.parse(readFileSync(join(dir, file), 'utf8')).redirects);
+    const before = files.map(exacts);
+
+    await snapshotDocs({ rootDir: dir, version: nextPatchExact, date: '2026-12-15' });
+    for (const [i, file] of files.entries()) {
+      const after = exacts(file);
+      for (const exact of before[i]) expect(after, `${file} lost /v/${exact}`).toContain(exact);
+      expect(after).toContain(nextPatchExact);
+    }
+
+    await snapshotDocs({ rootDir: dir, version: nextMinorExact, date: '2027-01-10' });
+    const manifest = JSON.parse(readFileSync(join(dir, 'docs-site', 'versions.json'), 'utf8'));
+    for (const file of files) {
+      const vercel = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+      // The whole outgoing minor line now points at its archive, not the root.
+      for (const exact of [currentExact, nextPatchExact]) {
+        expect(vercel.redirects).toContainEqual({ source: `/v/${exact}/:path*`, destination: `/v/${currentMinor}/:path*`, permanent: false });
+      }
+      expect(versionRedirectProblems(manifest, [...before[0], nextPatchExact, nextMinorExact], { [file]: vercel })).toEqual([]);
+    }
+  });
+
+  it('flags a published version whose redirects disappeared or point at the wrong docs', () => {
+    const versions = { versions: [
+      { id: '0.12', exact: '0.12.1', status: 'latest' },
+      { id: '0.11', exact: '0.11.0', status: 'archived' },
+    ] };
+    const full = (exact, to, toPath) => [
+      { source: `/v/${exact}`, destination: to }, { source: `/v/${exact}/`, destination: to },
+      { source: `/v/${exact}/:path*`, destination: toPath }, { source: `/v/${exact}/:path*/`, destination: toPath },
+    ];
+    const ok = { redirects: [...full('0.12.1', '/', '/:path*'), ...full('0.12.0', '/', '/:path*'), ...full('0.11.0', '/v/0.11/', '/v/0.11/:path*')] };
+    // 0.8.3 is a tag from before versioned docs: its minor line has no entry, so it needs no redirect.
+    const tags = ['0.8.3', '0.11.0', '0.12.0', '0.12.1'];
+    expect(versionRedirectProblems(versions, tags, { 'vercel.json': ok })).toEqual([]);
+
+    const dropped = { redirects: ok.redirects.filter((r) => !r.source.startsWith('/v/0.12.0')) };
+    expect(versionRedirectProblems(versions, tags, { 'vercel.json': dropped })).toEqual([
+      'vercel.json: /v/0.12.0 is missing (published 0.12.0)',
+      'vercel.json: /v/0.12.0/ is missing (published 0.12.0)',
+      'vercel.json: /v/0.12.0/:path* is missing (published 0.12.0)',
+      'vercel.json: /v/0.12.0/:path*/ is missing (published 0.12.0)',
+    ]);
+
+    const wrong = { redirects: ok.redirects.map((r) => (r.source === '/v/0.11.0/:path*' ? { ...r, destination: '/:path*' } : r)) };
+    expect(versionRedirectProblems(versions, tags, { 'vercel.json': wrong })).toEqual([
+      'vercel.json: /v/0.11.0/:path* goes to /:path*, expected /v/0.11/:path*',
+    ]);
   });
 
   it('freezes the outgoing minor line on a minor bump and archives it cleanly', async () => {

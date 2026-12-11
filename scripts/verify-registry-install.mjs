@@ -22,13 +22,18 @@ export function validateRegistryVersion(value) {
 let versionOverride;
 const tag = process.env.VURA_REGISTRY_TAG || 'latest';
 const artifactPath = process.env.VURA_REGISTRY_SMOKE_ARTIFACT || 'artifacts/registry-smoke.json';
-// Defaults give ~4m45s of total retry budget (19 delays x 15s). The old
-// 12 attempts x 10s (~110s) budget was NOT enough — the v0.5.3 release (run
-// 28714991521, 2026-07-04) saw @celsian/vura-adapter-lambda still 404 after
-// 2m07s of retrying against a confirmed-successful publish. See
-// scripts/lib/retry-npm-install.mjs for the full rationale.
-const installAttempts = Math.max(1, Number.parseInt(process.env.VURA_REGISTRY_INSTALL_ATTEMPTS || '20', 10));
-const installRetryDelayMs = Math.max(0, Number.parseInt(process.env.VURA_REGISTRY_INSTALL_RETRY_DELAY_MS || '15000', 10));
+// A brand-new version can take many minutes to reach every npm CDN edge.
+// History: v0.5.3 (run 28714991521) still 404'd after 2m07s, which a ~4m45s
+// fixed budget (20 attempts x 15s) covered; v0.12.0 (run 48712808167) and
+// v0.12.1 (run 48807897061) still answered ETARGET for one package after
+// ~6m of that budget and needed a manual verify-registry.yml rerun. So the
+// retry backs off (15s, 30s, then 60s each) inside a 15 minute deadline. A
+// package that was never published still fails, at the deadline.
+const envInt = (name, fallback, min) => Math.max(min, Number.parseInt(process.env[name] || String(fallback), 10));
+const installAttempts = envInt('VURA_REGISTRY_INSTALL_ATTEMPTS', 100, 1);
+const installRetryDelayMs = envInt('VURA_REGISTRY_INSTALL_RETRY_DELAY_MS', 15_000, 0);
+const installMaxDelayMs = envInt('VURA_REGISTRY_INSTALL_MAX_DELAY_MS', 60_000, 0);
+const installDeadlineMs = envInt('VURA_REGISTRY_INSTALL_DEADLINE_MS', 15 * 60_000, 0);
 const completedChecks = [];
 const installAttemptLog = [];
 
@@ -90,7 +95,10 @@ async function runNpmInstallWithRetry(cwd, extraArgs, label, cacheDir) {
     {
       attempts: installAttempts,
       delayMs: installRetryDelayMs,
-      onAttemptResult: ({ attempt, attempts, status, retryable, error }) => {
+      backoff: 2,
+      maxDelayMs: installMaxDelayMs,
+      deadlineMs: installDeadlineMs,
+      onAttemptResult: ({ attempt, status, retryable, error, delayMs }) => {
         if (status === 'passed') {
           installAttemptLog.push({ attempt, label, status });
           return;
@@ -102,8 +110,8 @@ async function runNpmInstallWithRetry(cwd, extraArgs, label, cacheDir) {
           retryable,
           message: summarizeRetryError(error),
         });
-        if (retryable && attempt < attempts) {
-          console.warn(`Registry lookup (${label}) attempt ${attempt}/${attempts} failed; revalidating metadata in ${installRetryDelayMs}ms`);
+        if (delayMs !== undefined) {
+          console.warn(`Registry lookup (${label}) attempt ${attempt} failed; revalidating metadata in ${delayMs}ms (deadline ${installDeadlineMs}ms)`);
           console.warn(summarizeRetryError(error));
         }
       },
