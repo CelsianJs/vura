@@ -13,14 +13,14 @@ This page is written for coding agents as much as for people. Every command take
 npx vura-platform@latest deploy --cwd <app-folder> --team <team-slug> --prod --json
 ```
 
-From `vura-platform` 0.6.0, with no project linked to the folder, this:
+With `vura-platform` 0.6.0 or later (`npx vura-platform@latest` gets it) and no project linked to the folder, this:
 
 1. links the team's project named after the folder (the `package.json` name without its scope, else the folder name; `--name` overrides it), or creates it,
 2. saves the link in `<app-folder>/.vura/project.json`,
 3. uploads the build output and waits until the deployment is ready and promoted,
 4. waits until the URL answers with the new deployment, then prints `"live": true`.
 
-It never links a project that already has deployments unless `--name` names it, so a common folder name like `web` cannot replace another app's production; it fails with `PROJECT_EXISTS` instead. Keep `.vura/project.json` (commit it, it holds only the project id) so later deploys need no `--team`. With 0.5.0, create the project first: `vura-platform projects create <name> --team <team-slug> --cwd <app-folder>`, then `vura-platform deploy --cwd <app-folder> --prod --json`.
+It never links a project that already has deployments unless `--name` names it, so a common folder name like `web` cannot replace another app's production; it fails with `PROJECT_EXISTS` instead. Keep `.vura/project.json` (commit it, it holds only the project id) so later deploys need no `--team`.
 
 The result:
 
@@ -38,7 +38,7 @@ The result:
 }
 ```
 
-`vura-platform deploy` uploads what is already built, so run the app's build first. Two exceptions: a Celsian app is bundled by `deploy`, and from 0.6.0 a default Next.js app is built by `deploy` through OpenNext.
+`vura-platform deploy` uploads what is already built, so run the app's build first. Two exceptions: a Celsian app is bundled by `deploy`, and a default Next.js app is built by `deploy` through OpenNext.
 
 ## Sign in without a browser
 
@@ -56,7 +56,7 @@ Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` 
 
 ## By framework
 
-"Today" is 2026-12-11 with `vura-platform` 0.5.0 on npm and 0.6.0 next.
+"Today" is 2026-12-11 with `vura-platform` 0.6.0, the npm `latest`.
 
 | Framework | Build | Uploads | Runs as | Works today |
 |---|---|---|---|---|
@@ -69,10 +69,10 @@ Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` 
 | Celsian | none needed | The CLI bundles `src/app.ts` (or `src/index.ts`) into one Function | One serverless Function for every route | Yes, in a serverless team |
 | Celsian with WebSockets or SSE hubs | - | - | Uploaded as a Function with a warning; the socket routes do not work | Partly |
 | Next.js, `output: "export"` | `next build` | `out/` | Static files | Yes |
-| Next.js, default (server rendering, route handlers, middleware, ISR) | none: `deploy` runs `next build` through OpenNext | The OpenNext Worker and `.open-next/assets` | One serverless Function, static assets on R2 | From `vura-platform` 0.6.0, in a serverless team. 0.5.0 refuses it |
+| Next.js, default (server rendering, route handlers, middleware, ISR) | none: `deploy` runs `next build` through OpenNext | The OpenNext Worker and `.open-next/assets` | One serverless Function, static assets on R2 | Yes, in a serverless team |
 | Next.js, `output: "standalone"` | - | - | Refused: `NEXT_STANDALONE`. Remove it to deploy serverless | No |
 
-**Next.js through OpenNext** needs `vura-platform` 0.6.0 (`npx vura-platform@latest --version`). `deploy` then builds a default Next.js app itself with a pinned `@opennextjs/cloudflare`, so do not run `next build` first and do not add OpenNext to the app. It needs Next.js 15.5.29 or later in 15.x, or 16.4.5 or later. `next/image` serves the original image without resizing for now. ISR and `revalidate` work through a per-deployment cache. With 0.5.0 the app is refused: use `output: "export"` until 0.6.0 is out.
+**Next.js through OpenNext** needs `vura-platform` 0.6.0 or later. `deploy` builds a default Next.js app itself with a pinned `@opennextjs/cloudflare`, so do not run `next build` first and do not add OpenNext to the app. It needs Next.js 15.5.29 or later in 15.x, or 16.4.5 or later. `next/image` serves the original image without resizing for now. ISR and `revalidate` work through a per-deployment cache.
 
 **Changes when Vura 0.12.0 ships:** `mode: 'server'` pages run serverless instead of needing a hot server. Upgrade with `npm install @celsian/vura-core@0.12 @celsian/vura-cli@0.12 @celsian/vura-adapter-vura@0.12`, rebuild, redeploy.
 
@@ -85,7 +85,7 @@ A Vura app can also deploy with the framework's own CLI, `npx vura deploy [--pro
 - **Vura:** `vura build` writes `dist/manifest.json`, which tells the platform where each route runs. `vura-platform runtime-map <deployment-id>` shows it after a deploy.
 - **Celsian:** export the app (`export const app = createApp()` or a default export) from `src/app.ts`, `src/index.ts`, `src/server.ts` or `index.ts`, and call `serve()` only when that file runs directly. The bundle is rebuilt on every deploy. `app.task()` and `app.cron()` work differently in a Function; read the deploy's warnings.
 - **What:** the `create-what` starter is a Vite SPA. It deploys like any static site.
-- **Next.js:** a default app deploys through OpenNext from 0.6.0 (above). For a static site, add `output: "export"` to `next.config`; `deploy` uploads `out/`. Features that need a server, such as dynamic route handlers, middleware and the default image optimizer, are not available in an export; `next build` says which one blocks it.
+- **Next.js:** a default app deploys through OpenNext (above). For a static site, add `output: "export"` to `next.config`; `deploy` uploads `out/`. Features that need a server, such as dynamic route handlers, middleware and the default image optimizer, are not available in an export; `next build` says which one blocks it.
 
 ## Monorepos
 
@@ -134,14 +134,14 @@ Serverless code runs on Cloudflare Workers. Raw TCP sockets are blocked, so a Po
 
 ## Check it worked
 
-1. The deploy result has `"status": "ready"`, and with 0.6.0 `"live": true`. `live: false` means the edge had not picked it up within 3 minutes. Check again before redeploying.
+1. The deploy result has `"status": "ready"`, and `"live": true`. `live: false` means the edge had not picked it up within 3 minutes. Check again before redeploying.
 2. Request the URL and compare the deployment id:
 
    ```sh
    curl -sI https://<project>.vura.app | grep -i x-vura-deployment-id
    ```
 
-   A new project's URL answers `404 DOMAIN_NOT_CONFIGURED` for up to about two minutes after the first deploy, and a production switch shows the previous deployment for 60 to 90 seconds. With 0.5.0, poll until the header names the new id.
+   A new project's URL answers `404 DOMAIN_NOT_CONFIGURED` for up to about two minutes after the first deploy, and a production switch shows the previous deployment for 60 to 90 seconds.
 3. Hit one real route per app (an API route, a page) and check the status code.
 4. On errors: `vura-platform logs <deployment-id> --source runtime --json` for server code, `--source edge` for requests, `--source build` for the build.
 
@@ -162,7 +162,7 @@ A deploy without `--prod` is a preview at its own URL (the `url` in the result, 
 
 ## When a deploy is refused
 
-With `--json` (0.6.0 and later), a failure prints `{"error": {"code", "message", "nextAction"}}` and exits 1. Follow `nextAction`.
+With `--json`, a failure prints `{"error": {"code", "message", "nextAction"}}` and exits 1. Follow `nextAction`.
 
 | Code | Meaning | What to do |
 |---|---|---|
@@ -174,8 +174,6 @@ With `--json` (0.6.0 and later), a failure prints `{"error": {"code", "message",
 | `SERVERLESS_NOT_ENABLED` | The project's team cannot run serverless code yet | Deploy to a project in a serverless team, or ship static output only |
 | `HOT_APPROVAL_REQUIRED` | Part of the app needs an always-on server | `vura-platform hot request --reason "<why>"` and wait for a Vura admin, or move those routes to serverless or static |
 | `DEPLOYMENT_FAILED` | Anything else | `vura-platform logs <details.deploymentId> --source build` |
-
-With 0.5.0 every failure is `CLI_ERROR`; the message says the same things.
 
 ## Limits
 

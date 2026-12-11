@@ -12,8 +12,7 @@ npx vura-platform@latest deploy --cwd <app> --team <team-slug> --prod --json
 curl -sI <url> | grep -i x-vura-deployment-id          # must name the new deployment id
 ```
 
-- 0.6.0 and later: `--team` creates or links the project, and the result has `"live": true` once the URL serves it.
-- 0.5.0: run `npx vura-platform@latest projects create <name> --team <team-slug> --cwd <app>` first, then deploy without `--team`, then poll the URL for up to 2 minutes.
+- Needs `vura-platform` 0.6.0 or later. `--team` creates or links the project, and the result has `"live": true` once the URL serves it.
 - Monorepo: one project per app. Build, then deploy each app folder with `--cwd`.
 - Without `--prod`: a preview at its own URL. Production is untouched.
 
@@ -35,7 +34,7 @@ curl -sI <url> | grep -i x-vura-deployment-id          # must name the new deplo
 | Vura `mode: 'server'` pages | No (needs hot approval) | Vura 0.12.0 runs them serverless |
 | Celsian | Yes, in a serverless team | Serverless opens to every team |
 | Next.js `output: "export"` | Yes | - |
-| Next.js default (OpenNext) | From vura-platform 0.6.0, in a serverless team; `next/image` is not resized | Serverless opens to every team |
+| Next.js default (OpenNext) | Yes, in a serverless team; `next/image` is not resized | Serverless opens to every team |
 | WebSockets, SSE hubs, `kind: 'hot'` | Only with hot approval | - |
 | Next.js `output: "standalone"` | No (`NEXT_STANDALONE`) | - |
 | `deploy --git`, Git push | No | The build machine is live |
@@ -50,7 +49,7 @@ vura-platform deployment promote <deployment-id> --json
 vura-platform domains add <domain> --json && vura-platform domains verify <domain> --json
 ```
 
-## Error codes (`--json`, 0.6.0 and later)
+## Error codes (`--json`)
 
 `NO_PROJECT`, `PROJECT_EXISTS`, `MONOREPO_ROOT`, `NO_BUILD_OUTPUT`, `NEXT_STANDALONE`, `SERVERLESS_NOT_ENABLED`, `HOT_APPROVAL_REQUIRED`, `DEPLOYMENT_FAILED`. Each comes with a `nextAction`.
 
