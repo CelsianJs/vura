@@ -1,6 +1,6 @@
 {
   "name": "@celsian/vura-contract",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Dependency-free, versioned Vura manifest contract and capability negotiation",
   "type": "module",
   "main": "dist/index.js",
