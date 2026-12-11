@@ -171,7 +171,7 @@ With `--json`, a failure prints `{"error": {"code", "message", "nextAction"}}` a
 | `NO_BUILD_OUTPUT` | No `dist/`, `out/` or `build/` | Run the app's build first |
 | `PROJECT_EXISTS` | The team already has a project with deployments under the folder's name | If it is this app, pass `--name <that-name>`; otherwise pass a new `--name` |
 | `NEXT_STANDALONE` | `next.config` sets `output: "standalone"` | Remove it; the app then deploys as one serverless Function |
-| `SERVERLESS_NOT_ENABLED` | The API refused serverless code for the project's team. Every team has serverless since 2026-12-11, so this should not happen | Open an issue at [github.com/CelsianJs/vura/issues](https://github.com/CelsianJs/vura/issues) with the team slug and the deployment id. Never include a token |
+| `SERVERLESS_NOT_ENABLED` | The API refused serverless code for the project's team. Every team has serverless since 2026-12-11, so this should not happen | Open an issue at [github.com/CelsianJs/vura/issues](https://github.com/CelsianJs/vura/issues) with the team slug and the deployment id. The issue is public: never include a token, `~/.vura/credentials`, a `token.json`, or environment values from build logs |
 | `HOT_APPROVAL_REQUIRED` | Part of the app needs an always-on server | `vura-platform hot request --reason "<why>"` and wait for a Vura admin, or move those routes to serverless or static |
 | `DEPLOYMENT_FAILED` | Anything else | `vura-platform logs <details.deploymentId> --source build` |
 
