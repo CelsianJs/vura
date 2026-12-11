@@ -57,7 +57,10 @@ jobs:
       - name: Link check
         # Skip external GitHub URLs — their tree/ paths only resolve after the
         # PR is merged to main, so CI on a feature branch would always 404.
-        run: npx --yes linkinator docs-site/dist --recurse --silent --skip "https://github.com"
+        # The site's own absolute URLs (canonical and og:url) point at the live
+        # site, where a page added by this change does not exist yet. Links
+        # inside the site are relative and are checked in dist/.
+        run: npx --yes linkinator docs-site/dist --recurse --silent --skip "https://github.com" --skip "^https://vura\\.io/"
 
       - name: Version badge matches monorepo
         run: |
