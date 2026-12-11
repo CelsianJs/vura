@@ -52,7 +52,7 @@ describe('vura build 404 page', () => {
     expect(readFileSync(join(dist, 'static', '404.html'), 'utf8')).toBe(NOT_FOUND_HTML);
   }, 60_000);
 
-  it('uses the app’s own public/404.html, which the edge only finds at the static root', async () => {
+  it('copies the app’s own public/404.html to dist/static', async () => {
     const dist = await buildApp({ 'src/pages/index.tsx': PAGE, 'public/404.html': '<h1>mine</h1>' });
     expect(readFileSync(join(dist, 'static', '404.html'), 'utf8')).toBe('<h1>mine</h1>');
     expect(readFileSync(join(dist, 'public', '404.html'), 'utf8')).toBe('<h1>mine</h1>');

@@ -622,10 +622,10 @@ async function buildInto(
     }
   };
   // dist/static/404.html: the page the Vura edge serves for a path with no
-  // file (only the static root's 404.html counts there). The Node server
-  // renders NOT_FOUND_HTML for an unmatched page path; without this file the
-  // edge answered the same path with its JSON 404. The app's own
-  // public/404.html wins over the framework page. Only for an app with pages,
+  // file. The Node server renders NOT_FOUND_HTML for an unmatched page path;
+  // without this file the edge answered the same path with its JSON 404. The
+  // app's own public/404.html is copied here so dist/static alone holds the
+  // miss page (the platform also merges public/ over static/, same bytes). Only for an app with pages,
   // built for Node or Vura: the Cloudflare and Lambda adapters answer
   // unmatched paths themselves.
   const notFoundPageStage = async () => {
