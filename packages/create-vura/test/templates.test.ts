@@ -175,6 +175,26 @@ describe('create-vura templates', () => {
     expect(healthTs).not.toContain("class: 'dedicated'");
   });
 
+  it('reports a true health uptime when the runtime clock reads 0 while the module loads', async () => {
+    // Regression: Cloudflare Workers, where Vura runs serverless routes, report
+    // Date.now() as 0 during module load, so an uptime measured from module
+    // load came out as the whole Unix epoch (about 57 years).
+    const ts = await import('typescript');
+    const source = getFiles('demo-app')['src/api/health.ts']!;
+    const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    let clock = 0;
+    const fakeDate = { now: () => clock };
+    const mod: { exports: Record<string, unknown> } = { exports: {} };
+    new Function('module', 'exports', 'require', 'Date', js)(mod, mod.exports, () => ({}), fakeDate);
+    const GET = mod.exports.GET as (req: unknown, reply: { json: (body: unknown) => unknown }) => unknown;
+    const reply = { json: (body: unknown) => body };
+
+    clock = 1_796_996_869_000; // first request, in the 2020s
+    expect(GET({}, reply)).toEqual({ status: 'ok', uptime: 0 });
+    clock += 90_000;
+    expect(GET({}, reply)).toEqual({ status: 'ok', uptime: 90 });
+  });
+
   it('ships a shared baseline stylesheet wired into every page', () => {
     const files = getFiles('demo-app');
 

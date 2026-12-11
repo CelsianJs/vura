@@ -351,7 +351,7 @@ npm run build
 npx vura deploy
 \`\`\`
 
-## Hot routes (opt-in, paid)
+## Hot routes (opt-in)
 
 A hot route runs on a dedicated, always-on server. Use one for WebSockets,
 in-memory state, or work that cannot cold start. Mark the route file:
@@ -360,7 +360,7 @@ in-memory state, or work that cannot cold start. Mark the route file:
 export const route = { compute: { class: 'dedicated' } };
 \`\`\`
 
-Deploying a hot route to production needs an active paid plan. To start from a
+Deploying a hot route to Vura needs hot approval for the project. To start from a
 working WebSocket example, scaffold with \`npm create vura@latest my-app -- --hot\`.
 
 ## Tasks (opt-in)
@@ -384,12 +384,15 @@ export function GET(req: CelsianRequest, reply: CelsianReply) {
 // A plain request/response endpoint belongs on scale-to-zero Function compute.
 export const route = { compute: { class: 'function', memory: '1gb' } };
 
-// Seconds since this instance loaded the route. Date.now() works on every
-// runtime and needs no Node type definitions.
-const startedAt = Date.now();
+// Seconds since this instance served its first request. The start is taken on
+// that request, not when the module loads: Cloudflare Workers (where Vura runs
+// serverless routes) report Date.now() as 0 during module load.
+let startedAt: number | undefined;
 
 export function GET(req: CelsianRequest, reply: CelsianReply) {
-  return reply.json({ status: 'ok', uptime: Math.round((Date.now() - startedAt) / 1000) });
+  const now = Date.now();
+  startedAt ??= now;
+  return reply.json({ status: 'ok', uptime: Math.round((now - startedAt) / 1000) });
 }
 `,
 
@@ -622,7 +625,7 @@ ${dim('  (apps/shop), an absolute path, or . for the current directory.')}
 ${dim('  The package is named after the last segment.')}
 
 ${bold('Options:')}
-  --hot          Add a hot WebSocket route (dedicated compute, paid to deploy)
+  --hot          Add a hot WebSocket route (dedicated compute, needs hot approval on Vura)
   --tasks        Add a scheduled background task route
   --dry-run      Print what would be created without writing files
   --no-install   Write files but skip dependency installation

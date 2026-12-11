@@ -1,4 +1,4 @@
-import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER } from '@celsian/vura-core/build';
+import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER, NOT_FOUND_HTML } from '@celsian/vura-core/build';
 import type { Plugin } from 'esbuild';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -621,8 +621,23 @@ async function buildInto(
       console.log(`  Copied ${publicSourceDir === publicDir ? 'public/' : 'src/public/'} → dist/public/`);
     }
   };
+  // dist/static/404.html: the page a static host serves for a path with no
+  // file. The Node server renders NOT_FOUND_HTML for an unmatched page path;
+  // without this file the Vura edge answered the same path with its JSON 404.
+  // Only for an app with pages, built for Node or Vura (the Cloudflare and
+  // Lambda adapters answer unmatched paths themselves), and never over an
+  // app's own 404.html.
+  const notFoundPageStage = async () => {
+    if (manifest.pages.length === 0) return;
+    if (config.adapter && config.adapter.name !== 'vura') return;
+    const staticOut = join(outDir, 'static');
+    if (existsSync(join(staticOut, '404.html')) || existsSync(join(outDir, 'public', '404.html'))) return;
+    await mkdir(staticOut, { recursive: true });
+    await writeFile(join(staticOut, '404.html'), NOT_FOUND_HTML, 'utf8');
+  };
   const staticAndPublic = (async () => {
     await Promise.all([prerenderStage?.(), copyPublicStage()]);
+    await notFoundPageStage();
   })();
   const coreBuild = build(manifest, config, root, outDir, {
     publicVariantsDir,
