@@ -5,7 +5,7 @@
 
 This page is written for coding agents as much as for people. Every command takes `--json`, prints one JSON result on stdout, and sends progress to stderr. The short version is on [Deploy quick reference](/platform/deploy-quick-reference).
 
-> **Status on 2026-12-11.** Every team can deploy static files and serverless code (API routes, a Celsian app, a default Next.js app, Vura `mode: 'server'` pages). Hot servers need approval. Builds from Git (`deploy --git`) wait for the build machine, so build locally and upload. Each "Changes when" note below says what moves when that lands.
+> **Status on 2026-12-11.** Every team can deploy static files and serverless code (API routes, a Celsian app, a default Next.js app, Vura `mode: 'server'` pages). Hot servers need approval. Builds from Git (`deploy --git`) wait for the build machine, so build locally and upload. The [quick reference](/platform/deploy-quick-reference) table says what changes when the build machine lands.
 
 ## The one command
 

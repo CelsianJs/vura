@@ -31,7 +31,7 @@ curl -sI <url> | grep -i x-vura-deployment-id          # must name the new deplo
 |---|---|---|
 | Static, React, Vite, What SPA | Yes | - |
 | Vura (static, client, hybrid pages, API routes) | Yes | - |
-| Vura `mode: 'server'` pages | Yes on Vura 0.12.0 or later (serverless); 0.11 is refused `HOT_APPROVAL_REQUIRED` | - |
+| Vura `mode: 'server'` pages | Yes on Vura 0.12.0 or later (serverless); 0.11 or older is refused `HOT_APPROVAL_REQUIRED` | - |
 | Celsian | Yes | - |
 | Next.js `output: "export"` | Yes | - |
 | Next.js default (OpenNext) | Yes; `next/image` is not resized; `cacheComponents` pages do not regenerate (remove it, the `'use cache'` directives and their `cacheLife`/`cacheTag` calls, then use `revalidate`) | OpenNext supports Cache Components; image resizing |
