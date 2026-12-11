@@ -459,14 +459,30 @@ describe('vura build: serverless pages, actions and middleware', () => {
   });
 
   it("refuses an action body over Celsian's default 1 MiB limit with its 413, as the Node server does", async () => {
+    // Exactly one byte over the limit, streamed with no Content-Length, so the
+    // Worker reads the whole body before it answers. A larger body with a
+    // Content-Length was refused before the upload finished, and workerd could
+    // then reset the connection: undici reported "fetch failed" instead of the
+    // 413 (flaky in CI). The declared-length path is covered by the
+    // api.bodyLimit test below, whose body goes out in one write.
+    const limit = 1024 * 1024;
+    const envelope = JSON.stringify({ args: [''] });
+    const body = new TextEncoder().encode(JSON.stringify({ args: ['x'.repeat(limit + 1 - envelope.length)] }));
+    expect(body.byteLength).toBe(limit + 1);
     await withFunction('vura_actions', async (mf) => {
       const res = await mf.dispatchFetch('https://app.example/__vura/action', {
         method: 'POST',
         headers: { 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-vura-action': 'greet#greet' },
-        body: JSON.stringify({ args: ['x'.repeat(2 * 1024 * 1024)] }),
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (let at = 0; at < body.byteLength; at += 64 * 1024) controller.enqueue(body.subarray(at, at + 64 * 1024));
+            controller.close();
+          },
+        }),
+        duplex: 'half',
       });
       expect(res.status).toBe(413);
-      expect(await res.json()).toMatchObject({ statusCode: 413, code: 'PAYLOAD_TOO_LARGE', error: expect.stringContaining('1048576 byte limit') });
+      expect(await res.json()).toMatchObject({ statusCode: 413, code: 'PAYLOAD_TOO_LARGE', error: expect.stringContaining(`1048576 byte limit (received at least ${limit + 1} bytes)`) });
     });
   });
 
