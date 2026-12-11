@@ -5,7 +5,7 @@
 
 This page is written for coding agents as much as for people. Every command takes `--json`, prints one JSON result on stdout, and sends progress to stderr. The short version is on [Deploy quick reference](/platform/deploy-quick-reference).
 
-> **Status on 2026-12-11.** Every team can deploy static files and serverless code (API routes, a Celsian app, a default Next.js app, Vura `mode: 'server'` pages). Hot servers need approval. Builds from Git (`deploy --git`) wait for the build machine, so build locally and upload. The [quick reference](/platform/deploy-quick-reference) table says what changes when the build machine lands.
+> **Status on 2026-12-11.** Every team can deploy static files and serverless code (API routes, a Celsian app, a default Next.js app, Vura `mode: 'server'` pages). Hot servers need approval for the project and an active paid plan. Builds from Git (`deploy --git`) wait for the build machine, so build locally and upload. The [quick reference](/platform/deploy-quick-reference) table says what changes when the build machine lands.
 
 ## The one command
 
@@ -65,7 +65,7 @@ Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` 
 | What, server-rendered | `vite build` plus its server | - | Not supported yet | No |
 | Vura, static, client and hybrid pages, API routes | `npm run build` (`vura build`) | `dist/` with `manifest.json` | Pages on static files, API routes serverless | Yes |
 | Vura, `mode: 'server'` pages | `npm run build` | `dist/` | Serverless from Vura 0.12.0. Vura 0.11 and older: hot (refused without approval) | Yes, on Vura 0.12.0 or later |
-| Vura, `kind: 'hot'` routes, WebSockets | `npm run build` | `dist/`, `package.json`, `node_modules/` | Hot server | Only with hot approval |
+| Vura, `kind: 'hot'` routes, WebSockets | `npm run build` | `dist/`, `package.json`, `node_modules/` | Hot server | Only with hot approval and a paid plan |
 | Celsian | none needed | The CLI bundles `src/app.ts` (or `src/index.ts`) into one Function | One serverless Function for every route | Yes |
 | Celsian with WebSockets or SSE hubs | - | - | Uploaded as a Function with a warning; the socket routes do not work | Partly |
 | Next.js, `output: "export"` | `next build` | `out/` | Static files | Yes |
@@ -182,7 +182,7 @@ With `--json`, a failure prints `{"error": {"code", "message", "nextAction"}}` a
 | Upload size | 50 MB compressed |
 | `deploy` wait | 5 minutes for ready (`--timeout <seconds>` changes it), then up to 2 minutes for the promotion and 3 for the live check |
 | Raw TCP from serverless code | Blocked; use HTTP drivers |
-| WebSockets, SSE hubs, long-running processes | Hot server only, after approval |
+| WebSockets, SSE hubs, long-running processes | Hot server only, after approval, on a paid plan |
 | Git builds (`deploy --git`, Git push) | Not available until the build machine is live; build locally and upload |
 
 ## What only a person can do

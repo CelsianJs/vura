@@ -351,7 +351,7 @@ npm run build
 npx vura deploy
 \`\`\`
 
-## Hot routes (opt-in)
+## Hot routes (opt-in, approval and paid plan)
 
 A hot route runs on a dedicated, always-on server. Use one for WebSockets,
 in-memory state, or work that cannot cold start. Mark the route file:
@@ -360,7 +360,7 @@ in-memory state, or work that cannot cold start. Mark the route file:
 export const route = { compute: { class: 'dedicated' } };
 \`\`\`
 
-Deploying a hot route to Vura needs hot approval for the project. To start from a
+Deploying a hot route to Vura needs hot approval for the project and an active paid plan. To start from a
 working WebSocket example, scaffold with \`npm create vura@latest my-app -- --hot\`.
 
 ## Tasks (opt-in)
@@ -625,7 +625,7 @@ ${dim('  (apps/shop), an absolute path, or . for the current directory.')}
 ${dim('  The package is named after the last segment.')}
 
 ${bold('Options:')}
-  --hot          Add a hot WebSocket route (dedicated compute, needs hot approval on Vura)
+  --hot          Add a hot WebSocket route (dedicated compute; on Vura, needs approval and a paid plan)
   --tasks        Add a scheduled background task route
   --dry-run      Print what would be created without writing files
   --no-install   Write files but skip dependency installation

@@ -52,10 +52,23 @@ describe('vura build 404 page', () => {
     expect(readFileSync(join(dist, 'static', '404.html'), 'utf8')).toBe(NOT_FOUND_HTML);
   }, 60_000);
 
-  it('keeps the app’s own public/404.html and writes none of its own', async () => {
+  it('uses the app’s own public/404.html, which the edge only finds at the static root', async () => {
     const dist = await buildApp({ 'src/pages/index.tsx': PAGE, 'public/404.html': '<h1>mine</h1>' });
-    expect(existsSync(join(dist, 'static', '404.html'))).toBe(false);
+    expect(readFileSync(join(dist, 'static', '404.html'), 'utf8')).toBe('<h1>mine</h1>');
     expect(readFileSync(join(dist, 'public', '404.html'), 'utf8')).toBe('<h1>mine</h1>');
+  }, 60_000);
+
+  it('uses a legacy src/public/404.html the same way', async () => {
+    const dist = await buildApp({ 'src/pages/index.tsx': PAGE, 'src/public/404.html': '<h1>legacy</h1>' });
+    expect(readFileSync(join(dist, 'static', '404.html'), 'utf8')).toBe('<h1>legacy</h1>');
+  }, 60_000);
+
+  it('writes it for the Vura adapter, which deploys to the same edge', async () => {
+    const dist = await buildApp({
+      'src/pages/index.tsx': PAGE,
+      'vura.config.js': "export default { adapter: { name: 'vura', async buildEnd() {} } };\n",
+    });
+    expect(readFileSync(join(dist, 'static', '404.html'), 'utf8')).toBe(NOT_FOUND_HTML);
   }, 60_000);
 
   it('writes none for an API-only app, whose unmatched paths stay JSON', async () => {

@@ -15,7 +15,7 @@ export const CLAUDE_MD = '@AGENTS.md\n';
 /** The AGENTS.md written into a project scaffolded with `options`. */
 export function agentsMd(projectName: string, options: ScaffoldOptions = {}): string {
   const optionalLayout = [
-    options.hot ? '- `src/api/chat.ts`: hot WebSocket route (`compute.class: \'dedicated\'`, always on, needs hot approval to deploy on Vura).' : '',
+    options.hot ? '- `src/api/chat.ts`: hot WebSocket route (`compute.class: \'dedicated\'`, always on; deploying it to Vura needs hot approval for the project and an active paid plan).' : '',
     options.tasks ? '- `src/api/cleanup.ts`: scheduled task route (`kind: \'task\'`, cron `0 3 * * *`).' : '',
   ].filter(Boolean).join('\n');
   const taskCommands = options.tasks
@@ -28,8 +28,9 @@ export function agentsMd(projectName: string, options: ScaffoldOptions = {}): st
 
 A [Vura](https://vura.io) app: What Framework pages in \`src/pages/\`, file-based
 API routes in \`src/api/\`, server actions in \`src/actions/\`. On the Vura
-Platform, prerendered pages are static files and server pages and API routes
-run as serverless Workers. Self-hosted, \`node dist/server/entry.js\` serves it
+Platform, prerendered pages are static files, and server pages and API routes
+run as serverless Workers, unless marked hot or moved to hot by the build (a
+route needing a Node built-in that Workers lack). Self-hosted, \`node dist/server/entry.js\` serves it
 all from one Node process. Reference: https://vura.io/reference/page-modes/.
 
 ## Commands
@@ -121,7 +122,7 @@ ${FENCE}
 
 Export \`GET\`, \`POST\`, \`PUT\`, \`PATCH\`, \`DELETE\`, \`HEAD\` or \`OPTIONS\`.
 \`compute.class: 'dedicated'\` makes a hot route (WebSockets, in-memory state);
-deploying one to Vura needs hot approval for the project.
+deploying one to Vura needs hot approval for the project and an active paid plan.
 
 ## Server actions
 

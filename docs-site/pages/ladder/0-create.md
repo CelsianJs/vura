@@ -93,7 +93,7 @@ Two route kinds are left out of the default because they run on machines of thei
 
 | Flag | Adds | Deploys as |
 |---|---|---|
-| `--hot` | `src/api/chat.ts`, a WebSocket route, plus the `ws` package | a dedicated, always-on server; deploying it to Vura needs hot approval |
+| `--hot` | `src/api/chat.ts`, a WebSocket route, plus the `ws` package | a dedicated, always-on server; deploying it to Vura needs hot approval and a paid plan |
 | `--tasks` | `src/api/cleanup.ts`, a nightly cron task | a task route ([rung 5](/ladder/5-tasks/)) |
 
 ```sh

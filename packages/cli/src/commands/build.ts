@@ -621,19 +621,21 @@ async function buildInto(
       console.log(`  Copied ${publicSourceDir === publicDir ? 'public/' : 'src/public/'} → dist/public/`);
     }
   };
-  // dist/static/404.html: the page a static host serves for a path with no
-  // file. The Node server renders NOT_FOUND_HTML for an unmatched page path;
-  // without this file the Vura edge answered the same path with its JSON 404.
-  // Only for an app with pages, built for Node or Vura (the Cloudflare and
-  // Lambda adapters answer unmatched paths themselves), and never over an
-  // app's own 404.html.
+  // dist/static/404.html: the page the Vura edge serves for a path with no
+  // file (only the static root's 404.html counts there). The Node server
+  // renders NOT_FOUND_HTML for an unmatched page path; without this file the
+  // edge answered the same path with its JSON 404. The app's own
+  // public/404.html wins over the framework page. Only for an app with pages,
+  // built for Node or Vura: the Cloudflare and Lambda adapters answer
+  // unmatched paths themselves.
   const notFoundPageStage = async () => {
     if (manifest.pages.length === 0) return;
     if (config.adapter && config.adapter.name !== 'vura') return;
     const staticOut = join(outDir, 'static');
-    if (existsSync(join(staticOut, '404.html')) || existsSync(join(outDir, 'public', '404.html'))) return;
+    if (existsSync(join(staticOut, '404.html'))) return;
+    const own = join(outDir, 'public', '404.html');
     await mkdir(staticOut, { recursive: true });
-    await writeFile(join(staticOut, '404.html'), NOT_FOUND_HTML, 'utf8');
+    await writeFile(join(staticOut, '404.html'), existsSync(own) ? await readFile(own) : NOT_FOUND_HTML);
   };
   const staticAndPublic = (async () => {
     await Promise.all([prerenderStage?.(), copyPublicStage()]);
