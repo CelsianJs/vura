@@ -1,0 +1,195 @@
+<!-- description: Deploy a Next.js, Vura, Celsian or What app, or a monorepo of them, to the Vura Platform from a coding agent or a script, with no dashboard steps. -->
+# Deploy with an agent
+
+**What you'll have at the end:** an app (or every app in a monorepo) online at a `vura.app` URL, deployed by a coding agent or a script with no dashboard steps, and checked to be serving.
+
+This page is written for coding agents as much as for people. Every command takes `--json`, prints one JSON result on stdout, and sends progress to stderr. The short version is on [Deploy quick reference](/platform/deploy-quick-reference).
+
+> **Status on 2026-12-11.** Static files work for every team. Serverless code (API routes, a Celsian app, Vura server pages from Vura 0.12.0) runs only for teams in the serverless canary until it opens to every team. Builds from Git (`deploy --git`) wait for the build machine, so build locally and upload. Each "Changes when" note below says what moves when that lands.
+
+## The one command
+
+```sh
+npx vura-platform@latest deploy --cwd <app-folder> --team <team-slug> --prod --json
+```
+
+From `vura-platform` 0.6.0, with no project linked to the folder, this:
+
+1. links the team's project named after the folder (the `package.json` name without its scope, else the folder name; `--name` overrides it), or creates it,
+2. saves the link in `<app-folder>/.vura/project.json`,
+3. uploads the build output and waits until the deployment is ready and promoted,
+4. waits until the URL answers with the new deployment, then prints `"live": true`.
+
+It never links a project that already has deployments unless `--name` names it, so a common folder name like `web` cannot replace another app's production; it fails with `PROJECT_EXISTS` instead. Keep `.vura/project.json` (commit it, it holds only the project id) so later deploys need no `--team`. With 0.5.0, create the project first: `vura-platform projects create <name> --team <team-slug> --cwd <app-folder>`, then `vura-platform deploy --cwd <app-folder> --prod --json`.
+
+The result:
+
+```json
+{
+  "id": "96cd2e78-0895-4071-9657-b4993f1ec952",
+  "url": "https://dk-what-two-fae244da.vura.app",
+  "status": "ready",
+  "live": true,
+  "projectId": "0b5369c1-953f-4f20-a08f-02a93c078dd6",
+  "production": true,
+  "promoted": true,
+  "projectCreated": true,
+  "projectName": "dk-what-two"
+}
+```
+
+`vura-platform deploy` uploads what is already built, so run the app's build first. Two exceptions: a Celsian app is bundled by `deploy`, and from 0.6.0 a default Next.js app is built by `deploy` through OpenNext.
+
+## Sign in without a browser
+
+The CLI reads its token from `--token`, then `VURA_TOKEN`, then `~/.vura/credentials`.
+
+| Situation | What to do |
+|---|---|
+| A person has run `vura-platform login` (or `vura login`) on this machine | Nothing. The token in `~/.vura/credentials` is used. `vura-platform whoami --json` shows the account and its teams. |
+| CI or a fresh machine | Set `VURA_TOKEN`. A person creates the first token at [app.vura.io/settings#tokens](https://app.vura.io/settings#tokens). Once signed in, `vura-platform tokens create <name> --scopes deploy:write,project:write --output token.json` makes more. |
+| No token at all | Stop and ask a person. A token cannot be created without signing in. |
+
+Never print a token, paste it into a file in the repository, or pass it where logs keep it. `--token` is fine in a terminal, `VURA_TOKEN` is better in CI.
+
+Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` (or set `VURA_TEAM`). A project belongs to one team, and the team decides what it may run.
+
+## By framework
+
+"Today" is 2026-12-11 with `vura-platform` 0.5.0 on npm and 0.6.0 next.
+
+| Framework | Build | Uploads | Runs as | Works today |
+|---|---|---|---|---|
+| Static site, React, Vite | `npm run build` | `dist/` (or `build/` for Create React App) | Static files, SPA fallback | Yes |
+| What, SPA | `npm run build` (`vite build`) | `dist/` | Static files, SPA fallback | Yes |
+| What, server-rendered | `vite build` plus its server | - | Not supported yet | No |
+| Vura, static, client and hybrid pages, API routes | `npm run build` (`vura build`) | `dist/` with `manifest.json` | Pages on static files, API routes serverless | Yes, in a serverless team |
+| Vura, `mode: 'server'` pages | `npm run build` | `dist/` | Vura 0.11: hot (refused, needs approval). Vura 0.12.0: serverless | No, until Vura 0.12.0 |
+| Vura, `kind: 'hot'` routes, WebSockets | `npm run build` | `dist/`, `package.json`, `node_modules/` | Hot server | Only with hot approval |
+| Celsian | none needed | The CLI bundles `src/app.ts` (or `src/index.ts`) into one Function | One serverless Function for every route | Yes, in a serverless team |
+| Celsian with WebSockets or SSE hubs | - | - | Uploaded as a Function with a warning; the socket routes do not work | Partly |
+| Next.js, `output: "export"` | `next build` | `out/` | Static files | Yes |
+| Next.js, default (server rendering, route handlers, middleware, ISR) | none: `deploy` runs `next build` through OpenNext | The OpenNext Worker and `.open-next/assets` | One serverless Function, static assets on R2 | From `vura-platform` 0.6.0, in a serverless team. 0.5.0 refuses it |
+| Next.js, `output: "standalone"` | - | - | Refused: `NEXT_STANDALONE`. Remove it to deploy serverless | No |
+
+**Next.js through OpenNext** needs `vura-platform` 0.6.0 (`npx vura-platform@latest --version`). `deploy` then builds a default Next.js app itself with a pinned `@opennextjs/cloudflare`, so do not run `next build` first and do not add OpenNext to the app. It needs Next.js 15.5.29 or later in 15.x, or 16.4.5 or later. `next/image` serves the original image without resizing for now. ISR and `revalidate` work through a per-deployment cache. With 0.5.0 the app is refused: use `output: "export"` until 0.6.0 is out.
+
+**Changes when Vura 0.12.0 ships:** `mode: 'server'` pages run serverless instead of needing a hot server. Upgrade with `npm install @celsian/vura-core@0.12 @celsian/vura-cli@0.12 @celsian/vura-adapter-vura@0.12`, rebuild, redeploy.
+
+**Changes when serverless opens to every team:** any team can deploy API routes, Celsian apps and server pages. `SERVERLESS_NOT_ENABLED` goes away.
+
+A Vura app can also deploy with the framework's own CLI, `npx vura deploy [--prod]`. It uses the same token and `.vura/project.json`, but has no `--team` and no `--json`, so agents should use `vura-platform`.
+
+### Framework notes
+
+- **Vura:** `vura build` writes `dist/manifest.json`, which tells the platform where each route runs. `vura-platform runtime-map <deployment-id>` shows it after a deploy.
+- **Celsian:** export the app (`export const app = createApp()` or a default export) from `src/app.ts`, `src/index.ts`, `src/server.ts` or `index.ts`, and call `serve()` only when that file runs directly. The bundle is rebuilt on every deploy. `app.task()` and `app.cron()` work differently in a Function; read the deploy's warnings.
+- **What:** the `create-what` starter is a Vite SPA. It deploys like any static site.
+- **Next.js:** a default app deploys through OpenNext from 0.6.0 (above). For a static site, add `output: "export"` to `next.config`; `deploy` uploads `out/`. Features that need a server, such as dynamic route handlers, middleware and the default image optimizer, are not available in an export; `next build` says which one blocks it.
+
+## Monorepos
+
+Each app is its own Vura project, deployed from its own folder. Libraries and shared packages are not deployed on their own.
+
+```sh
+npm install                 # or pnpm install, at the root
+npm run build --workspaces  # or the repo's own build, e.g. turbo run build
+npx vura-platform@latest deploy --cwd apps/api --team <team-slug> --prod --json
+npx vura-platform@latest deploy --cwd apps/web --team <team-slug> --prod --json
+```
+
+`deploy` at a workspace root (npm, Yarn or pnpm workspaces) that has no build output of its own refuses with `MONOREPO_ROOT` and lists the app folders it found. A root that is an app itself deploys as that app.
+
+**How apps find each other.** Every project gets a stable production URL, `https://<project-slug>-<first 8 characters of the team id>.vura.app`. Deploy the apps that are called first, read their `url` from the JSON result, then give it to the callers:
+
+- Browser code reads it at build time. For Vite, What and Vura client code, put `VITE_API_URL=https://...` in the app's `.env.production` (or the build's environment) and rebuild. The CLI uploads the local build, so a build-time variable set on the platform does not reach it.
+- Server code (API routes, a Celsian app) reads it at request time from an env var set on the platform: `printf '%s' "https://api-....vura.app" | vura-platform env set API_URL --stdin --scope production --cwd apps/web`, then redeploy that app.
+- A browser calling another app's API needs CORS headers from that API, for example `access-control-allow-origin` set to the caller's URL.
+- For URLs that never change, add custom domains (below) and use those.
+
+**Shared env.** Env vars belong to one project. Set a shared value on each project that needs it, in a loop:
+
+```sh
+for app in apps/api apps/web; do
+  printf '%s' "$SHARED_VALUE" | npx vura-platform@latest env set SHARED_KEY --stdin --scope production --cwd "$app"
+done
+```
+
+## Env vars and secrets
+
+```sh
+printf '%s' "$VALUE" | vura-platform env set KEY --stdin --scope production   # or preview
+vura-platform env ls --json        # keys and metadata, never values
+vura-platform env rm KEY --scope production
+```
+
+- Read secrets from stdin (`--stdin`) or a file (`--from-file`), never as a command argument.
+- Serverless code reads them as `process.env.KEY` per request. Celsian and Vura API routes need nothing else.
+- A change takes effect on the next deploy. Redeploy after setting them.
+- `production` applies to `--prod` deploys, `preview` to the rest.
+
+## Databases and outbound calls
+
+Serverless code runs on Cloudflare Workers. Raw TCP sockets are blocked, so a Postgres or Redis driver that opens a socket fails. Use an HTTP driver: `@neondatabase/serverless` over HTTP, Upstash Redis REST, PlanetScale's HTTP driver, or your database's REST API. A hot server (with approval) can use ordinary drivers.
+
+## Check it worked
+
+1. The deploy result has `"status": "ready"`, and with 0.6.0 `"live": true`. `live: false` means the edge had not picked it up within 3 minutes. Check again before redeploying.
+2. Request the URL and compare the deployment id:
+
+   ```sh
+   curl -sI https://<project>.vura.app | grep -i x-vura-deployment-id
+   ```
+
+   A new project's URL answers `404 DOMAIN_NOT_CONFIGURED` for up to about two minutes after the first deploy, and a production switch shows the previous deployment for 60 to 90 seconds. With 0.5.0, poll until the header names the new id.
+3. Hit one real route per app (an API route, a page) and check the status code.
+4. On errors: `vura-platform logs <deployment-id> --source runtime --json` for server code, `--source edge` for requests, `--source build` for the build.
+
+## Domains, rollback and other day-two commands
+
+| Task | Command |
+|---|---|
+| Add a custom domain | `vura-platform domains add app.example.com --json`, then create the DNS records it prints |
+| Check the domain | `vura-platform domains verify app.example.com --json` |
+| See deployments | `vura-platform deployments --limit 10 --json` |
+| Move production to a ready deployment | `vura-platform deployment promote <deployment-id> --json` |
+| Roll back production | `vura-platform deployment rollback --json` |
+| Purge the edge cache | `vura-platform cache purge --json` |
+| Where each route runs | `vura-platform runtime-map <deployment-id> --json` |
+| Check setup | `vura-platform doctor --json` |
+
+A deploy without `--prod` is a preview at its own URL (the `url` in the result, starting `https://d-`), and leaves production alone.
+
+## When a deploy is refused
+
+With `--json` (0.6.0 and later), a failure prints `{"error": {"code", "message", "nextAction"}}` and exits 1. Follow `nextAction`.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `NO_PROJECT` | Nothing links the folder to a project | Pass `--team <team-slug>` (the message lists your teams) or `--project <id>` |
+| `MONOREPO_ROOT` | Run from a workspace root | Deploy each app with `--cwd <app-folder>` |
+| `NO_BUILD_OUTPUT` | No `dist/`, `out/` or `build/` | Run the app's build first |
+| `PROJECT_EXISTS` | The team already has a project with deployments under the folder's name | If it is this app, pass `--name <that-name>`; otherwise pass a new `--name` |
+| `NEXT_STANDALONE` | `next.config` sets `output: "standalone"` | Remove it; the app then deploys as one serverless Function |
+| `SERVERLESS_NOT_ENABLED` | The project's team cannot run serverless code yet | Deploy to a project in a serverless team, or ship static output only |
+| `HOT_APPROVAL_REQUIRED` | Part of the app needs an always-on server | `vura-platform hot request --reason "<why>"` and wait for a Vura admin, or move those routes to serverless or static |
+| `DEPLOYMENT_FAILED` | Anything else | `vura-platform logs <details.deploymentId> --source build` |
+
+With 0.5.0 every failure is `CLI_ERROR`; the message says the same things.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Upload size | 50 MB compressed |
+| `deploy` wait | 5 minutes for ready (`--timeout <seconds>` changes it), then up to 2 minutes for the promotion and 3 for the live check |
+| Raw TCP from serverless code | Blocked; use HTTP drivers |
+| WebSockets, SSE hubs, long-running processes | Hot server only, after approval |
+| Git builds (`deploy --git`, Git push) | Not available until the build machine is live; build locally and upload |
+
+## What only a person can do
+
+- Create the first API token, and sign in with a password, passkey or 2FA.
+- Choose and pay for a plan.
+- Approve hot compute for a project (a Vura admin).
+- Turn serverless on for a team, until it opens to every team.
