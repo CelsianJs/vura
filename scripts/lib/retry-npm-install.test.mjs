@@ -111,6 +111,72 @@ describe('retryNpmInstall', () => {
     expect(results[1]).toMatchObject({ attempt: 2, attempts: 2, status: 'failed', retryable: true });
   });
 
+  it('backs off by the factor up to the cap', async () => {
+    const sleeps = [];
+    let calls = 0;
+    const value = await retryNpmInstall(
+      async (attempt) => {
+        calls += 1;
+        if (attempt < 6) throw new Error('npm error code ETARGET');
+        return 'propagated';
+      },
+      { attempts: 100, delayMs: 15_000, backoff: 2, maxDelayMs: 60_000, sleep: fakeSleep(sleeps) },
+    );
+    expect(value).toBe('propagated');
+    expect(calls).toBe(6);
+    expect(sleeps).toEqual([15_000, 30_000, 60_000, 60_000, 60_000]);
+  });
+
+  it('keeps retrying past the old ~6 minute budget until the deadline, then fails a version that never appears', async () => {
+    // A package that was never published answers ETARGET forever: it must
+    // still fail, at the deadline, not loop without end.
+    let clock = 0;
+    const sleeps = [];
+    const results = [];
+    let calls = 0;
+    await expect(
+      retryNpmInstall(
+        async () => {
+          calls += 1;
+          throw new Error('npm error notarget No matching version found for @celsian/vura-compiler@9.9.9.');
+        },
+        {
+          attempts: 100,
+          delayMs: 15_000,
+          backoff: 2,
+          maxDelayMs: 60_000,
+          deadlineMs: 15 * 60_000,
+          now: () => clock,
+          sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+          onAttemptResult: (info) => results.push(info),
+        },
+      ),
+    ).rejects.toThrow('No matching version found');
+    expect(clock).toBe(15 * 60_000);
+    // 15s + 30s, then 60s waits, the last one cut short to end at the deadline.
+    expect(sleeps.slice(0, 3)).toEqual([15_000, 30_000, 60_000]);
+    expect(sleeps.reduce((a, b) => a + b, 0)).toBe(15 * 60_000);
+    expect(calls).toBe(sleeps.length + 1);
+    expect(results.at(-1)).toMatchObject({ status: 'failed', retryable: true });
+    expect(results.at(-1)).not.toHaveProperty('delayMs');
+  });
+
+  it('succeeds when the version appears after the old budget but before the deadline', async () => {
+    let clock = 0;
+    const value = await retryNpmInstall(
+      async () => {
+        if (clock < 9 * 60_000) throw new Error('npm error code ETARGET');
+        return 'late but here';
+      },
+      {
+        attempts: 100, delayMs: 15_000, backoff: 2, maxDelayMs: 60_000, deadlineMs: 15 * 60_000,
+        now: () => clock, sleep: async (ms) => { clock += ms; },
+      },
+    );
+    expect(value).toBe('late but here');
+    expect(clock).toBeLessThanOrEqual(10 * 60_000);
+  });
+
   it('rejects a non-positive-integer attempts option', async () => {
     await expect(retryNpmInstall(async () => 'unreachable', { attempts: 0 })).rejects.toThrow(
       'attempts must be a positive integer',

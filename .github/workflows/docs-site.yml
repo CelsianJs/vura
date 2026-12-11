@@ -5,10 +5,10 @@ name: Docs site
 # run code on them). Depot CI was retired for this workflow on 2026-10-19.
 on:
   pull_request:
-    paths: ['docs-site/**', 'packages/core/package.json', 'scripts/docs-snapshot.mjs', 'vercel.json']
+    paths: ['docs-site/**', 'packages/core/package.json', 'scripts/docs-snapshot.mjs', 'scripts/check-version-redirects.mjs', 'vercel.json']
   push:
     branches: [main]
-    paths: ['docs-site/**', 'packages/core/package.json', 'scripts/docs-snapshot.mjs', 'vercel.json']
+    paths: ['docs-site/**', 'packages/core/package.json', 'scripts/docs-snapshot.mjs', 'scripts/check-version-redirects.mjs', 'vercel.json']
   workflow_dispatch:
 
 permissions:
@@ -23,10 +23,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The release tags say which versions are published, for the
+          # version-redirect check below.
+          fetch-tags: true
 
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+
+      - name: Verify every published version keeps its /v/<x.y.z> redirects
+        run: node scripts/check-version-redirects.mjs
 
       - name: Install docs-site dependencies
         run: npm --prefix docs-site ci
