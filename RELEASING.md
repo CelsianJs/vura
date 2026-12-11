@@ -108,7 +108,8 @@ automated test is not a reason to transfer verification to the user.
       attach the workflow and registry evidence before checking this box
 
 The registry smoke retries npm propagation lag itself, backing off up to 60s
-between attempts for up to 15 minutes (`VURA_REGISTRY_INSTALL_DEADLINE_MS`).
+between attempts for up to 15 minutes per install step
+(`VURA_REGISTRY_INSTALL_DEADLINE_MS`).
 If the publish job uploaded all packages but the post-publish registry smoke
 still fails during npm propagation, do **not** rerun the publisher, move the tag, or
 try to overwrite immutable npm packages. Wait for registry propagation, then

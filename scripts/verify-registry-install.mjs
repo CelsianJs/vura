@@ -27,9 +27,13 @@ const artifactPath = process.env.VURA_REGISTRY_SMOKE_ARTIFACT || 'artifacts/regi
 // fixed budget (20 attempts x 15s) covered; v0.12.0 (run 48712808167) and
 // v0.12.1 (run 48807897061) still answered ETARGET for one package after
 // ~6m of that budget and needed a manual verify-registry.yml rerun. So the
-// retry backs off (15s, 30s, then 60s each) inside a 15 minute deadline. A
+// retry backs off (15s, 30s, then 60s each) inside a 15 minute deadline per
+// install step (the packages, then the scaffold app). A
 // package that was never published still fails, at the deadline.
-const envInt = (name, fallback, min) => Math.max(min, Number.parseInt(process.env[name] || String(fallback), 10));
+const envInt = (name, fallback, min) => {
+  const parsed = Number.parseInt(process.env[name] ?? '', 10);
+  return Math.max(min, Number.isFinite(parsed) ? parsed : fallback);
+};
 const installAttempts = envInt('VURA_REGISTRY_INSTALL_ATTEMPTS', 100, 1);
 const installRetryDelayMs = envInt('VURA_REGISTRY_INSTALL_RETRY_DELAY_MS', 15_000, 0);
 const installMaxDelayMs = envInt('VURA_REGISTRY_INSTALL_MAX_DELAY_MS', 60_000, 0);
