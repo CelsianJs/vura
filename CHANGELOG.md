@@ -4,9 +4,9 @@
 
 Upgrade all nine published Vura JavaScript packages together. Dependencies are unchanged from 0.12.0.
 
-- **`create-vura` says how an app runs on the Vura Platform** (#232). The generated AGENTS.md says server pages and API routes run as serverless Workers unless marked hot or moved to hot, and one Node process serves them only when self-hosted. Hot routes on Vura need hot approval and an active paid plan; the deploy checks both (`HOT_APPROVAL_REQUIRED`, `HOT_BILLING_REQUIRED`). The README and the `--hot` help say the same.
+- **`create-vura` says how an app runs on the Vura Platform** (#232). The generated AGENTS.md says server pages and API routes run as serverless Workers unless marked hot or moved to hot, and one Node process serves them only when self-hosted. Hot routes on Vura need hot approval and an active paid plan; the deploy checks both (`HOT_APPROVAL_REQUIRED`, `HOT_BILLING_REQUIRED`). The README and the `--hot` help say the same about hot routes.
 - **The scaffolded `/api/health` reports a true uptime** (#232). It took its start time at module load, where a Worker reports `Date.now()` as 0, so uptime read about 57 years. It now takes the start on the first request.
-- **`vura build` writes `dist/static/404.html` for an app with pages** (#232), unless the app has its own `public/404.html`, which is copied there instead. The Vura edge answers a miss from the static root's `404.html`, so an unmatched page path gets the same HTML 404 the Node server renders. Unmatched paths under `/api/` still answer with JSON.
+- **`vura build` writes `dist/static/404.html` for an app with pages** (#232), with no adapter or the Vura adapter, unless the app has its own `public/404.html`, which is copied there instead. The Vura edge answers a miss from the static root's `404.html`, so an unmatched page path gets the same HTML 404 the Node server renders. Unmatched paths under `/api/` still answer with JSON. Cloudflare and Lambda adapter builds are unchanged.
 - The workerd test for the 1 MiB action body limit is deterministic (#233). It streams exactly limit plus one byte with no Content-Length, so the Worker reads the whole body before its 413. The old 2 MiB body could make workerd reset the connection, which failed CI now and then.
 
 ## 0.12.0 - 2026-12-09

@@ -76,7 +76,7 @@ Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` 
 
 Next.js Cache Components (`cacheComponents: true`, on in a new create-next-app as of Next.js 16.5.1) don't regenerate on Vura yet: a `'use cache'` page keeps serving its build-time copy. To keep ISR, remove `cacheComponents` from next.config, remove the `'use cache'` directives and their `cacheLife` and `cacheTag` calls, then set `export const revalidate = <seconds>` on the page. The next CLI release warns about this at build time. Everything else in Next.js works.
 
-**Vura server pages** run serverless from Vura 0.12.0, the npm `latest` (`npm create vura@latest` scaffolds it). An app on Vura 0.11 or older is refused with `HOT_APPROVAL_REQUIRED`: upgrade with `npm install @celsian/vura-core@0.12 @celsian/vura-cli@0.12 @celsian/vura-adapter-vura@0.12`, rebuild, redeploy.
+**Vura server pages** run serverless from Vura 0.12.0 on (`npm create vura@latest` scaffolds the current release). An app on Vura 0.11 or older is refused with `HOT_APPROVAL_REQUIRED`: upgrade with `npm install @celsian/vura-core@0.12 @celsian/vura-cli@0.12 @celsian/vura-adapter-vura@0.12`, rebuild, redeploy.
 
 A Vura app can also deploy with the framework's own CLI, `npx vura deploy [--prod]`. It uses the same token and `.vura/project.json`, but has no `--team` and no `--json`, so agents should use `vura-platform`.
 
