@@ -1,4 +1,4 @@
-import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER } from '@celsian/vura-core/build';
+import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER, NOT_FOUND_HTML } from '@celsian/vura-core/build';
 import type { Plugin } from 'esbuild';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -621,8 +621,16 @@ async function buildInto(
       console.log(`  Copied ${publicSourceDir === publicDir ? 'public/' : 'src/public/'} → dist/public/`);
     }
   };
+  // The edge's miss page, else it answers JSON. Node and Vura only.
+  const notFoundPage = async () => {
+    if (!manifest.pages.length || (config.adapter && config.adapter.name !== 'vura')) return;
+    const own = join(outDir, 'public', '404.html');
+    await mkdir(join(outDir, 'static'), { recursive: true });
+    await writeFile(join(outDir, 'static', '404.html'), existsSync(own) ? await readFile(own) : NOT_FOUND_HTML);
+  };
   const staticAndPublic = (async () => {
     await Promise.all([prerenderStage?.(), copyPublicStage()]);
+    await notFoundPage();
   })();
   const coreBuild = build(manifest, config, root, outDir, {
     publicVariantsDir,

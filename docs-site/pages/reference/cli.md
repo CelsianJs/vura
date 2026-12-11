@@ -431,7 +431,7 @@ npx create-vura [project-name] [--hot] [--tasks] [--no-install] [--dry-run]
 
 | Flag | Effect |
 |---|---|
-| `--hot` | Add `src/api/chat.ts`, a hot WebSocket route on dedicated compute, and the `ws` dependency. Deploying it to production needs a paid plan. |
+| `--hot` | Add `src/api/chat.ts`, a hot WebSocket route on dedicated compute, and the `ws` dependency. Deploying it to Vura needs hot approval for the project and an active paid plan. |
 | `--tasks` | Add `src/api/cleanup.ts`, a scheduled task route. |
 | `--no-install` | Write files but skip dependency installation. Useful for CI or offline environments. |
 | `--dry-run` | Print what would be written without touching the filesystem. |

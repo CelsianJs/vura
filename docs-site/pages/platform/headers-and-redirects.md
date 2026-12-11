@@ -111,6 +111,8 @@ It sends `/pricing/` to `/pricing` and leaves `/` alone.
 
 If your output has a `404.html` at its root, Vura serves it with status `404` whenever a page or file doesn't exist. Without one, Vura shows its own 404 page.
 
+A Vura framework app gets one from `vura build`: your `public/404.html` if there is one, else the framework's 404 page. A page at `src/pages/404.tsx` is an ordinary page at `/404` and does not answer misses, so put your own 404 in `public/404.html`. Paths under `/api/` keep their JSON 404.
+
 - This is for static and prerendered sites. `404.html` there is not a page of its own: `/404` also answers with status 404.
 - A single-page app still serves its `index.html` shell for `/404` and any other path without a file extension, so client-side routing keeps working. Any other HTML file in the build, such as a prerendered `pricing/index.html` or a `public/embed.html`, is served as its own page at its path, so it wins over a client-side route with the same path. `404.html` on an SPA only answers for a genuinely missing file, such as an old `/assets/app-1234abcd.js`.
 - `/api/*` and `/__tasks/*` keep Vura's JSON 404, so API clients still get JSON.

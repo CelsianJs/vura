@@ -12,6 +12,7 @@ export { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl } from '.
 export { checkSecurityConfig } from './security-headers.js';
 export { build, pruneStaleOutputs } from './build.js';
 export { NODE_REQUIRE_BANNER } from './node-builtins.js';
+export { NOT_FOUND_HTML } from './not-found-html.js';
 export { createBuildCache, hashKey } from './build-cache.js';
 export { precompressStaticAssets } from './precompress.js';
 export { vuraBrowserResolvePlugin } from './runtime-shim.js';

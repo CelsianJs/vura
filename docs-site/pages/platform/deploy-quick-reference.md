@@ -35,7 +35,7 @@ curl -sI <url> | grep -i x-vura-deployment-id          # must name the new deplo
 | Celsian | Yes | - |
 | Next.js `output: "export"` | Yes | - |
 | Next.js default (OpenNext) | Yes; `next/image` is not resized; `cacheComponents` pages do not regenerate (remove it, the `'use cache'` directives and their `cacheLife`/`cacheTag` calls, then use `revalidate`) | OpenNext supports Cache Components; image resizing |
-| WebSockets, SSE hubs, `kind: 'hot'` | Only with hot approval | - |
+| WebSockets, SSE hubs, `kind: 'hot'` | Only with hot approval and a paid plan | - |
 | Next.js `output: "standalone"` | No (`NEXT_STANDALONE`) | - |
 | `deploy --git`, Git push | No | The build machine is live |
 

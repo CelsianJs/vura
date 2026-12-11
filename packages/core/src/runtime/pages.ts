@@ -50,7 +50,9 @@ import {
 import type { PageRoute } from '../manifest.js';
 
 // what-fw's own unmatched-route 404, byte for byte: the page 404 on every target.
-export const NOT_FOUND_HTML = '<!DOCTYPE html><html><body><h1>404 — Not Found</h1></body></html>';
+// It lives in its own module so `vura build` can write it without the runtime.
+import { NOT_FOUND_HTML } from '../not-found-html.js';
+export { NOT_FOUND_HTML };
 
 // ─── Runtime Types ───
 
