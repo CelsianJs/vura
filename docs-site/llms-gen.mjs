@@ -37,6 +37,8 @@ export const PAGE_DESCRIPTIONS = {
   '/self-host/railway': 'deploying the `dist/` directory',
   '/self-host/cloudflare': 'the Cloudflare adapter',
   '/self-host/lambda': 'the Lambda adapter with AWS SAM',
+  '/platform/deploy-with-an-agent': 'deploying Next.js, Vura, Celsian and What apps and monorepos to the Vura Platform from an agent or a script',
+  '/platform/deploy-quick-reference': 'the deploy commands, auth, what runs today and the error codes on one page',
   '/platform/services': 'long-running processes, proxy trust and operational posture on the Vura Platform',
   '/platform/headers-and-redirects': 'static headers, redirects, 404 pages and build paths on the Vura Platform',
 };

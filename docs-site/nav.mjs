@@ -40,6 +40,8 @@ export const SELF_HOST = [
 ];
 
 export const PLATFORM = [
+  ['/platform/deploy-with-an-agent', 'Deploy with an agent'],
+  ['/platform/deploy-quick-reference', 'Deploy quick reference'],
   ['/platform/services', 'Services'],
   ['/platform/headers-and-redirects', 'Headers and redirects'],
 ];

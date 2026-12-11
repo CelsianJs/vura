@@ -42,6 +42,8 @@ Current release: Vura v0.12.0 (minor line 0.12, released 2026-12-09). Start a pr
 - [Railway](https://vura.io/self-host/railway.md): deploying the `dist/` directory
 - [Cloudflare Workers](https://vura.io/self-host/cloudflare.md): the Cloudflare adapter
 - [AWS Lambda](https://vura.io/self-host/lambda.md): the Lambda adapter with AWS SAM
+- [Deploy with an agent](https://vura.io/platform/deploy-with-an-agent.md): deploying Next.js, Vura, Celsian and What apps and monorepos to the Vura Platform from an agent or a script
+- [Deploy quick reference](https://vura.io/platform/deploy-quick-reference.md): the deploy commands, auth, what runs today and the error codes on one page
 - [Vura Platform services](https://vura.io/platform/services.md): long-running processes, proxy trust and operational posture on the Vura Platform
 - [Headers and redirects](https://vura.io/platform/headers-and-redirects.md): static headers, redirects, 404 pages and build paths on the Vura Platform
 
