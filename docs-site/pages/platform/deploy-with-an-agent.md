@@ -56,7 +56,7 @@ Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` 
 
 ## By framework
 
-"Today" is 2026-12-11 with `vura-platform` 0.6.0, the npm `latest`.
+"Today" is 2026-12-11 with `vura-platform` 0.6.1, the npm `latest`.
 
 | Framework | Build | Uploads | Runs as | Works today |
 |---|---|---|---|---|
@@ -157,6 +157,7 @@ Serverless code runs on Cloudflare Workers. Raw TCP sockets are blocked, so a Po
 | Purge the edge cache | `vura-platform cache purge --json` |
 | Where each route runs | `vura-platform runtime-map <deployment-id> --json` |
 | Check setup | `vura-platform doctor --json` |
+| Delete a project, such as a test deploy (0.6.1 or later) | `vura-platform projects delete <project-id> --yes`. It waits until the project is gone. Delete only projects you created |
 
 A deploy without `--prod` is a preview at its own URL (the `url` in the result, starting `https://d-`), and leaves production alone.
 
