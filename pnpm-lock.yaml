@@ -96,7 +96,7 @@ importers:
   packages/adapter-cloudflare:
     dependencies:
       '@celsian/vura-core':
-        specifier: workspace:0.12.0
+        specifier: workspace:0.12.1
         version: link:../core
       esbuild:
         specifier: ^0.28.2
@@ -105,7 +105,7 @@ importers:
   packages/adapter-lambda:
     dependencies:
       '@celsian/vura-core':
-        specifier: workspace:0.12.0
+        specifier: workspace:0.12.1
         version: link:../core
       esbuild:
         specifier: ^0.28.2
@@ -114,13 +114,13 @@ importers:
   packages/adapter-vura:
     dependencies:
       '@celsian/vura-core':
-        specifier: workspace:0.12.0
+        specifier: workspace:0.12.1
         version: link:../core
 
   packages/cli:
     dependencies:
       '@celsian/vura-core':
-        specifier: workspace:0.12.0
+        specifier: workspace:0.12.1
         version: link:../core
       esbuild:
         specifier: ^0.28.2
@@ -130,7 +130,7 @@ importers:
         version: 0.16.0(what-compiler@0.16.0)
     devDependencies:
       '@celsian/vura-adapter-vura':
-        specifier: workspace:0.12.0
+        specifier: workspace:0.12.1
         version: link:../adapter-vura
       '@types/ws':
         specifier: ^8.18.1
@@ -164,10 +164,10 @@ importers:
         specifier: ^0.8.0
         version: 0.8.0(@celsian/core@0.8.0(ws@8.23.1)(zod@4.6.7))
       '@celsian/vura-compiler':
-        specifier: workspace:0.12.0
+        specifier: workspace:0.12.1
         version: link:../compiler
       '@celsian/vura-contract':
-        specifier: workspace:0.12.0
+        specifier: workspace:0.12.1
         version: link:../contract
       '@noble/hashes':
         specifier: ^2.4.0
@@ -201,7 +201,7 @@ importers:
   packages/vite-plugin:
     dependencies:
       '@celsian/vura-core':
-        specifier: workspace:0.12.0
+        specifier: workspace:0.12.1
         version: link:../core
       esbuild:
         specifier: ^0.28.2
