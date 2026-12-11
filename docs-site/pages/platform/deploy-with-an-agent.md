@@ -5,7 +5,7 @@
 
 This page is written for coding agents as much as for people. Every command takes `--json`, prints one JSON result on stdout, and sends progress to stderr. The short version is on [Deploy quick reference](/platform/deploy-quick-reference).
 
-> **Status on 2026-12-11.** Static files work for every team. Serverless code (API routes, a Celsian app, Vura server pages from Vura 0.12.0) runs only for teams in the serverless canary until it opens to every team. Builds from Git (`deploy --git`) wait for the build machine, so build locally and upload. Each "Changes when" note below says what moves when that lands.
+> **Status on 2026-12-11.** Every team can deploy static files and serverless code (API routes, a Celsian app, a default Next.js app, Vura `mode: 'server'` pages). Hot servers need approval. Builds from Git (`deploy --git`) wait for the build machine, so build locally and upload. The [quick reference](/platform/deploy-quick-reference) table says what changes when the build machine lands.
 
 ## The one command
 
@@ -63,22 +63,20 @@ Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` 
 | Static site, React, Vite | `npm run build` | `dist/` (or `build/` for Create React App) | Static files, SPA fallback | Yes |
 | What, SPA | `npm run build` (`vite build`) | `dist/` | Static files, SPA fallback | Yes |
 | What, server-rendered | `vite build` plus its server | - | Not supported yet | No |
-| Vura, static, client and hybrid pages, API routes | `npm run build` (`vura build`) | `dist/` with `manifest.json` | Pages on static files, API routes serverless | Yes, in a serverless team |
-| Vura, `mode: 'server'` pages | `npm run build` | `dist/` | Vura 0.11: hot (refused, needs approval). Vura 0.12.0: serverless | No, until Vura 0.12.0 |
+| Vura, static, client and hybrid pages, API routes | `npm run build` (`vura build`) | `dist/` with `manifest.json` | Pages on static files, API routes serverless | Yes |
+| Vura, `mode: 'server'` pages | `npm run build` | `dist/` | Serverless from Vura 0.12.0. Vura 0.11 and older: hot (refused without approval) | Yes, on Vura 0.12.0 or later |
 | Vura, `kind: 'hot'` routes, WebSockets | `npm run build` | `dist/`, `package.json`, `node_modules/` | Hot server | Only with hot approval |
-| Celsian | none needed | The CLI bundles `src/app.ts` (or `src/index.ts`) into one Function | One serverless Function for every route | Yes, in a serverless team |
+| Celsian | none needed | The CLI bundles `src/app.ts` (or `src/index.ts`) into one Function | One serverless Function for every route | Yes |
 | Celsian with WebSockets or SSE hubs | - | - | Uploaded as a Function with a warning; the socket routes do not work | Partly |
 | Next.js, `output: "export"` | `next build` | `out/` | Static files | Yes |
-| Next.js, default (server rendering, route handlers, middleware, ISR) | none: `deploy` runs `next build` through OpenNext | The OpenNext Worker and `.open-next/assets` | One serverless Function, static assets on R2 | Yes, in a serverless team |
+| Next.js, default (server rendering, route handlers, middleware, ISR) | none: `deploy` runs `next build` through OpenNext | The OpenNext Worker and `.open-next/assets` | One serverless Function, static assets on R2 | Yes |
 | Next.js, `output: "standalone"` | - | - | Refused: `NEXT_STANDALONE`. Remove it to deploy serverless | No |
 
 **Next.js through OpenNext** needs `vura-platform` 0.6.0 or later. `deploy` builds a default Next.js app itself with a pinned `@opennextjs/cloudflare`, so do not run `next build` first and do not add OpenNext to the app. It needs Next.js 15.5.29 or later in 15.x, or 16.4.5 or later. `next/image` serves the original image without resizing for now. ISR and `revalidate` work through a per-deployment cache.
 
 Next.js Cache Components (`cacheComponents: true`, on in a new create-next-app as of Next.js 16.5.1) don't regenerate on Vura yet: a `'use cache'` page keeps serving its build-time copy. To keep ISR, remove `cacheComponents` from next.config, remove the `'use cache'` directives and their `cacheLife` and `cacheTag` calls, then set `export const revalidate = <seconds>` on the page. The next CLI release warns about this at build time. Everything else in Next.js works.
 
-**Changes when Vura 0.12.0 ships:** `mode: 'server'` pages run serverless instead of needing a hot server. Upgrade with `npm install @celsian/vura-core@0.12 @celsian/vura-cli@0.12 @celsian/vura-adapter-vura@0.12`, rebuild, redeploy.
-
-**Changes when serverless opens to every team:** any team can deploy API routes, Celsian apps and server pages. `SERVERLESS_NOT_ENABLED` goes away.
+**Vura server pages** run serverless from Vura 0.12.0, the npm `latest` (`npm create vura@latest` scaffolds it). An app on Vura 0.11 or older is refused with `HOT_APPROVAL_REQUIRED`: upgrade with `npm install @celsian/vura-core@0.12 @celsian/vura-cli@0.12 @celsian/vura-adapter-vura@0.12`, rebuild, redeploy.
 
 A Vura app can also deploy with the framework's own CLI, `npx vura deploy [--prod]`. It uses the same token and `.vura/project.json`, but has no `--team` and no `--json`, so agents should use `vura-platform`.
 
@@ -173,7 +171,7 @@ With `--json`, a failure prints `{"error": {"code", "message", "nextAction"}}` a
 | `NO_BUILD_OUTPUT` | No `dist/`, `out/` or `build/` | Run the app's build first |
 | `PROJECT_EXISTS` | The team already has a project with deployments under the folder's name | If it is this app, pass `--name <that-name>`; otherwise pass a new `--name` |
 | `NEXT_STANDALONE` | `next.config` sets `output: "standalone"` | Remove it; the app then deploys as one serverless Function |
-| `SERVERLESS_NOT_ENABLED` | The project's team cannot run serverless code yet | Deploy to a project in a serverless team, or ship static output only |
+| `SERVERLESS_NOT_ENABLED` | The API refused serverless code for the project's team. Every team has serverless since 2026-12-11, so this should not happen | Report it to the Vura team with the deployment id |
 | `HOT_APPROVAL_REQUIRED` | Part of the app needs an always-on server | `vura-platform hot request --reason "<why>"` and wait for a Vura admin, or move those routes to serverless or static |
 | `DEPLOYMENT_FAILED` | Anything else | `vura-platform logs <details.deploymentId> --source build` |
 
@@ -192,4 +190,3 @@ With `--json`, a failure prints `{"error": {"code", "message", "nextAction"}}` a
 - Create the first API token, and sign in with a password, passkey or 2FA.
 - Choose and pay for a plan.
 - Approve hot compute for a project (a Vura admin).
-- Turn serverless on for a team, until it opens to every team.
