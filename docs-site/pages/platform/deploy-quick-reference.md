@@ -30,11 +30,11 @@ curl -sI <url> | grep -i x-vura-deployment-id          # must name the new deplo
 | App | Works today | Changes when |
 |---|---|---|
 | Static, React, Vite, What SPA | Yes | - |
-| Vura (static, client, hybrid pages, API routes) | Yes, in a serverless team | Serverless opens to every team |
-| Vura `mode: 'server'` pages | No (needs hot approval) | Vura 0.12.0 runs them serverless |
-| Celsian | Yes, in a serverless team | Serverless opens to every team |
+| Vura (static, client, hybrid pages, API routes) | Yes | - |
+| Vura `mode: 'server'` pages | Yes on Vura 0.12.0 or later (serverless); 0.11 is refused `HOT_APPROVAL_REQUIRED` | - |
+| Celsian | Yes | - |
 | Next.js `output: "export"` | Yes | - |
-| Next.js default (OpenNext) | Yes, in a serverless team; `next/image` is not resized; `cacheComponents` pages do not regenerate (remove it, the `'use cache'` directives and their `cacheLife`/`cacheTag` calls, then use `revalidate`) | Serverless opens to every team |
+| Next.js default (OpenNext) | Yes; `next/image` is not resized; `cacheComponents` pages do not regenerate (remove it, the `'use cache'` directives and their `cacheLife`/`cacheTag` calls, then use `revalidate`) | OpenNext supports Cache Components; image resizing |
 | WebSockets, SSE hubs, `kind: 'hot'` | Only with hot approval | - |
 | Next.js `output: "standalone"` | No (`NEXT_STANDALONE`) | - |
 | `deploy --git`, Git push | No | The build machine is live |
