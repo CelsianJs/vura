@@ -342,7 +342,8 @@ console.log(JSON.stringify({ status: response.status, body: await response.json(
       ).toBeNull();
 
       // Worker-compatible fetch handler
-      expect(code).toContain('async fetch(request)');
+      expect(code).toContain('async fetch(request, env, ctx)');
+      expect(code).toContain('handle(request, ctx)');
     }
   });
 

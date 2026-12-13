@@ -437,7 +437,12 @@ describe('A1.4 success metric', () => {
     //   stays and the warning says the Worker functions throw. build() awaits
     //   the functions-stage cache save before pruning skipped folders.
     //   Measured: 14251. Ceiling 14275 (24 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14275);
+    // Native parity (2026-12-13): managed ISR and private bypass, progressive
+    // forms, build-time images, concrete static paths, draft sessions, after,
+    // server fragments, guarded rewrites, locale helpers and bundle wiring.
+    // Includes shared browser resolution and review fixes for auth, privacy,
+    // canonical invalidation and deferred route ownership. Measured 15560.
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(15586);
 
   });
 });

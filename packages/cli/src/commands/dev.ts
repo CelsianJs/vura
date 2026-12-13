@@ -279,7 +279,7 @@ export async function startStandaloneServer(
   const server = createServer(async (req, res) => {
     // The same defaults as the production server, so dev and prod agree.
     setSecurityHeaders(res, securityHeaders);
-    const url = parseIncomingUrl(req.url, req.headers.host, req.method);
+    let url = parseIncomingUrl(req.url, req.headers.host, req.method);
     if (!url) {
       res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' });
       res.end(JSON.stringify({ error: 'Bad Request' }));
@@ -326,12 +326,13 @@ export async function startStandaloneServer(
     }
 
     if (await serveMiddleware(stages, scope, securityHeaders)) return;
+    url = scope.url;
 
     // public/ files, served by the production server's code: the same
     // symlink guard, Cache-Control (static.publicCacheControl), ETag,
     // Last-Modified and 304. The source tree has only authored assets.
-    if (await serveStaticIfFound([join(opts.projectRoot, 'public')], url.pathname, method, res, 0, false, undefined, {
-      requestHeaders: req.headers,
+    if (await serveStaticIfFound([join(opts.projectRoot, 'public')], url.pathname, method, res, 0, !!scope.rewritten, undefined, {
+      requestHeaders: scope.rewritten ? {} : req.headers,
       publicPrecompression: false,
       publicCacheControl: opts.publicCacheControl,
     })) return;

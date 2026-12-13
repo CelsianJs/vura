@@ -221,13 +221,7 @@ The generated client entry calls `hydrate()` instead of `mount()`, attaching to 
 
 In production, hybrid pages are served by the unified server's static layer: the prerendered HTML and the hydration bundle both live under `dist/static/`, and the server returns them like any other static file (this is verified end-to-end by the self-host audit, assertion A12). The HTML is re-generated on each build, not on each request — for per-request rendering, use `server` mode.
 
-**Known limitation — dynamic params:** a hybrid page whose route contains dynamic params (`:param` or `*rest`) has no per-request SSR — only the literal pattern path is prerendered, so param-bearing requests have nothing to serve. If such a page is present, `vura build` emits:
-
-```
-[vura] hybrid pages with dynamic params are not SSR'd at runtime — only the literal prerendered path is served (use mode: 'server' for per-request rendering): src/pages/post.tsx
-```
-
-Concrete-path hybrid pages (e.g. `/landing`) do not warn — they work end-to-end.
+**Dynamic params:** use [getStaticPaths](/reference/static-paths) to enumerate the concrete URLs to build. A hybrid page does not render arbitrary params per request. Use `server` mode when paths cannot be known at build time.
 
 **When to use:** pages that benefit from both prerendered HTML (SEO, initial paint) and client-side interactivity (animations, reactive state). Good for landing pages with interactive sections.
 

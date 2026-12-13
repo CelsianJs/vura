@@ -119,6 +119,23 @@ headers. `mode: 'server'` without `revalidate` is never cached, `mode: 'static'`
 pages are prebuilt at deploy time, and `mode: 'client'` pages ship no
 server-rendered HTML — none of them carry a cache tag.
 
+## Managed page cache
+
+The Vura Worker build requests a deployment-scoped cache for buffered server
+pages with positive `revalidate`. This needs a platform release with native
+cache support. Check `x-what-cache` for MISS then HIT; on expiration the next
+request waits for a fresh render. No background refresh is promised here.
+Anonymous GETs without a query string are eligible. Streaming, rewrites,
+personalized requests, custom vary policies, non-200 responses and private
+output are not shared. Entries larger than 1 MiB and routes with more than
+32 tags render without caching.
+
+Call `revalidatePath('/posts')` or `revalidateTag('posts')` from a managed
+API or action in the same deployment. A failed invalidation rejects: report
+or retry it. A cache outage still allows the page to render. This is separate
+from the Node cache and from purging the CDN. Standalone Lambda and Cloudflare
+adapters do not gain the managed binding.
+
 ## Purge by tag on Vura Platform
 
 When you deploy to Vura Platform, the edge router reads `x-vura-cache-tag` off

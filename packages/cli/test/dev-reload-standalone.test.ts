@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renameSync, writeFileSync } from 'node:fs';
-import { mkdtemp, mkdir, open, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,8 +29,10 @@ const rescanGate = Symbol.for('vura.test.standalone-reload.rescan-gate');
 // 5s bound here failed tests on a loaded machine while the server was working.
 
 async function boot(extra: Record<string, string> = {}) {
-  root = await mkdtemp(join(tmpdir(), 'vura-standalone-reload-'));
-  await mkdir(join(root, 'node_modules'), { recursive: true });
+  // esbuild reports physical paths, including /private/var on macOS.
+  root = await realpath(await mkdtemp(join(tmpdir(), 'vura-standalone-reload-')));
+  await mkdir(join(root, 'node_modules', '@celsian'), { recursive: true });
+  await symlink(join(repo, 'packages', 'core'), join(root, 'node_modules', '@celsian', 'vura-core'), 'junction');
   await symlink(join(repo, 'node_modules', 'what-framework'), join(root, 'node_modules', 'what-framework'));
   const files = {
     'src/pages/index.ts': PAGE,
@@ -371,6 +373,34 @@ export default function Counter() { const count = useSignal(0); return h('output
       expect((await task('child')).result).toEqual({ version: 'old' });
       expect((await task('parent')).result).toEqual({ ok: true, result: { version: 'old' } });
     } finally { errors.mockRestore(); }
+  });
+
+  it('serves private native forms and revokes a removed form action after reload', async () => {
+    const forms = `import { defineFormAction } from '@celsian/vura-core';
+      export const keep = defineFormAction({ redirectTo: '/kept' }, () => {});`;
+    const base = await boot({
+      'src/actions/sample.ts': forms + `export const save = defineFormAction({ redirectTo: '/saved' }, () => {});`,
+      'src/pages/form.tsx': `import { actionFormToken, useLoaderData } from '@celsian/vura-core';
+        export const page = { mode: 'server' };
+        export function loader({ request }) { return actionFormToken(request); }
+        export default function Page() { return <input type="hidden" name="_csrf" value={useLoaderData()} />; }`,
+    });
+    const page = await fetch(base + '/form');
+    const html = await page.text();
+    const cookie = page.headers.get('set-cookie')!.split(';')[0]!;
+    const token = html.match(/name="_csrf"[^>]*value="([0-9a-f]{64})"/)?.[1]!;
+    expect(cookie).toBe('vura-form-csrf=' + token);
+    const events = await openEvents(base, new URL(clientPath(html), base).searchParams.get('generation')!);
+    await events.next();
+    const submit = (id: string) => fetch(base + '/__vura/action', {
+      method: 'POST', redirect: 'manual', headers: { origin: base, cookie },
+      body: new URLSearchParams({ _action: 'sample#' + id, _csrf: token }),
+    });
+    expect((await submit('save')).headers.get('location')).toBe('/saved');
+    atomicSave('src/actions/sample.ts', forms);
+    await events.next();
+    expect((await submit('save')).status).toBe(404);
+    expect((await submit('keep')).headers.get('location')).toBe('/kept');
   });
 
   it('refreshes actions and makes deleted exports unreachable after the committed reload', async () => {

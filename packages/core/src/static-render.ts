@@ -1,7 +1,7 @@
 /**
  * Build-time page rendering.
  *
- * `vura build` renders every page that is not a server page here, once:
+ * `vura build` renders each concrete build-time URL here, once:
  *   - static and hybrid: the page inside its layouts, with their loaders run
  *     without a request; a hybrid page also gets its browser module to hydrate
  *   - client: a loading shell, the browser module that mounts the page, and
@@ -28,6 +28,7 @@ import {
   type LoaderSegment,
 } from './runtime/loader.js';
 import { extractPageConfig, type PageRoute } from './manifest.js';
+import { planStaticPages, type RenderPage, type StaticPathsResult } from './static-paths.js';
 import { documentShell, wrapDocument, escapeHtml, formatDevErrorHtml, DEFAULT_PAGE_TITLE, CLIENT_PAGE_SHELL } from './document.js';
 import type { DocumentOptions } from './document.js';
 import type { PageComponent, PageModuleConfig } from './runtime/pages.js';
@@ -38,6 +39,7 @@ export interface StaticPageModule {
   page?: PageModuleConfig & { props?: Record<string, unknown> };
   loader?: Loader;
   getServerData?: LoaderSegment['getServerData'];
+  getStaticPaths?: () => StaticPathsResult | Promise<StaticPathsResult>;
 }
 
 export interface PageRenderResult {
@@ -71,8 +73,8 @@ export function layoutExportsLoader(projectRoot: string, layoutPath: string): bo
  * answer, so they become a build error that says so instead of a stack trace
  * from inside the loader machinery.
  */
-async function runBuildTimeLoaders(page: PageRoute, segments: LoaderSegment[]) {
-  const ctx = createLoaderContext({ params: {}, url: page.urlPattern, query: {} });
+async function runBuildTimeLoaders(page: RenderPage, segments: LoaderSegment[]) {
+  const ctx = createLoaderContext({ params: page.params ?? {}, url: page.urlPattern, query: {} });
   try {
     return await runLoaderChain(segments, ctx);
   } catch (err) {
@@ -191,7 +193,7 @@ export async function renderStaticPages(
   };
 
   try {
-    for (const page of buildTimePages) {
+    for (const page of await planStaticPages(pages, cachedLoad, outDir)) {
       try {
         const result = await renderOnePage(page, cachedLoad, outDir, options, enqueueWrite);
         if (result) results.push(result);
@@ -216,7 +218,7 @@ export async function renderStaticPages(
 }
 
 async function renderOnePage(
-  page: PageRoute,
+  page: RenderPage,
   loadModule: (filePath: string) => Promise<StaticPageModule>,
   outDir: string,
   options: StaticRenderOptions,
@@ -251,7 +253,7 @@ async function renderOnePage(
   } else {
     // Static and hybrid: pre-render the component.
     //
-    // A loader on a build-time page runs HERE, once, with no request. That is
+    // A build-time loader runs HERE, once per URL, with no request. That is
     // the whole difference between `static` and `server`: same loader code,
     // resolved at build instead of per request. `ctx.request` is absent, which
     // is why LoaderContext declares it optional.
@@ -274,16 +276,17 @@ async function renderOnePage(
     const legacyProps =
       typeof mod.loader !== 'function' && typeof mod.getServerData === 'function' && pageData && typeof pageData === 'object'
         ? (pageData as Record<string, unknown>)
-        : {};
+        : undefined;
 
     // h(), not a direct call: a component invoked directly has no component
     // context, so every What hook inside it — including the useContext that
     // useLoaderData is built on — has nothing to read.
     const pageComponent: PageComponent = Component;
+    const routeProps = page.params ? { params: page.params } : {};
     let vnode = h(
       LoaderDataProvider,
       { value: pageData },
-      h(pageComponent, { ...(pageConfig.props ?? {}), ...legacyProps }),
+      h(pageComponent, { ...(pageConfig.props ?? {}), ...legacyProps, ...routeProps }),
     );
     for (let i = layoutMods.length - 1; i >= 0; i--) {
       const Layout: PageComponent | undefined = layoutMods[i]?.default;
@@ -291,7 +294,7 @@ async function renderOnePage(
         vnode = h(
           LoaderDataProvider,
           { value: loaded.data[i] },
-          h(Layout, { children: vnode }),
+          h(Layout, { children: vnode, ...routeProps }),
         );
       }
     }
@@ -301,13 +304,16 @@ async function renderOnePage(
         `  [vura] Warning: ${page.filePath} returned an HTML string — it will be escaped and render as literal text. Return JSX / h() nodes instead.`,
       );
     }
-    loaderPayload = serializeLoaderPayload(loaded.byId);
-
     if (page.mode === 'hybrid') {
+      // Each URL shares one browser bundle, even when the page has no loader.
+      // Preserve route props separately from the page/layout loader scopes.
+      if (page.params) loaded.byId.params = page.params;
+      if (legacyProps) loaded.byId.legacy = true;
       // Hybrid pages include their browser bundle for hydration/island code.
       const clientScript = options.clientScripts?.[page.filePath];
       if (clientScript) scripts.push(clientScript);
     }
+    loaderPayload = serializeLoaderPayload(loaded.byId);
   }
 
   // Wrap in full HTML document
@@ -324,11 +330,7 @@ async function renderOnePage(
   });
 
   // Determine output path
-  const outputPath = join(
-    outDir,
-    'static',
-    page.urlPattern === '/' ? 'index.html' : `${page.urlPattern}/index.html`,
-  );
+  const outputPath = join(outDir, 'static', page.diskPath ?? page.urlPattern, 'index.html');
 
   await writeHtml(outputPath, html);
 
@@ -377,7 +379,6 @@ import { h, ${boot} } from 'what-framework';
 import { LoaderDataProvider as _LoaderDataProvider, readLoaderPayload as _readLoaderPayload } from '@celsian/vura-core/client';
 ${layoutImports}
 
-const _props = (_pageMod.page && _pageMod.page.props) || {};
 const _root = document.getElementById('app') || document.body;
 // The server serialized every segment's loader data into the document. Re-open
 // the same scopes on the client so useLoaderData() reads on hydrate what it
@@ -388,6 +389,8 @@ const _root = document.getElementById('app') || document.body;
 const _payload = _readLoaderPayload() || {};
 const _segment = (key) =>
   Object.prototype.hasOwnProperty.call(_payload, key) ? _payload[key] : undefined;
+const _routeProps = _segment('params') ? { params: _payload.params } : {};
+const _props = { ...(_pageMod.page && _pageMod.page.props), ...(_segment('legacy') && _payload.page), ..._routeProps };
 const _hasLoaderData = Object.prototype.hasOwnProperty.call(_payload, 'page');
 let _tree = _hasLoaderData
   ? h(_LoaderDataProvider, { value: _payload.page }, h(Component, _props))
@@ -396,7 +399,7 @@ const _layouts = ${layoutList};
 for (let _i = _layouts.length - 1; _i >= 0; _i--) {
   const _Layout = _layouts[_i];
   if (typeof _Layout !== 'function') continue;
-  _tree = h(_LoaderDataProvider, { value: _segment('layout:' + _i) }, h(_Layout, { children: _tree }));
+  _tree = h(_LoaderDataProvider, { value: _segment('layout:' + _i) }, h(_Layout, { children: _tree, ..._routeProps }));
 }
 try {
   ${boot}(_tree, _root);

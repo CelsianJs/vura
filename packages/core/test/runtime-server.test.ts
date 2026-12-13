@@ -283,7 +283,7 @@ describe('startVuraServer', () => {
           // Duplicates, surrounding whitespace, and an embedded comma — all
           // normalised (trim · dedupe · split-on-comma) before the header is
           // set, so the sanitised value — not what-isr's raw tags — is emitted.
-          config: { revalidate: 300, tags: ['  posts ', 'posts', 'nav,footer'] },
+          config: { revalidate: 300, tags: ['  posts ', 'posts', 'nav,footer', '商品'] },
           module: { default: () => h('p', null, 'ok') },
         } as any,
       ],

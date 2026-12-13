@@ -36,6 +36,11 @@ import { h, type Component, type VNode, type VNodeChild } from 'what-framework';
 // imports node:fs/promises at module scope, which does not resolve there.
 import { wrapDocument, documentShell, DEFAULT_PAGE_TITLE, type DocumentOptions } from '../document.js';
 import { buildVuraCacheTagHeader } from './cache-tags.js';
+import { isRewrittenRequest } from './rewrite.js';
+import { middlewareRequiresPrivateRender } from './middleware.js';
+import { DRAFT_COOKIE_NAME } from '../draft.js';
+import { parseCookieHeader } from '../cookie-header.js';
+import { actionFormHeaders } from './action-form.js';
 import { compilePageRoutes, matchPageRoute, queryFromUrl } from '../match.js';
 import {
   createLoaderContext,
@@ -226,6 +231,12 @@ async function prepareRender(
     });
   }
   const { data, byId } = await runLoaderChain(segments, ctx);
+  // Dev SSR of a dynamic hybrid page must carry the same props as the
+  // concrete prerender. All its URLs hydrate with one browser bundle.
+  if ((pageConfig.mode === 'hybrid' || p.config?.mode === 'hybrid') && Object.keys(params).length) {
+    byId.params = params;
+    if (!mod.loader && mod.getServerData) byId.legacy = true;
+  }
   const pageData = data[data.length - 1];
 
   const legacyProps =
@@ -315,6 +326,7 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'private, no-store',
           'x-accel-buffering': 'no',
+          ...actionFormHeaders(request),
         },
       });
     }
@@ -391,6 +403,7 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
         // forbids the header outright, and the Lambda adapter would echo it
         // into the response payload.
         'x-accel-buffering': 'no',
+        ...actionFormHeaders(request),
       },
     });
   };
@@ -434,7 +447,7 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
       const tags: string[] = routeMatch.config?.tags ?? [];
 
       return { html, status: 200, tags, path,
-        ...(usedRequest ? { headers: { 'cache-control': 'private, no-store' } } : {}),
+        ...(usedRequest ? { headers: { 'cache-control': 'private, no-store', ...actionFormHeaders(request) } } : {}),
       };
     } catch (err) {
       // A loader's notFound()/redirect() is control flow, not a failure. Letting
@@ -506,11 +519,14 @@ function addVuraCacheTagHeaders(cache: CacheEngineLike | undefined): CacheEngine
   return { ...cache, async handle(routeMatch, render) {
     const result = await cache.handle(routeMatch, render);
     const cacheTag = buildVuraCacheTagHeader(routeMatch.config?.tags);
-    if (cacheTag === null) return result;
     const headers = { ...(result.headers ?? {}) };
-    // what-isr emits the raw tags on lowercase `cache-tag`; drop it so the
-    // sanitised canonical `Cache-Tag` below is the only one on the response.
-    delete headers['cache-tag'];
+    // Keep arbitrary Unicode tag identities in storage, never in a raw
+    // ByteString header. Both casing variants occur across ISR engines.
+    for (const name of Object.keys(headers)) {
+      if (name.toLowerCase() === 'cache-tag') delete headers[name];
+      if (name.toLowerCase() === 'surrogate-key' && /[^\x20-\x7e]/.test(String(headers[name]))) delete headers[name];
+    }
+    if (cacheTag === null) return { ...result, headers };
     return {
       ...result,
       headers: {
@@ -537,9 +553,9 @@ export function createPagesHandler(
   const byPath = new Map(opts.routes.map((route) => [route.path, route]));
   const definitions: RouteDefinition[] = opts.routes.map((route) => ({ ...route, component: renderedByVura }));
   const renderRoute = createVuraRenderRoute(opts.extraScripts ? { extraScripts: opts.extraScripts } : {});
-  const handler = createRequestHandler({
+  const makeHandler = (cache?: CacheEngineLike) => createRequestHandler({
     routes: definitions,
-    cache: addVuraCacheTagHeaders(opts.cache),
+    cache: addVuraCacheTagHeaders(cache),
     render: (match: RouteMatchContext) => {
       const route = byPath.get(match.route.path);
       if (!route) throw new Error(`[vura] no page behind route ${match.route.path}`);
@@ -548,6 +564,8 @@ export function createPagesHandler(
     revalidateWebhook: opts.revalidateWebhook,
     csrf: false,
   });
+  const handler = makeHandler(opts.cache);
+  const direct = opts.cache ? makeHandler() : handler;
 
   // Streaming pages are matched here rather than inside what-fw's handler,
   // because that handler's contract is a render callback returning a complete
@@ -582,6 +600,14 @@ export function createPagesHandler(
       }
     }
 
+    // Neither a rewrite nor a draft session can read or populate public ISR.
+    // A cookie only disables caching; the loader must still verify its signature.
+    if (isRewrittenRequest(req) || middlewareRequiresPrivateRender(req) ||
+        DRAFT_COOKIE_NAME in parseCookieHeader(req.headers.get('cookie'))) {
+      const response = await direct(req);
+      response.headers.set('cache-control', 'private, no-store');
+      return response;
+    }
     return handler(req);
   };
 }

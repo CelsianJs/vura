@@ -83,7 +83,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ## Protected pages
 
-`readSession(request, options)` reads the session `cookieSession` wrote, from anywhere that has the request: `src/middleware.ts`, a page or layout loader, an API route. A [server action](/reference/actions) receives no request, so it cannot read the session; check the caller in an API route instead. It verifies the signature with the same secret and returns the session data, or `null` when there is no session cookie or it does not verify. A forged, tampered, unsigned or oversized cookie, or one signed with another secret, reads as `null`.
+Use `readSession(request, options)` in middleware, a page or layout loader, an API route, or a [form action](/reference/actions#forms-without-javascript). Pass a form handler's second argument as `request`. JSON actions receive no request. The helper verifies the signature using the same secret as `cookieSession` and returns the session data, or `null` when there is no session cookie or it does not verify. A forged, tampered, unsigned or oversized cookie, or one signed with another secret, reads as `null`.
 
 Checking only that a `vura_session` cookie is present protects nothing: `curl -H 'cookie: vura_session=forged'` passes that check. Always read the session through `readSession`.
 

@@ -188,6 +188,15 @@ export type {
 } from './validation.js';
 
 export { enqueue } from './enqueue.js';
+export { ServerFragment, loadFragments, type ServerFragmentProps } from './fragment.js';
+export { fragmentResponse, createFragmentCache, type FragmentCacheOptions } from './fragment-server.js';
+export { defineFormAction, actionFormToken } from './runtime/action-form.js';
+export type { FormActionHandler } from './runtime/action-form.js';
+export { DRAFT_COOKIE_NAME, enableDraft, disableDraft, isDraftMode } from './draft.js';
+export type { DraftOptions } from './draft.js';
+export { after, waitUntil } from './after.js';
+export { negotiateLocale, localePath, splitLocalePath, createTranslator } from './runtime/i18n.js';
+export type { LocaleConfig, LocaleMatch, LocaleDictionary } from './runtime/i18n.js';
 
 export type {
   EnqueueOptions,
@@ -463,6 +472,7 @@ export type {
   MiddlewareModule,
   MiddlewareCookies,
   MiddlewareResult,
+  MiddlewareRewrite,
   MiddlewareRunner,
 } from './runtime/middleware.js';
 

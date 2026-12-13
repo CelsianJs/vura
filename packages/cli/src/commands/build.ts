@@ -1,4 +1,4 @@
-import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER, NOT_FOUND_HTML } from '@celsian/vura-core/build';
+import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, prepareImages, NODE_REQUIRE_BANNER, NOT_FOUND_HTML } from '@celsian/vura-core/build';
 import type { Plugin } from 'esbuild';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -8,6 +8,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadConfig } from '../config-loader.js';
 import { clientEntriesPlugin, clientEntryBuffer, clientEntryPoint, layoutSpecifiers } from './client-entries.js';
+import { staticPathBuiltins } from '@celsian/vura-core/build';
 import { plural } from '../plural.js';
 
 const DOCKERFILE_HOT = `\
@@ -240,6 +241,12 @@ async function buildInto(
   const cliRequire = createRequire(import.meta.url);
   const projectRequire = createRequire(join(root, 'package.json'));
 
+  // Prepare once, before any page bundle or cache lookup. Only URLs that
+  // actually made it to this build's static directory go into the pages.
+  const images = config.images === undefined ? undefined : await prepareImages(root, outDir, config.images);
+  const imageJSON = JSON.stringify(images);
+  const imageDefine: Record<string, string> = images ? { __VURA_IMAGES__: imageJSON } : {};
+
   // Determine JSX import source from the user's project, not from the CLI's own
   // dependency graph. Use ESM resolution because What Framework exposes
   // jsx-runtime under import conditions, not CommonJS require conditions.
@@ -317,7 +324,8 @@ async function buildInto(
   const makeEsmResolvePlugin = ({ inlineWhatFramework, production = false }: { inlineWhatFramework: boolean; production?: boolean }): Plugin => ({
     name: 'esm-resolve',
     setup(build) {
-      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime)$/ }, (args) => {
+      // Inline /image even in prerender bundles where the rest of core is external.
+      build.onResolve({ filter: /^@celsian\/vura-core\/(jsx-runtime|jsx-dev-runtime|image)$/ }, (args) => {
         try {
           return { path: projectRequire.resolve(args.path) };
         } catch {
@@ -410,8 +418,11 @@ async function buildInto(
 
     const splitting = config.build?.splitting === true;
     const minify = config.build?.minify !== false;
+    const dynamicHybrid = new Set(browserPages
+      .filter(page => page.mode === 'hybrid' && /\/[:*]/.test(page.urlPattern))
+      .map(page => resolve(root, page.filePath)));
     const browserKey = hashKey([
-      cache.envKey, 'browser', splitting, minify,
+      cache.envKey, 'browser', splitting, minify, imageJSON,
       ...entries.map((e) => `${e.page.filePath}|${e.page.mode}|${e.contents}`),
       JSON.stringify(manifest.actions ?? []),
     ]);
@@ -437,20 +448,21 @@ async function buildInto(
         write: false,
         bundle: true,
         format: 'esm',
-        metafile: splitting || cache.enabled,
+        metafile: splitting || cache.enabled || dynamicHybrid.size > 0,
         ...(splitting
           ? { splitting: true, entryNames: '[dir]/[name].[hash]', chunkNames: '_chunks/[name].[hash]' }
           : {}),
         target: 'es2022',
         platform: 'browser',
         minify,
-        define: { __WHAT_DEV__: 'false' },
+        define: { __WHAT_DEV__: 'false', ...imageDefine },
         conditions: ['production', 'module'],
         jsx: 'automatic',
         jsxImportSource,
         absWorkingDir: root,
         plugins: [
           clientEntriesPlugin(entries),
+          ...(dynamicHybrid.size ? [staticPathBuiltins(dynamicHybrid)] : []),
           vuraBrowserResolvePlugin(),
           vuraActionsStubPlugin({ projectRoot: root }),
           browserEsmResolvePlugin,
@@ -524,7 +536,7 @@ async function buildInto(
 
   // 3. Render build-time pages (static, client shells, and hybrid prerendered HTML)
   const staticPages = manifest.pages.filter(p => p.mode !== 'server');
-  let prerenderStage: (() => Promise<void>) | null = null;
+  let prerenderStage: (() => Promise<{ filePath: string; urlPattern: string }[]>) | null = null;
   if (staticPages.length > 0) {
     console.log(`  Rendering ${plural(staticPages.length, 'build-time page')}...`);
 
@@ -551,7 +563,7 @@ async function buildInto(
       ...(page.mode === 'client' ? (page.layouts ?? []).filter(layoutHasLoader) : page.layouts ?? []),
     ]))];
     const prerenderOutputs = new Map(prerenderModules.map((filePath, index) => [filePath, join(tmpDir, `page-${index}.mjs`)]));
-    const prerenderKey = hashKey([cache.envKey, 'prerender', ...prerenderModules]);
+    const prerenderKey = hashKey([cache.envKey, 'prerender', imageJSON, ...prerenderModules]);
     const prerenderHit = await cache.tryRestoreStage('prerender', prerenderKey, tmpDir, outDir);
     let prerenderSave: Promise<void> | null = null;
     if (!prerenderHit) {
@@ -570,6 +582,7 @@ async function buildInto(
           jsxImportSource,
           absWorkingDir: root,
           plugins: [serverEsmResolvePlugin],
+          define: imageDefine,
           external: sharedRuntimeExternals,
           // A dependency's require() of a built-in needs a real `require`.
           banner: { js: NODE_REQUIRE_BANNER },
@@ -597,17 +610,20 @@ async function buildInto(
       return mod;
     };
     prerenderStage = async () => {
-      const rendered = await renderStaticPages(staticPages, loadModule, outDir, { clientScripts, clientPreloads, layoutHasLoader });
+      // Run even on a warm module cache: a CMS or file can change the path
+      // list without changing source. Include server routes for collision checks.
+      const rendered = await renderStaticPages(manifest.pages, loadModule, outDir, { clientScripts, clientPreloads, layoutHasLoader });
       for (const page of rendered) {
         console.log(`    ◆ ${page.urlPattern} → ${join('dist', relative(outDir, page.outputPath))}`);
       }
       if (prerenderSave) await prerenderSave;
       await rm(tmpDir, { recursive: true, force: true });
+      return rendered.map(({ filePath, urlPattern }) => ({ filePath, urlPattern }));
     };
   }
 
   // 4. Copy public assets and overlap Node prerender/IO with core's esbuild calls.
-  // Adapter buildEnd still waits for static/public to complete via beforeAdapter.
+  // The output manifest and adapter both need the finished static/public tree.
   const copyPublicStage = async () => {
     const publicDir = join(root, 'public');
     const legacySrcPublicDir = join(root, 'src', 'public');
@@ -629,12 +645,14 @@ async function buildInto(
     await writeFile(join(outDir, 'static', '404.html'), existsSync(own) ? await readFile(own) : NOT_FOUND_HTML);
   };
   const staticAndPublic = (async () => {
-    await Promise.all([prerenderStage?.(), copyPublicStage()]);
+    const [rendered] = await Promise.all([prerenderStage?.(), copyPublicStage()]);
     await notFoundPage();
+    return rendered ?? [];
   })();
   const coreBuild = build(manifest, config, root, outDir, {
+    images,
     publicVariantsDir,
-    beforeAdapter: staticAndPublic,
+    prerendered: staticAndPublic,
     cache,
   });
   // Suppress unhandled rejection if coreBuild rejects before we settle it below.
@@ -708,7 +726,7 @@ async function buildInto(
     console.log(`    ${icon} ${methods.padEnd(18)} ${route.urlPattern.padEnd(30)} ${route.kind}`);
   }
 
-  for (const page of manifest.pages) {
+  for (const page of result.manifest.pages) {
     const icon = page.mode === 'static' ? '◆' : page.mode === 'server' ? '◈' : page.mode === 'client' ? '◇' : '⬡';
     // Where a server page renders: the pages Worker function or the hot server.
     const placement = page.mode !== 'server' ? ''

@@ -281,7 +281,8 @@ describe('generateFunctionEntry', () => {
 
     expect(entry).not.toContain('@celsian/core');
     expect(entry).toContain('export default');
-    expect(entry).toContain('async fetch(request)');
+    expect(entry).toContain('async fetch(request, env, ctx)');
+    expect(entry).toContain('__cf_ctx: { value: ctx');
     expect(entry).toContain('function parseBody');
     expect(entry).toContain('status(code)');
     expect(entry).toContain('json(data)');

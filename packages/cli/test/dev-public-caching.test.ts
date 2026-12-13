@@ -24,7 +24,22 @@ beforeAll(() => {
   const files: Record<string, string> = {
     'package.json': JSON.stringify({ type: 'module' }) + '\n',
     'public/robots.txt': 'User-agent: *\n',
+    'src/pages/items/[key].tsx': `import { readFileSync } from 'node:fs';
+export const page = { mode: 'hybrid' };
+export function getStaticPaths() {
+  return { paths: [{ params: { key: readFileSync('build-only.key', 'utf8') } }] };
+}
+export default function Item({params}) { return <p>item:{params.key}</p>; }`,
     'src/api/item.ts': 'export function GET() { return { ok: true }; }\n',
+    'src/pages/posts/[id].tsx': `export const page = { mode: 'server' };
+      export default function Post({ params }) { return <p>post:{params.id}</p>; }`,
+    'src/middleware.ts': `export const config = { matcher: ['/alias/:id', '/posts/:id'] };
+      export default function middleware(ctx) {
+        if (ctx.pathname === '/alias/file') return ctx.rewrite('/robots.txt');
+        if (ctx.pathname === '/alias/api') return ctx.rewrite('/api/item');
+        if (ctx.pathname.startsWith('/alias/')) return ctx.rewrite('/posts/' + ctx.params.id);
+        if (ctx.params.id === 'private') return ctx.deny();
+      }`,
   };
   for (const [file, content] of Object.entries(files)) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -49,6 +64,29 @@ async function withDev<T>(publicCacheControl: string | undefined, fn: (base: str
 }
 
 describe('vura dev public/ caching', () => {
+  it('hydrates dynamic params without bundling build-only Node imports', async () => {
+    await withDev(undefined, async base => {
+      const html = await (await fetch(base + '/items/ruby')).text();
+      expect(html).toContain('item:ruby');
+      expect(html).toContain('"params":{"key":"ruby"}');
+      const js = await fetch(base + '/_then/pages/items/[key].js');
+      expect(js.status).toBe(200);
+      expect(await js.text()).not.toMatch(/node:fs|build-only\.key/);
+    });
+  });
+  it('dispatches rewritten pages, files and APIs without skipping guards or sharing cache entries', async () => {
+    await withDev('public, max-age=3600', async base => {
+      const file = await fetch(base + '/alias/file', { headers: { 'if-none-match': '*' } });
+      expect(file.headers.get('cache-control')).toBe('private, no-store');
+      expect(await file.text()).toBe('User-agent: *\n');
+      const api = await fetch(base + '/alias/api');
+      expect(api.headers.get('cache-control')).toBe('private, no-store');
+      expect(await api.json()).toEqual({ ok: true });
+      expect((await fetch(base + '/alias/private')).status).toBe(403);
+      expect(await (await fetch(base + '/alias/42')).text()).toContain('post:42');
+    });
+  });
+
   it('revalidates by default, with an ETag and Last-Modified, and answers a match with a 304', async () => {
     await withDev(undefined, async (base) => {
       const res = await fetch(`${base}/robots.txt`);

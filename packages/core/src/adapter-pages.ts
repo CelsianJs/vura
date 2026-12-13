@@ -173,6 +173,7 @@ export function generatePagesModuleSource(
   pages: PageRoute[],
   projectRoot: string,
   sourceDir: string,
+  managed = false,
 ): string {
   const layoutPaths: string[] = [];
   for (const page of pages) {
@@ -209,7 +210,15 @@ export function generatePagesModuleSource(
   lines.push('];');
   lines.push('');
   lines.push('const compiled = compilePageRoutes(pages);');
-  lines.push('const handler = createPagesHandler({ routes: buildWhatRoutes(pages) });');
+  lines.push('export function matchedPagePattern(pathname) {');
+  lines.push('  return matchPageRoute(compiled, pathname)?.page.urlPattern;');
+  lines.push('}');
+  if (managed && pages.some(p => typeof p.config.revalidate === 'number' && p.config.revalidate > 0 && !p.config.streaming)) {
+    lines.push("import { createManagedCache } from '@celsian/vura-core';");
+    lines.push('const handler = createPagesHandler({ routes: buildWhatRoutes(pages), cache: createManagedCache() });');
+  } else {
+    lines.push('const handler = createPagesHandler({ routes: buildWhatRoutes(pages) });');
+  }
   lines.push('');
   lines.push('export function matchesPage(pathname) {');
   lines.push('  return matchPageRoute(compiled, pathname) !== null;');

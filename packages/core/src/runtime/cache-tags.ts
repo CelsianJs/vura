@@ -55,7 +55,7 @@ export function buildVuraCacheTagHeader(tags: unknown): string | null {
     // silently corrupting the header the edge later splits.
     for (const part of entry.split(',')) {
       const cleaned = part.replace(CONTROL_CHARS, '').trim().slice(0, MAX_VURA_CACHE_TAG_LENGTH);
-      if (!cleaned || seen.has(cleaned)) continue;
+      if (!cleaned || /[^\x20-\x7e]/.test(cleaned) || seen.has(cleaned)) continue;
       seen.add(cleaned);
       out.push(cleaned);
       if (out.length >= MAX_VURA_CACHE_TAGS) return out.join(',');

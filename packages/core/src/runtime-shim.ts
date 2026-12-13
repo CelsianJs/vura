@@ -58,6 +58,8 @@ export interface RuntimeShimOptions {
    * function bundles have no Node server in them.
    */
   includeServerRuntime?: boolean;
+  /** Worker API bundles use the scoped cache broker, not the Node registry. */
+  managedCache?: boolean;
   /** Extra module source appended after the shared exports. */
   extra?: string;
 }
@@ -81,6 +83,10 @@ export function vuraCoreRuntimeShimContents(options: RuntimeShimOptions = {}): s
     // errors.ts, so it is safe in a Worker and a Lambda alike. The Node-built-in
     // groups below are not.
     `export { enqueue } from './enqueue.${ext('enqueue')}';`,
+    `export { defineFormAction, actionFormToken } from './runtime/action-form.${ext('runtime/action-form')}';`,
+    `export { DRAFT_COOKIE_NAME, enableDraft, disableDraft, isDraftMode } from './draft.${ext('draft')}';`,
+    `export { after, waitUntil } from './after.${ext('after')}';`,
+    `export { negotiateLocale, localePath, splitLocalePath, createTranslator } from './runtime/i18n.${ext('runtime/i18n')}';`,
     // The logger used to sit in the server group because it took node:crypto
     // for a request id, which does not resolve under the Cloudflare adapter's
     // `platform: 'neutral'`. That made `getLogger` unbuildable in a route
@@ -124,7 +130,12 @@ export function vuraCoreRuntimeShimContents(options: RuntimeShimOptions = {}): s
       `export { createMiddlewareRunner, compileMatcher, parseCookies } from './runtime/middleware.${ext('runtime/middleware')}';`,
       `export { startVuraServer, serveStaticIfFound } from './runtime/server.${ext('runtime/server')}';`,
       `export { createApiApp } from './runtime/api-app.${ext('runtime/api-app')}';`,
-      `export { createVuraCache, revalidatePath, revalidateTag } from './runtime/cache.${ext('runtime/cache')}';`,
+      `export { ServerFragment, loadFragments } from './fragment.${ext('fragment')}';`,
+      `export { fragmentResponse, createFragmentCache } from './fragment-server.${ext('fragment-server')}';`,
+      `export { createVuraCache } from './runtime/cache.${ext('runtime/cache')}';`,
+      options.managedCache
+        ? `export { revalidatePath, revalidateTag } from './runtime/managed-cache.${ext('runtime/managed-cache')}';`
+        : `export { revalidatePath, revalidateTag } from './runtime/cache.${ext('runtime/cache')}';`,
       `export { buildWhatRoutes, createPagesHandler, createVuraRenderRoute, createVuraStreamRoute, isStreamingPage } from './runtime/pages.${ext('runtime/pages')}';`,
       // What is left of the two groups that used to sit here whole.
       //
