@@ -137,8 +137,8 @@ export function actionId(moduleId: string, exportName: string): string {
  * controls `evil.example.com` writes a cookie for `example.com` and then knows
  * both halves. Plain HTTP (dev) cannot use the prefix at all.
  */
-export function csrfCookieName(secure: boolean): string {
-  return secure ? '__Host-vura-csrf' : 'vura-csrf';
+export function csrfCookieName(secure: boolean, scope: 'json' | 'form' = 'json'): string {
+  return (secure ? '__Host-' : '') + (scope === 'form' ? 'vura-form-csrf' : 'vura-csrf');
 }
 
 export function isSecureRequest(req: ActionRequestLike): boolean {
@@ -152,17 +152,17 @@ export function isSecureRequest(req: ActionRequestLike): boolean {
 }
 
 /** The shape issueCsrfToken produces: 32 random bytes as hex. */
-const CSRF_TOKEN = /^[0-9a-f]{64}$/;
+export const CSRF_TOKEN = /^[0-9a-f]{64}$/;
 
-function issueCsrfToken(): string {
+export function issueCsrfToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function csrfSetCookie(token: string, secure: boolean): string {
+export function csrfSetCookie(token: string, secure: boolean, scope: 'json' | 'form' = 'json'): string {
   const parts = [
-    `${csrfCookieName(secure)}=${token}`,
+    `${csrfCookieName(secure, scope)}=${token}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
@@ -210,7 +210,30 @@ export interface ActionDispatchOptions {
   errorMode?: 'development' | 'production';
 }
 
-const DEFAULT_MAX_BODY = 1024 * 1024;
+export const DEFAULT_MAX_BODY = 1024 * 1024;
+
+/**
+ * Stop at the first byte over the limit. The Worker collects the bytes for
+ * its parser; a Node preflight counts a clone and leaves Celsian the original.
+ */
+export async function readActionBytes(request: Request, limit: number, chunks?: Uint8Array[]): Promise<number> {
+  const declared = parseInt(request.headers.get('content-length') ?? '', 10);
+  if (declared > limit) return declared;
+  const reader = request.body?.getReader();
+  if (!reader) return 0;
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return total;
+    total += value.byteLength;
+    if (total > limit) {
+      // Canceling a tee branch can wait for its sibling, so never await it.
+      reader.cancel().catch(() => {});
+      return total;
+    }
+    chunks?.push(value);
+  }
+}
 
 /** `GET /__vura/action` — hand out a CSRF token and set its cookie. */
 export function issueActionToken(req: ActionRequestLike): ActionOutcome {

@@ -19,7 +19,8 @@
  *
  * Return a `Response` and it is the answer: nothing else runs. Return nothing
  * and the request carries on, with anything set on `ctx.headers` merged onto
- * whatever the route eventually produces.
+ * whatever the route eventually produces. Return ctx.rewrite() to change
+ * the destination; its own matcher and guards run before dispatch.
  *
  * A note for anyone hosting this runtime somewhere other than the Node server:
  * apply `ctx.headers` to the host's response object, not to the `Response` a
@@ -32,6 +33,14 @@
 
 import { parseCookieHeader } from '../cookie-header.js';
 import { queryFromUrl } from '../match.js';
+import { rewriteError, rewriteRequest, rewriteTarget, type MiddlewareRewrite } from './rewrite.js';
+export { isRewrittenRequest, type MiddlewareRewrite } from './rewrite.js';
+
+// Decide before the renderer runs: adding private response headers after a
+// cache hit or fill cannot keep personalized HTML out of shared storage.
+const privateKey = Symbol.for('vura.privatePages');
+const privatePages = (globalThis as typeof globalThis & { [privateKey]?: WeakSet<Request> })[privateKey] ??= new WeakSet<Request>();
+export const middlewareRequiresPrivateRender = (req: Request) => privatePages.has(req);
 
 // ─── Types ───
 
@@ -42,7 +51,7 @@ export interface MiddlewareCookies {
 }
 
 export interface MiddlewareContext {
-  /** The incoming request, untouched. */
+  /** The request for this pass, with the destination URL after a rewrite. */
   request: Request;
   /** Parsed URL of the request. */
   url: URL;
@@ -62,13 +71,14 @@ export interface MiddlewareContext {
   headers: Headers;
   /** Build a redirect response. `return ctx.redirect('/login')` to send it. */
   redirect(to: string, status?: number): Response;
+  /** Route internally, running the destination's middleware before dispatch. */
+  rewrite(to: string | URL): MiddlewareRewrite;
   /** Build a plain response. `return ctx.deny()` for a 403 with no body. */
   deny(status?: number, body?: string): Response;
 }
 
-export type MiddlewareHandler = (
-  ctx: MiddlewareContext,
-) => Response | void | Promise<Response | void>;
+type MiddlewareAction = Response | MiddlewareRewrite | void;
+export type MiddlewareHandler = (ctx: MiddlewareContext) => MiddlewareAction | Promise<MiddlewareAction>;
 
 export interface MiddlewareConfig {
   /**
@@ -92,6 +102,8 @@ export interface MiddlewareModule {
 /** Result of running middleware for one request. */
 export interface MiddlewareResult {
   matched?: boolean;
+  /** Final, guarded request. Hosts must route this instead of the original. */
+  rewrittenRequest?: Request;
   /** A response to send instead of routing the request. */
   response?: Response;
   /** Headers to merge onto whatever the route produces. */
@@ -189,6 +201,8 @@ export function parseCookies(header: string | null): MiddlewareCookies {
 
 // ─── Runner ───
 
+const MAX_REWRITES = 8;
+
 export interface MiddlewareRunner {
   /** Whether a usable middleware was found in the module. */
   readonly enabled: boolean;
@@ -224,38 +238,47 @@ export function createMiddlewareRunner(mod: MiddlewareModule | null | undefined)
   return {
     enabled: true,
     async run(request: Request, url?: URL): Promise<MiddlewareResult> {
-      const parsed = url ?? new URL(request.url);
-      const pathname = parsed.pathname;
-
-      if (INTERNAL_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return {};
-
-      const { matched, params } = matchAny(matchers, pathname);
-      if (!matched) return {};
-
+      // ctx.url is editable, but an edit alone must never change the host's
+      // dispatch URL (and bypass the guard for the edited pathname).
+      let parsed = new URL(url ?? request.url);
+      if (INTERNAL_PREFIXES.some((prefix) => parsed.pathname.startsWith(prefix))) return {};
+      let current = request;
+      let visited: Set<string> | undefined;
       const headers = new Headers();
-      const ctx: MiddlewareContext = {
-        request,
-        url: parsed,
-        pathname,
-        params,
-        query: queryFromUrl(parsed),
-        cookies: parseCookies(request.headers.get('cookie')),
-        headers,
-        redirect(to: string, status = 307) {
-          const res = new Response(null, { status, headers: { location: to } });
-          for (const [k, v] of headers) res.headers.set(k, v);
-          return res;
-        },
-        deny(status = 403, body = '') {
-          const res = new Response(body, { status });
-          for (const [k, v] of headers) res.headers.set(k, v);
-          return res;
-        },
-      };
-
-      const result = await handler(ctx);
-      if (result instanceof Response) return { matched: true, response: result };
-      return { matched: true, headers };
+      for (;;) {
+        const pathname = parsed.pathname;
+        const { matched, params } = matchAny(matchers, pathname);
+        if (!matched) return visited ? { matched: true, headers, rewrittenRequest: current } : {};
+        const result = await handler({
+          request: current,
+          url: parsed,
+          pathname,
+          params,
+          query: queryFromUrl(parsed),
+          cookies: parseCookies(current.headers.get('cookie')),
+          headers,
+          redirect(to: string, status = 307) {
+            const res = new Response(null, { status, headers });
+            res.headers.set('location', to);
+            return res;
+          },
+          rewrite: (to) => ({ rewrite: to }),
+          deny: (status = 403, body = '') => new Response(body, { status, headers }),
+        });
+        if (result instanceof Response) return { matched: true, response: result };
+        if (!result) {
+          if (headers.has('set-cookie') || headers.has('vary') ||
+              /\b(private|no-store|no-cache)\b/i.test(headers.get('cache-control') ?? '')) privatePages.add(current);
+          return { matched: true, headers, ...(visited && { rewrittenRequest: current }) };
+        }
+        const target = rewriteTarget(current, result.rewrite);
+        if (!target) return { matched: true, response: rewriteError(400) };
+        visited ??= new Set([request.url]);
+        if (visited.has(target.href) || visited.size > MAX_REWRITES) return { matched: true, response: rewriteError(508) };
+        visited.add(target.href);
+        current = rewriteRequest(current, target);
+        parsed = target;
+      }
     },
   };
 }
@@ -288,10 +311,15 @@ export async function respondWithMiddleware(
   runner: MiddlewareRunner,
   request: Request,
   next: (request: Request) => Response | Promise<Response>,
+  canRewrite?: (pathname: string) => boolean,
 ): Promise<Response> {
   if (!runner.enabled) return next(request);
   const outcome = await runner.run(request);
-  const response = outcome.response ?? await next(request);
+  const target = outcome.rewrittenRequest;
+  // Per-route API functions cannot redispatch. Only a host that proves it
+  // owns the destination may proceed, never by falling back to the source.
+  if (target && !canRewrite?.(new URL(target.url).pathname)) return rewriteError(501);
+  const response = outcome.response ?? await next(target ?? request);
   const extra = outcome.response ? undefined : outcome.headers;
   if (outcome.matched !== true && !extra) return response;
   // Copied rather than edited: a Response.redirect() or fetch() answer has
@@ -318,6 +346,8 @@ export async function middlewareDecision(runner: MiddlewareRunner, request: Requ
   let outcome: MiddlewareResult;
   try {
     outcome = runner.enabled ? await runner.run(request) : {};
+    // The static decision protocol only knows "respond" and "next".
+    if (outcome.rewrittenRequest) outcome = { response: rewriteError(501) };
   } catch (error) {
     outcome = { response: internalErrorResponse(error) };
   }

@@ -20,7 +20,7 @@ When no hot routes are present, the same Dockerfile pattern still works; you jus
 ### 1. Scaffold and build
 
 ```sh
-npm create vura@latest my-app
+npm create vura@latest my-app -- --hot --tasks --no-install
 cd my-app
 npm install
 npm run build

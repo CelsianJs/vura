@@ -115,8 +115,9 @@ Middleware that only generates code where a request can run it keeps running
 in Workers, with a warning. A dependency often holds such code without ever
 calling it, and turning the middleware off would leave its routes unguarded.
 
-A page with `revalidate` renders on every request in `vura_pages`, which has
-no ISR cache. The warning names it. Mark it dedicated to keep the ISR cache.
+An eligible server page with positive `revalidate` requests the [managed page
+cache](/ladder/2-cache#managed-page-cache). Without that platform binding,
+`vura_pages` renders per request. A dedicated Node server has its own ISR cache.
 
 A Node-only deployment can skip all of this with
 `build: { workerFunctions: false }` in `vura.config`. API functions are then
@@ -293,7 +294,7 @@ Three are written, and the difference between them matters for containers.
 
 | File | Contents |
 |---|---|
-| `dist/package.json` | `{ "type": "module" }` **plus the runtime dependencies** the server bundles kept external, with the version pinned to what the project has installed |
+| `dist/package.json` | `{ "type": "module" }` plus the installed What Framework version. WebSocket builds also include the CLI's pinned `ws` 8.23.1, which can differ from the version installed for development. |
 | `dist/server/package.json` | `{ "type": "module" }` only |
 | `dist/functions/package.json` | `{ "type": "module" }` only |
 

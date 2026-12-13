@@ -5,6 +5,7 @@
 import type { VuraRequest, VuraReply } from './handler.js';
 import type { Logger } from './logger.js';
 import { isHttpError } from './errors.js';
+import { beginAfter, finishAfter } from './after.js';
 
 // ─── Types ───
 
@@ -272,6 +273,7 @@ export async function executeWithHooks(
   let hadError = false;
   let handlerResult: unknown;
 
+  beginAfter(req);
   try {
     // 1. onRequest hooks
     await registry.runOnRequest(req, reply, routeHooks?.onRequest);
@@ -303,12 +305,16 @@ export async function executeWithHooks(
   } finally {
     // 4. onResponse hooks (always run)
     const durationMs = Math.round((performance.now() - startTime) * 100) / 100;
-    await registry.runOnResponse(
-      req,
-      reply,
-      { statusCode, durationMs, hadError },
-      routeHooks?.onResponse,
-    );
+    try {
+      await registry.runOnResponse(
+        req,
+        reply,
+        { statusCode, durationMs, hadError },
+        routeHooks?.onResponse,
+      );
+    } finally {
+      await finishAfter(req);
+    }
   }
 
   return { statusCode, hadError, result: handlerResult };
@@ -334,7 +340,11 @@ function mergeHooks(globalHooks, routeHooks) {
 }
 
 async function runHooks(hooks, ...args) {
-  for (const hook of hooks) await hook(...args);
+  for (const hook of hooks) {
+    const response = await hook(...args);
+    if (response instanceof Response) return response;
+    if (args[1].sent) break;
+  }
 }
 
 async function runOnError(error, req, reply, hooks) {
@@ -386,6 +396,7 @@ export const HEADER_ACCESSORS_SOURCE: string = `function withHeaderAccessors(hea
 export const RUN_API_REQUEST_SOURCE: string = `async function runApiRequest(req, handlerFn, lifecycleHooks, routeSchema, rejection) {
   let statusCode = 200;
   let body = null;
+  let sent = false;
   const responseHeaders = { 'content-type': 'application/json' };
   let explicitContentType = false;
   // reply.headers is the header record itself, and the entry builds its
@@ -399,28 +410,36 @@ export const RUN_API_REQUEST_SOURCE: string = `async function runApiRequest(req,
       responseHeaders[name] = value;
       return reply;
     },
-    json(data) { body = JSON.stringify(data); return null; },
-    send(data) { body = data; return null; },
-    redirect(url, status) { statusCode = status || 302; responseHeaders.location = url; body = 'Redirecting to ' + url; return null; },
+    get sent() { return sent; },
+    json(data) { body = JSON.stringify(data); sent = true; return null; },
+    send(data) { body = data; sent = true; return null; },
+    redirect(url, status) { statusCode = status || 302; responseHeaders.location = url; body = 'Redirecting to ' + url; sent = true; return null; },
   };
   const startedAt = performance.now();
   let result;
   let hadError = false;
+  const afterKey = Symbol.for('vura.after');
+  if (Object.hasOwn(req, afterKey)) throw new Error('[vura] Request lifecycle already active');
+  Object.defineProperty(req, afterKey, { value: null, writable: true, configurable: true });
   try {
     if (rejection) {
       statusCode = rejection.statusCode;
       body = rejection.body;
     } else {
-      await runHooks(lifecycleHooks.onRequest, req, reply);
+      result = await runHooks(lifecycleHooks.onRequest, req, reply);
+      if (result instanceof Response) statusCode = result.status;
     }
-    if (routeSchema && body === null) {
+    if (routeSchema && !result && !sent && body === null) {
       const validationError = validateRequest(req, routeSchema);
       if (validationError) {
         statusCode = validationError.statusCode;
         body = JSON.stringify(validationError.body);
       }
     }
-    if (body === null) result = await handlerFn(req, reply);
+    if (!result && !sent && body === null) result = await handlerFn(req, reply);
+    if (sent && body == null && !(result instanceof Response)) {
+      result = new Response(null, { status: statusCode });
+    }
   } catch (error) {
     hadError = true;
     statusCode = error && error[Symbol.for('vura.http-error')] === true && error.statusCode ? error.statusCode : 500;
@@ -430,7 +449,13 @@ export const RUN_API_REQUEST_SOURCE: string = `async function runApiRequest(req,
     }
   } finally {
     const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-    await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
+    try {
+      await runOnResponse(lifecycleHooks.onResponse, req, reply, { statusCode, durationMs, hadError });
+    } finally {
+      const queue = req[afterKey];
+      delete req[afterKey];
+      if (queue) await queue.finish();
+    }
   }
   if (result instanceof Response && result.status !== 101 && !('webSocket' in result && result.webSocket)) {
     const merged = new Headers(result.headers);

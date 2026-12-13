@@ -11,7 +11,7 @@
 
 import { describe, expect, it, afterAll } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { realpathSync } from 'node:fs';
@@ -31,7 +31,7 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
 
-function scaffold(arg: string, cwd: string) {
+function scaffold(arg: string, cwd: string, agent = 'npm/10.9.9') {
   execFileSync(
     process.execPath,
     [join(repoRoot, 'node_modules/typescript/bin/tsc'), '-p', join(repoRoot, 'packages/create-vura')],
@@ -39,11 +39,23 @@ function scaffold(arg: string, cwd: string) {
   );
   return spawnSync(process.execPath, [createVuraBin, arg, '--no-install'], {
     cwd,
+    env: { ...process.env, npm_config_user_agent: agent },
     encoding: 'utf8',
   });
 }
 
 describe('create-vura target path', () => {
+  it('declines esbuild installation scripts on standalone pnpm 12 without shadowing a workspace', () => {
+    const root = tempRoot('pnpm12');
+    const file = 'pnpm-workspace.yaml';
+    expect(scaffold('standalone', root, 'pnpm/12.29.0').status).toBe(0);
+    expect(readFileSync(join(root, 'standalone', file), 'utf8')).toBe('allowBuilds:\n  esbuild: false\n');
+    writeFileSync(join(root, file), 'packages: ["apps/*"]\n');
+    expect(scaffold('apps/nested', root, 'pnpm/12.29.0').status).toBe(0);
+    expect(existsSync(join(root, 'apps/nested', file))).toBe(false);
+    expect(readFileSync(join(root, file), 'utf8')).toBe('packages: ["apps/*"]\n');
+  });
+
   it('writes to an absolute path instead of a mangled name in the cwd', () => {
     const cwd = tempRoot('abs-cwd');
     const target = join(tempRoot('abs-target'), 'my-app');

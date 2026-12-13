@@ -33,6 +33,7 @@ import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, type Vur
 import type { VuraCacheConfig } from './runtime/cache.js';
 import { vuraCoreRuntimeShimContents } from './runtime-shim.js';
 import { readNodeManifest } from './node-manifest.js';
+import { renderedPageRoutes } from './static-paths.js';
 import { HOOK_HELPERS_SOURCE, RUN_API_REQUEST_SOURCE } from './hooks.js';
 import { VALIDATE_REQUEST_SOURCE } from './validation.js';
 import { QUERY_FROM_URL_SOURCE, ROUTE_PARAMS_SOURCE } from './match.js';
@@ -40,6 +41,8 @@ import { PARSE_BODY_SOURCE } from './body-parser.js';
 import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 import { hashKey, type BuildCache } from './build-cache.js';
+import { prepareImages } from './image-build.js';
+import type { ImageManifest } from './image.js';
 import { emitPlatformFunctions } from './function-build.js';
 import { NODE_REQUIRE_BANNER, UNAVAILABLE, WORKER_CONDITIONS, WORKER_MAIN_FIELDS, nodeBuiltinsPlugin, workerNodeBuiltinsPlugin } from './node-builtins.js';
 import type { FunctionArtifact } from '@celsian/vura-contract';
@@ -53,7 +56,7 @@ function coreModuleFile(moduleName: string): string {
   return join(CORE_PACKAGE_DIR, `${moduleName}.js`);
 }
 
-function vuraCoreSelfResolvePlugin() {
+function vuraCoreSelfResolvePlugin(managedCache = false) {
   return {
     name: 'vura-core-self-resolve',
     setup(build: PluginBuild) {
@@ -62,8 +65,8 @@ function vuraCoreSelfResolvePlugin() {
       }));
       // The browser-safe subpath resolves to the real module: it has no Node
       // built-ins, so a server bundle can take it as-is.
-      build.onResolve({ filter: /^@celsian\/vura-core\/client$/ }, () => ({
-        path: coreModuleFile('client'),
+      build.onResolve({ filter: /^@celsian\/vura-core\/(client|image)$/ }, ({ path }) => ({
+        path: coreModuleFile(path.endsWith('/image') ? 'image' : 'client'),
       }));
       build.onResolve({ filter: /^@celsian\/vura-core$/ }, () => ({
         path: '@celsian/vura-core',
@@ -72,7 +75,7 @@ function vuraCoreSelfResolvePlugin() {
       build.onLoad({ filter: /.*/, namespace: 'vura-core-runtime-shim' }, () => ({
         loader: 'js',
         resolveDir: CORE_PACKAGE_DIR,
-        contents: vuraCoreRuntimeShimContents({ packageDir: CORE_PACKAGE_DIR }),
+        contents: vuraCoreRuntimeShimContents({ packageDir: CORE_PACKAGE_DIR, managedCache }),
       }));
     },
   };
@@ -234,24 +237,8 @@ export function generateServerEntry(manifest: RouteManifest, projectRoot: string
   }
   lines.push('  ],');
 
-  // pages
-  // Hybrid pages ARE served in production (self-host audit A12): the build
-  // prerenders them into dist/static and emits a hydration bundle, and the
-  // entry's static layer serves both. The remaining true limitation: the
-  // runtime pages handler registers only mode === 'server' pages
-  // (buildWhatRoutes filters them), so a hybrid page with dynamic params has
-  // no per-request SSR — only its literal prerendered pattern path exists on
-  // disk, and param-bearing requests fall through to the pagesHandler, which
-  // has no route for them. Warn for exactly that case.
-  const dynamicHybridPages = serverPages.filter(
-    p => p.mode === 'hybrid' && /[:*]/.test(p.urlPattern),
-  );
-  if (dynamicHybridPages.length > 0) {
-    console.warn(
-      `[vura] hybrid pages with dynamic params are not SSR'd at runtime — only the literal prerendered path is served (use mode: 'server' for per-request rendering): ${dynamicHybridPages.map(p => p.filePath).join(', ')}`,
-    );
-  }
-
+  // Hybrid pages are served as files. Only the prerender stage knows
+  // whether the module actually exported getStaticPaths and can warn.
   lines.push('  pages: [');
   for (const page of serverPages) {
     const varName = pageVarNames.get(page.filePath)!;
@@ -414,7 +401,7 @@ const routeHooks = normalizeHooks(${varName}.hooks || ${varName});
 const lifecycleHooks = mergeHooks(globalHooks, routeHooks);
 const routeSchema = ${varName}.schema;
 
-async function handle(request) {
+async function handle(request, ctx) {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
     const handlerFn = handlers[method];
@@ -427,6 +414,7 @@ async function handle(request) {
     const body = await parseBody(request);
     const req = request;
     Object.defineProperties(req, {
+      __cf_ctx: { value: ctx, configurable: true },
       params: { value: params || {}, writable: true, configurable: true, enumerable: true },
       query: { value: queryFromUrl(url), writable: true, configurable: true, enumerable: true },
       parsedBody: { value: body, writable: true, configurable: true, enumerable: true },
@@ -442,8 +430,8 @@ async function handle(request) {
 
 // Worker-compatible fetch handler (Cloudflare Workers, Deno Deploy, etc.)
 export default {
-  async fetch(request) {
-    return withSecurityHeaders(await ${middleware ? 'withMiddleware(request, handle)' : 'handle(request)'});
+  async fetch(request, env, ctx) {
+    return withSecurityHeaders(await ${middleware ? 'withMiddleware(request, req => handle(req, ctx))' : 'handle(request, ctx)'});
   },
 };
 `;
@@ -618,11 +606,21 @@ export async function build(
   config: VuraConfig,
   projectRoot: string,
   outDir = join(projectRoot, 'dist'),
-  options: { publicVariantsDir?: string; beforeAdapter?: Promise<unknown>; cache?: BuildCache } = {},
+  options: {
+    publicVariantsDir?: string;
+    /** Already prepared by the CLI before bundling browser and prerender entries. */
+    images?: ImageManifest;
+    beforeAdapter?: Promise<unknown>;
+    cache?: BuildCache;
+    /** Resolves once the CLI has rendered the URLs and copied public assets. */
+    prerendered?: Promise<Pick<PageRoute, 'filePath' | 'urlPattern'>[]>;
+  } = {},
 ): Promise<BuildResult> {
   // Refuse invalid/unsupported artifacts before mkdir, writes, source bundling,
   // pruning, or adapter dispatch. Validation preserves the full input object.
   manifest = readNodeManifest(manifest);
+  const images = options.images ?? (config.images === undefined ? undefined : await prepareImages(projectRoot, outDir, config.images));
+  const imageJSON = JSON.stringify(images);
   const cache = options.cache?.enabled ? options.cache : undefined;
   const serverDir = join(outDir, 'server');
   const functionsDir = join(outDir, 'functions');
@@ -651,13 +649,13 @@ export async function build(
   ];
   const serverModRels = [...new Set(serverModuleJobs.map(j => relative(serverDir, j.outfile).split(sep).join('/')))];
   const serverModKey = cache
-    ? hashKey([cache.envKey, 'server-modules', ...serverModuleJobs.map(j => `${j.filePath}->${relative(serverDir, j.outfile)}`)])
+    ? hashKey([cache.envKey, 'server-modules', imageJSON, ...serverModuleJobs.map(j => `${j.filePath}->${relative(serverDir, j.outfile)}`)])
     : '';
   const serverModHit = cache && serverModuleJobs.length > 0
     ? await cache.tryRestoreStage('server-modules', serverModKey, serverDir, outDir)
     : null;
   if (!serverModHit) {
-    const inputs = await bundleRouteModules(serverModuleJobs, projectRoot, 'node', true, Boolean(cache));
+    const inputs = await bundleRouteModules(serverModuleJobs, projectRoot, 'node', true, Boolean(cache), undefined, imageJSON);
     if (cache && serverModuleJobs.length > 0) {
       void cache.saveStage('server-modules', serverModKey, inputs, serverDir, outDir, serverModRels);
     }
@@ -833,10 +831,18 @@ export async function build(
     apiFunctions.splice(0, apiFunctions.length, ...apiFunctions.filter(fn => !offWorkers.skipped.has(fn.name)));
   }
 
+  // The Node bundle is shared by all paths, but Worker rewrite ownership
+  // must see exactly the concrete routes that will ship in the manifest.
+  if (options.prerendered) {
+    const pages = renderedPageRoutes(manifest.pages, await options.prerendered, outDir);
+    if (pages !== manifest.pages) manifest = readNodeManifest({ ...manifest, pages });
+  }
+
   // 3b. Pages, actions and middleware as Worker functions, beside the API
   // ones, and each API function's middleware.js.
   const platform = workerFunctions
     ? await emitPlatformFunctions({
+        imageJSON,
         manifest, projectRoot, outDir, corePackageDir: CORE_PACKAGE_DIR, globalHooksFile, security: config.security,
         bodyLimit: checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit'), apiFunctions, cache,
       })
@@ -848,6 +854,13 @@ export async function build(
     const { functions: _previousTable, ...scanned } = manifest;
     manifest = readNodeManifest(platform.functions !== undefined ? { ...scanned, functions: platform.functions } : scanned);
   }
+
+  // Only new managed builds request page-cache access. Older Workers and
+  // builds with exclusively dedicated, streamed or uncached pages keep none.
+  const nativePageCache = platform.functions?.some(fn => fn.kind === 'pages' &&
+    fn.routes.some(route => manifest.pages.some(page => page.urlPattern === route.pattern &&
+      typeof page.config.revalidate === 'number' && page.config.revalidate > 0 && !page.config.streaming)));
+  if (nativePageCache) manifest = readNodeManifest({ ...manifest, nativePageCache: 1 });
 
   // 4. Write manifest
   await writeFile(
@@ -1085,6 +1098,7 @@ async function bundleRouteModules(
   collectInputs = false,
   /** Worker bundles: filled with each output that holds a built-in workerd lacks. */
   unavailable?: Map<string, UnavailableBuiltin[]>,
+  imageJSON?: string,
 ): Promise<string[]> {
   const entries = jobs.map(job => {
     const absPath = join(projectRoot, job.filePath);
@@ -1104,7 +1118,8 @@ async function bundleRouteModules(
     jsxImportSource: '@celsian/vura-core',
     absWorkingDir: projectRoot,
     nodePaths: [join(projectRoot, 'node_modules'), join(process.cwd(), 'node_modules')],
-    plugins: [vuraCoreSelfResolvePlugin(), worker ? worker.plugin : nodeBuiltinsPlugin()],
+    plugins: [vuraCoreSelfResolvePlugin(Boolean(worker)), worker ? worker.plugin : nodeBuiltinsPlugin()],
+    define: imageJSON ? { __VURA_IMAGES__: imageJSON } : undefined,
     external: externalList,
     // A Worker has `process` under nodejs_compat, and a `process` shim here
     // collided with a dependency's `import process from 'node:process'`.
@@ -1141,7 +1156,7 @@ async function bundleTaskEntries(
 
 /** API modules, plus the optional global hooks file, under dist/server/api. */
 function serverApiModuleJobs(manifest: RouteManifest, projectRoot: string, serverDir: string): RouteModuleJob[] {
-  if (manifest.api.length === 0) return [];
+  // Global hooks also guard the action endpoint in apps with no API routes.
   const apiOutDir = join(serverDir, 'api');
   const modulePaths = new Set(manifest.api.map(route => route.filePath));
   const globalHooksFile = findGlobalHooksFile(projectRoot);

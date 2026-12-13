@@ -13,6 +13,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { generateClientPageEntry, vuraActionsStubPlugin, vuraBrowserResolvePlugin } from '@celsian/vura-core';
 import type { PageRoute } from '@celsian/vura-core';
 import { NODE_REQUIRE_BANNER } from '@celsian/vura-core/build';
+import { staticPathBuiltins } from '@celsian/vura-core/build';
 import type { BuildContext, BuildResult } from 'esbuild';
 import { clientEntriesPlugin, clientEntryPoint, clientEntryText, layoutSpecifiers } from './client-entries.js';
 import { DEV_CACHE_SUBPATH, SERVER_EXTERNALS, devJsxImportSource } from './shared.js';
@@ -146,6 +147,8 @@ export function createDevBundler(projectRoot: string) {
       // production build would catch it.
       plugins: [
         clientEntriesPlugin(entries),
+        staticPathBuiltins(new Set(pages.filter(p => p.mode === 'hybrid' && /\/[:*]/.test(p.urlPattern))
+          .map(p => resolve(projectRoot, p.filePath)))),
         vuraBrowserResolvePlugin(),
         vuraActionsStubPlugin({ projectRoot }),
       ],

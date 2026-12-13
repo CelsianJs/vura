@@ -16,7 +16,9 @@ npm run dev
 # → Server listening on http://127.0.0.1:3000
 ```
 
-pnpm and yarn work the same way:
+For a standalone project on pnpm 11 or later, the starter declines esbuild's
+install script and uses its platform binary. Inside a pnpm workspace the
+parent workspace controls build permissions. Keep optional dependencies enabled.
 
 ```sh
 pnpm create vura@latest my-app
@@ -99,6 +101,8 @@ Two route kinds are left out of the default because they run on machines of thei
 ```sh
 npm create vura@latest my-app -- --hot --tasks
 ```
+
+Keep the first `--`: it tells npm to pass the remaining flags to the starter.
 
 Any route becomes hot by declaring `export const route = { compute: { class: 'dedicated' } };`. [Rung 4](/ladder/4-hot/) covers when that is worth it.
 

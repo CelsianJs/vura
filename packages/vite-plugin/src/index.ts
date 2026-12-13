@@ -20,7 +20,6 @@
 import {
   buildManifest,
   routingOptions,
-  matchPageRoute as coreMatchPageRoute,
   matchApiPath,
   queryFromUrl,
   compileRoutes,
@@ -74,6 +73,7 @@ import type {
 
 // CelsianApp type derived from createApiApp return — avoids needing @celsian/core as a direct dep
 type CelsianApp = ReturnType<typeof createApiApp>;
+import { matchDevPage, staticPathBuiltins } from '@celsian/vura-core/build';
 import type { Plugin, ViteDevServer } from 'vite';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -152,10 +152,13 @@ async function buildApiApp(
   };
 
   const actionModules: Record<string, Record<string, unknown>> = {};
+  const formActions: Record<string, Record<string, unknown>> = {};
   const actionIds = new Set<string>();
   for (const action of manifest.actions ?? []) {
     const mod = await server.ssrLoadModule(`/${action.filePath}`);
     actionModules[`${actionNamespace}/${action.moduleId}`] = mod;
+    // Native forms use a per-app map, so their public ids need no namespace.
+    formActions[action.moduleId] = mod;
     for (const [name, value] of Object.entries(mod)) {
       if (typeof value === 'function') actionIds.add(`${action.moduleId}#${name}`);
     }
@@ -171,7 +174,7 @@ async function buildApiApp(
     if (!id) return;
     req.headers.set('x-vura-action', actionIds.has(id) ? `${actionNamespace}/${id}` : `${actionNamespace}/unregistered`);
   });
-  const app = createApiApp({ routes, globalHooks: mergedHooks, enableActions, bodyLimit });
+  const app = createApiApp({ routes, globalHooks: mergedHooks, enableActions, formActions, bodyLimit });
   const registered = new Set(app.getRoutes().map(route => route.url));
   const compiledRoutes = compileRoutes(routes.filter(route => registered.has(route.urlPattern)));
   return { app, actionModules, compiledRoutes };
@@ -321,7 +324,12 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
           outfile: 'page.js',
           jsx: 'automatic',
           jsxImportSource,
-          plugins: [vuraBrowserResolvePlugin(), vuraActionsStubPlugin({ projectRoot })],
+          metafile: true,
+          plugins: [
+            ...(page.mode === 'hybrid' && /\/[:*]/.test(page.urlPattern) ? [staticPathBuiltins(new Set([absPath]))] : []),
+            vuraBrowserResolvePlugin(),
+            vuraActionsStubPlugin({ projectRoot }),
+          ],
           nodePaths: [join(projectRoot, 'node_modules')],
         });
 
@@ -417,11 +425,11 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       // bypassing the browser bundle's action stubs. This HTTP-only boundary
       // blocks normal, ?raw, encoded and /@fs URLs; ssrLoadModule still loads
       // the real modules internally. Real paths cover symlinked sources too.
-      server.middlewares.use(async (req, res, next) => {
+      async function checkSource(req: IncomingMessage, res: ServerResponse, next: () => void | Promise<void>, destination?: URL): Promise<void> {
         // Requests arriving during an edit observe one fully committed source
         // generation, including action deletions and shared dependency edits.
         if (rebuild) await rebuild;
-        const parsed = parseReqUrl(req, res);
+        const parsed = destination ?? parseReqUrl(req, res);
         if (!parsed) return;
         const requestPath = parsed.pathname;
         let pathname = requestPath;
@@ -467,12 +475,14 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
           const publicRead = (req.method === 'GET' || req.method === 'HEAD') && publicPath && isFile(publicPath);
           if ((matched || publicRead) && !pathname.startsWith('/@fs/') && isInside(apiRoot, source) &&
               [source, ...privateCandidates].every(path => !privateFiles.includes(path) && isDirectoryOrMissing(path))) {
+            if (destination) return next();
             return runProjectMiddleware(req, res, () => servePublicOrApi(matched, req, res, parsed));
           }
           return denySource(res);
         }
-        next();
-      });
+        return next();
+      }
+      server.middlewares.use((req, res, next) => checkSource(req, res, next));
 
       // ─── WebSocket upgrades for hot routes ───
       // Vite's own HMR websocket shares this HTTP server: its listener only
@@ -535,7 +545,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         req: IncomingMessage,
         res: ServerResponse,
         next: () => void | Promise<void>,
-      ) {
+      ): Promise<void> {
         try {
           if (!manifest.middleware) return next();
           const mod = await server.ssrLoadModule(`/${manifest.middleware}`);
@@ -548,12 +558,23 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
           }
           const outcome = await runner.run(new Request(url, { method: req.method ?? 'GET', headers }), url);
           if (outcome.response) {
-            await writeWebResponse(res, outcome.response);
+            const response = new Response(outcome.response.body, outcome.response);
+            response.headers.set('cache-control', 'private, no-store');
+            await writeWebResponse(res, response);
             return;
           }
           // Apply to the Node response, not a Celsian fast-response snapshot.
           for (const [name, value] of outcome.headers ?? []) {
             if (!res.hasHeader(name) || isSecurityHeader(securityHeaders, name)) res.setHeader(name, value);
+          }
+          if (outcome.rewrittenRequest) {
+            const target = new URL(outcome.rewrittenRequest.url);
+            res.setHeader('cache-control', 'private, no-store');
+            // Recheck server-only files and symlinks. Never pass a rewrite
+            // to Vite's source, transform or HTML fallback middlewares.
+            if (withoutBase(target.pathname) !== target.pathname) return denySource(res);
+            return await checkSource(req, res, () =>
+              servePublicOrApi(apiForPath(target.pathname), req, res, target, true), target);
           }
           return next();
         } catch (err) {
@@ -677,15 +698,25 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         res.end('Server-only source');
       }
 
-      async function servePublicOrApi(app: CelsianApp | null, req: IncomingMessage, res: ServerResponse, url: URL) {
+      async function servePublicOrApi(app: CelsianApp | null, req: IncomingMessage, res: ServerResponse, url: URL, rewritten = false) {
         try {
           if (server.config.publicDir && await serveStaticIfFound(
             [server.config.publicDir], withoutBase(url.pathname), req.method ?? 'GET', res, 0, !!manifest.middleware,
-            undefined, { requestHeaders: req.headers, publicPrecompression: false },
+            undefined, { requestHeaders: rewritten ? {} : req.headers, publicPrecompression: false },
           )) return;
+          if (!app && rewritten) {
+            return servePage(req, res, () => {
+              res.statusCode = 404;
+              res.end('Not Found');
+            }, url);
+          }
           if (!app) return denySource(res);
           const webReq = nodeToWebRequest(req, url);
-          const webRes = await app.handle(webReq);
+          let webRes = await app.handle(webReq);
+          if (rewritten) {
+            webRes = new Response(webRes.body, webRes);
+            webRes.headers.set('cache-control', 'private, no-store');
+          }
           // Once a route matches, its response is final, including 404 and 405.
           await writeWebResponse(res, webRes);
         } catch (err) {
@@ -745,8 +776,8 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       //     client page would run hooks like useSignal outside a component and 500)
       //   - static/server/hybrid — SSR the component fresh per request; hybrid
       //     also loads its browser bundle so hydrate() runs against the SSR'd DOM.
-      server.middlewares.use(async (req, res, next) => {
-        const url = parseReqUrl(req, res);
+      async function servePage(req: IncomingMessage, res: ServerResponse, next: () => void, destination?: URL) {
+        const url = destination ?? parseReqUrl(req, res);
         if (!url) return;
         const method = (req.method ?? 'GET').toUpperCase();
 
@@ -763,10 +794,9 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         }
         // Authored pages may contain dots, including catch-all parameters.
         // Unmatched files fall through to Vite's public/static serving.
-        const matched = coreMatchPageRoute(manifest.pages, url.pathname);
-        if (!matched) return next();
-
         try {
+          const matched = await matchDevPage(manifest.pages, url.pathname, file => server.ssrLoadModule('/' + file));
+          if (!matched) return next();
           const pageMode = matched.page.mode;
           const modulePath = `/${matched.page.filePath}`;
           const mod = await server.ssrLoadModule(modulePath);
@@ -851,7 +881,8 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
             res.end(method === 'HEAD' ? undefined : formatDevErrorHtml(error));
           }
         }
-      });
+      }
+      server.middlewares.use((req, res, next) => servePage(req, res, next));
     },
   };
 }

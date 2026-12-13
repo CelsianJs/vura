@@ -11,8 +11,10 @@
  */
 
 import { createApp, HttpError as CelsianHttpError, ValidationError as CelsianValidationError, type CelsianApp, type CelsianRequest, type CelsianReply } from '@celsian/core';
-import { dispatchAction, issueActionToken, type ActionRequestLike } from './actions.js';
+import { DEFAULT_MAX_BODY, dispatchAction, issueActionToken, readActionBytes, type ActionRequestLike } from './actions.js';
+import { collectFormActions, handleActionForm, isActionForm } from './action-form.js';
 import { applyThenCompat } from '../compat.js';
+import { beginAfter, ensureAfter, finishAfter } from '../after.js';
 import { getErrorMode, isHttpError } from '../errors.js';
 import type { ApiRoute } from '../manifest.js';
 import { checkBodyLimit } from '../config.js';
@@ -50,6 +52,8 @@ export interface ApiAppOptions {
    * endpoint at all, so a probe for it gets a 404 rather than a 403.
    */
   enableActions?: boolean;
+  /** Only form definitions belonging to this app can handle native form posts. */
+  formActions?: Record<string, Record<string, unknown>>;
   /**
    * Celsian's `bodyLimit`: the largest request body in bytes, answered with a
    * 413 when exceeded. Unset keeps Celsian's default (1 MiB); `0` disables it.
@@ -127,11 +131,10 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
 
   // Stamp request start time FIRST, before user onRequest hooks, so durationMs
   // in the onResponse shim is as accurate as possible.
-  if (onResponseHooks.length > 0) {
-    app.addHook('onRequest', (req: CelsianRequest) => {
-      req.__vuraStart = Date.now();
-    });
-  }
+  app.addHook('onRequest', (req: CelsianRequest) => {
+    req.__vuraStart = Date.now();
+    beginAfter(req);
+  });
 
   /**
    * Run the project's onResponse hooks once for this request.
@@ -153,10 +156,10 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
     statusCode: number,
     hadError: boolean,
   ): Promise<void> {
-    if (onResponseHooks.length === 0) return;
     const stamped = req as unknown as Record<string, unknown>;
     if (stamped[RESPONSE_HOOKS_RAN]) return;
     stamped[RESPONSE_HOOKS_RAN] = true;
+    ensureAfter(req);
 
     const start = stamped.__vuraStart as number | undefined;
     const info = {
@@ -173,6 +176,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
         console.error('[vura] onResponse hook error', err);
       }
     }
+    await finishAfter(req);
   }
 
   for (const fn of opts.globalHooks?.onRequest ?? []) {
@@ -187,6 +191,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
     // onError signature: (error, request, reply) — cast matches OnErrorHandler
     const userFn = fn as (err: Error, req: CelsianRequest, reply: CelsianReply) => unknown;
     app.addHook('onError', (async (err: Error, req: CelsianRequest, reply: CelsianReply) => {
+      ensureAfter(req);
       const result = await userFn(err, req, reply);
       if (result instanceof Response) await runResponseHooks(req, reply, result.status, true);
       return result;
@@ -253,10 +258,8 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
   // lifecycle; the third argument is synthesized because Celsian's hooks take
   // only (req, reply). reply.statusCode is the value set by the last
   // reply.status() call before the response was built.
-  if (onResponseHooks.length > 0) {
-    app.addHook('onResponse', (req: CelsianRequest, reply: CelsianReply) =>
-      runResponseHooks(req, reply, reply.statusCode ?? 0, false));
-  }
+  app.addHook('onResponse', (req: CelsianRequest, reply: CelsianReply) =>
+    runResponseHooks(req, reply, reply.statusCode ?? 0, false));
 
   // ─── Route registration ───
   for (const route of opts.routes) {
@@ -305,6 +308,7 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
 
   // ─── Server actions ───
   if (opts.enableActions) {
+    const forms = collectFormActions(opts.formActions);
     // GET hands out a CSRF token and sets the matching HttpOnly cookie. A
     // cross-origin page cannot read the body (no CORS headers are sent), so the
     // token stays same-origin even though the endpoint is unauthenticated.
@@ -317,12 +321,24 @@ export function createApiApp(opts: ApiAppOptions): CelsianApp {
         .json(outcome.body);
     });
 
-    app.post('/__vura/action', async (req: CelsianRequest, reply: CelsianReply) => {
-      const outcome = await dispatchAction(toActionRequest(req));
-      return reply
-        .header('cache-control', 'no-store')
-        .status(outcome.status)
-        .json(outcome.body);
+    // Only probe the stream when Celsian's own pre-parse cap is insufficient.
+    const needsFormLimit = forms.size > 0 && bodyLimit !== undefined && (bodyLimit === 0 || bodyLimit > DEFAULT_MAX_BODY);
+    app.route({
+      method: 'POST',
+      url: '/__vura/action',
+      onRequest: needsFormLimit ? async (req: CelsianRequest, reply: CelsianReply) => {
+        if (isActionForm(req) && await readActionBytes(req.clone(), DEFAULT_MAX_BODY) > DEFAULT_MAX_BODY) {
+          return reply.header('cache-control', 'no-store').status(413).send('Form too large');
+        }
+      } : undefined,
+      async handler(req: CelsianRequest, reply: CelsianReply) {
+        if (forms.size && isActionForm(req)) return handleActionForm(req, reply, forms);
+        const outcome = await dispatchAction(toActionRequest(req));
+        return reply
+          .header('cache-control', 'no-store')
+          .status(outcome.status)
+          .json(outcome.body);
+      },
     });
   }
 

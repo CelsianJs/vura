@@ -19,6 +19,16 @@ beforeAll(async () => {
   initialRegistryIds = actionRegistry.ids();
   root = await mkdtemp(join(fixtures, '.runtime-live-'));
   await cp(join(fixtures, 'runtime-app'), root, { recursive: true });
+  await writeFile(join(root, 'src/actions/forms.ts'), `
+    import { defineFormAction } from '@celsian/vura-core';
+    export const save = defineFormAction({ redirectTo: '/saved' }, () => {});
+  `);
+  await writeFile(join(root, 'src/pages/action-form.tsx'), `
+    import { actionFormToken, useLoaderData } from '@celsian/vura-core';
+    export const page = { mode: 'server' };
+    export function loader({ request }) { return actionFormToken(request); }
+    export default function Page() { return <input name="_csrf" type="hidden" value={useLoaderData()} />; }
+  `);
   await mkdir(join(root, 'public'));
   await mkdir(join(root, 'public/docs'));
   await mkdir(join(root, 'public/reports'));
@@ -158,6 +168,20 @@ describe('real Vite dev runtime parity', () => {
       }
     }
   });
+  it('prefers enumerated paths over a matching locale route', async () => {
+    expect(await (await fetch(base + '/posts/welcome')).text()).toContain('article:welcome');
+    expect(await (await fetch(base + '/fr/welcome')).text()).toContain('locale:fr');
+  });
+
+  it('hydrates dynamic params without bundling build-only Node imports', async () => {
+    const html = await (await fetch(base + '/items/ruby')).text();
+    expect(html).toContain('item:ruby');
+    expect(html).toContain('"params":{"key":"ruby"}');
+    const js = await fetch(base + '/_then/pages/items/[key].js');
+    expect(js.status).toBe(200);
+    expect(await js.text()).not.toMatch(/node:fs|build-only\.key/);
+  });
+
   it('runs page and layout loaders with hook context and serializes both for hydration', async () => {
     const response = await fetch(`${base}/nested/loader?tag=first&tag=second`);
     expect(response.status).toBe(200);
@@ -194,6 +218,27 @@ describe('real Vite dev runtime parity', () => {
     });
     expect(api.headers.get('x-runtime-middleware')).toBe('active');
     expect(await api.json()).toEqual({ ok: true });
+  });
+
+  it('rewrites only to guarded Vura destinations, never Vite source or its HTML fallback', async () => {
+    const alias = (to: string) => base + '/alias?to=' + encodeURIComponent(to);
+    const denied = await fetch(alias('/guard'), { redirect: 'manual' });
+    expect(denied.status).toBe(302);
+    expect(denied.headers.get('location')).toBe('/login');
+    const page = await fetch(alias('/guide'));
+    expect(await page.text()).toContain('plain-guide');
+    const file = await fetch(alias('/docs/asset.json'));
+    expect(file.headers.get('cache-control')).toBe('private, no-store');
+    expect(await file.json()).toEqual({ public: 'json' });
+    const api = await fetch(alias('/api/echo'), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"ok":true}',
+    });
+    expect(api.headers.get('cache-control')).toBe('private, no-store');
+    expect(await api.json()).toEqual({ ok: true });
+    for (const path of ['/src/actions/parity.ts', '/docs/private.json', '/src/middleware.ts']) {
+      expect((await fetch(alias(path))).status, path).toBe(403);
+    }
+    expect((await fetch(alias('/other-unmatched'), { headers: { accept: 'text/html' } })).status).toBe(404);
   });
 
   it('fails closed when middleware throws', async () => {
@@ -263,6 +308,20 @@ describe('real Vite dev runtime parity', () => {
       expect(code).toContain('/__vura/action');
       if (path.includes('/')) expect(code).toContain('nested-layout:');
     }
+  });
+
+  it('keeps form ids local to this Vite app without exposing them through the JSON registry', async () => {
+    const page = await fetch(base + '/action-form');
+    const token = (await page.text()).match(/name="_csrf"[^>]*value="([0-9a-f]{64})"/)?.[1]!;
+    const cookie = page.headers.get('set-cookie')!.split(';')[0]!;
+    expect(cookie).toBe('vura-form-csrf=' + token);
+    const post = (id: string) => fetch(base + '/__vura/action', {
+      method: 'POST', redirect: 'manual', headers: { origin: base, cookie },
+      body: new URLSearchParams({ _action: id, _csrf: token }),
+    });
+    expect((await post('forms#save')).headers.get('location')).toBe('/saved');
+    expect((await post('parity#echo')).status).toBe(404);
+    expect((await (await actionCaller())('forms#save')).status).toBe(404);
   });
 
   it('registers actions and reaches the native token/CSRF dispatch endpoint', async () => {

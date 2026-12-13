@@ -166,7 +166,7 @@ function walk(dir: string): string[] {
 const UPLOADED_MODULE = /\.(?:js|mjs|json|wasm)$/i;
 
 /** Start one emitted function in workerd, loaded exactly as the platform uploads it. */
-function startFunction(name: string, from = dist, bindings: Record<string, string> = {}): InstanceType<typeof Miniflare> {
+function startFunction(name: string, from = dist, bindings: Record<string, string> = {}, outboundService?: (req: Request) => Promise<unknown>): InstanceType<typeof Miniflare> {
   const dir = join(from, 'functions', name);
   const files = walk(dir).filter(file => UPLOADED_MODULE.test(file));
   const index = join(dir, 'index.js');
@@ -181,6 +181,7 @@ function startFunction(name: string, from = dist, bindings: Record<string, strin
       contents: readFileSync(file),
     })),
     bindings,
+    ...(outboundService ? {outboundService} : {}),
     ...WORKER,
   };
   return new Miniflare((miniflare.convertV4MiniflareOptions?.(options) ?? options) as ConstructorParameters<typeof Miniflare>[0]);
@@ -212,8 +213,8 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-/** Start the app's Node server (the hot server), request each path in order, and stop it. */
-async function nodeFetch(from: string, paths: string[]): Promise<Array<{ status: number; body: string }>> {
+/** Start the app's Node server (the hot server), run the check, and stop it. */
+async function withNodeServer<T>(from: string, check: (base: string) => Promise<T>): Promise<T> {
   const port = await freePort();
   const child = spawn(process.execPath, [join(from, 'server', 'entry.js')], {
     cwd: join(from, '..'),
@@ -233,16 +234,22 @@ async function nodeFetch(from: string, paths: string[]): Promise<Array<{ status:
         await new Promise(resolve => setTimeout(resolve, 100));
       }
     }
-    const results: Array<{ status: number; body: string }> = [];
-    for (const path of paths) {
-      const res = await fetch(`http://127.0.0.1:${port}${path}`);
-      results.push({ status: res.status, body: await res.text() });
-    }
-    return results;
+    return await check(`http://127.0.0.1:${port}`);
   } finally {
     child.kill();
     await exited;
   }
+}
+
+async function nodeFetch(from: string, paths: string[]): Promise<Array<{ status: number; body: string }>> {
+  return withNodeServer(from, async base => {
+    const results: Array<{ status: number; body: string }> = [];
+    for (const path of paths) {
+      const res = await fetch(base + path);
+      results.push({ status: res.status, body: await res.text() });
+    }
+    return results;
+  });
 }
 
 /**
@@ -379,6 +386,74 @@ describe('vura build: serverless pages, actions and middleware', () => {
     });
   });
 
+  it('shares managed ISR across page Workers and invalidates it from a separately bundled API', async () => {
+    const app = await buildApp({
+      'src/pages/catalog.tsx': `
+        export const page = { mode: 'server', revalidate: 60, tags: ['catalog'] };
+        export default function Page() { return <main>catalog:{crypto.randomUUID()}</main>; }`,
+      'src/api/publish.ts': `
+        import { revalidateTag, revalidatePath } from '@celsian/vura-core';
+        export async function POST(req) {
+          if (req.query.path) await revalidatePath('/catalog');
+          else await revalidateTag('catalog');
+          return { ok: true };
+        }`,
+    });
+    expect(readManifest(app.dist)).toMatchObject({ nativePageCache: 1 });
+    const records = new Map<string, string>();
+    // One deployment-scoped storage broker; no external network calls.
+    const outbound = async (request: Request) => {
+      const { hostname, pathname } = new URL(request.url);
+      if (hostname !== 'vura-next-cache.internal') throw Error('unexpected destination');
+      if (pathname === '/tags') {
+        const { keys } = await request.json() as { keys: string[] };
+        const values = Object.fromEntries(keys.map(key =>
+          [key, records.get('/tags/' + Buffer.from(key).toString('base64url')) ?? null]));
+        return miniflare.Response.json({ values });
+      }
+      if (request.method === 'PUT') {
+        records.set(pathname, await request.text());
+        return new miniflare.Response(null, {status: 204});
+      }
+      return new miniflare.Response(records.get(pathname) ?? null, {status: records.has(pathname) ? 200 : 404});
+    };
+    const pages = startFunction('vura_pages', app.dist, {}, outbound);
+    const second = startFunction('vura_pages', app.dist, {}, outbound);
+    const api = startFunction('api_publish', app.dist, {}, outbound);
+    try {
+      const catalog = 'https://app.example/catalog';
+      const first = await pages.dispatchFetch(catalog);
+      expect(first.headers.get('x-what-cache')).toBe('MISS');
+      let html = await first.text();
+      expect(html).toContain('catalog:');
+      for (const suffix of ['', '?path=1']) {
+        const hit = await second.dispatchFetch(catalog);
+        expect(hit.headers.get('x-what-cache')).toBe('HIT');
+        expect(await hit.text()).toBe(html);
+        const auth = await second.dispatchFetch(catalog, { headers: {cookie:'session=private'} });
+        expect(auth.headers.get('x-what-cache')).toBe('BYPASS');
+        expect(await auth.text()).not.toBe(html);
+        const changed = await api.dispatchFetch('https://app.example/api/publish' + suffix, {method:'POST'});
+        expect(await changed.json()).toEqual({ok:true});
+        const next = await pages.dispatchFetch(catalog);
+        expect(next.headers.get('x-what-cache')).toBe('MISS');
+        const fresh = await next.text();
+        expect(fresh).not.toBe(html);
+        html = fresh;
+      }
+    } finally {
+      await Promise.all([pages.dispose(), second.dispose(), api.dispose()]);
+    }
+    await withNodeServer(app.dist, async base => {
+      const visit = async () => (await fetch(base + '/catalog')).text();
+      const first = await visit();
+      expect(first).toContain('catalog:');
+      expect(await visit()).toBe(first);
+      expect((await fetch(base + '/api/publish', {method:'POST'})).status).toBe(200);
+      expect(await visit()).not.toBe(first);
+    });
+  }, 30_000);
+
   it('renders an ISR page, a streaming page, and a loader reading a secret text binding', async () => {
     await withFunction('vura_pages', async (mf) => {
       const news = await mf.dispatchFetch('https://app.example/news');
@@ -394,6 +469,98 @@ describe('vura build: serverless pages, actions and middleware', () => {
       expect(env.status).toBe(200);
       expect(await env.text()).toContain('SECRET:shh');
     }, dist, { VURA_TEST_SECRET: 'shh' });
+  });
+
+  it('checks rewrite ownership against the concrete prerendered URLs', async () => {
+    const app = await buildApp({
+      'src/middleware.ts': `
+        export default function middleware(ctx) {
+          if (ctx.pathname === '/alias') return ctx.rewrite('/posts/news');
+        }`,
+      'src/pages/alias.tsx': `export const page = {mode:'server'};
+        export default function Alias() { return <div>alias</div>; }`,
+      'src/pages/posts/[id].tsx': `export const page = {mode:'server'};
+        export default function Dynamic() { return <div>wrong owner</div>; }`,
+      'src/pages/posts/[...rest].tsx': `export const page = {mode:'static'};
+        export const getStaticPaths = () => ({ paths:[{params:{rest:'news'}}] });
+        export default function Static() { return <div>concrete news</div>; }`,
+    });
+    expect(readFileSync(join(app.dist, 'static/posts/news/index.html'), 'utf8')).toContain('concrete news');
+    await withFunction('vura_pages', async mf => {
+      const response = await mf.dispatchFetch('https://app.example/alias');
+      expect(response.status).toBe(501);
+      expect(await response.text()).not.toContain('wrong owner');
+    }, app.dist);
+  });
+
+  it('keeps internal rewrites guarded, private and inside the destination host in built apps', async () => {
+    const app = await buildApp({
+      'src/middleware.ts': `import { localePath, negotiateLocale } from '@celsian/vura-core';
+        export const config = { matcher: ['/alias/:id', '/private', '/api/echo', '/static'] };
+        export default function middleware(ctx) {
+          if (ctx.pathname === '/private') return ctx.deny(401, 'guarded');
+          if (ctx.pathname === '/alias/api') return ctx.rewrite('/api/echo');
+          if (ctx.pathname === '/alias/locale') {
+            const locale = negotiateLocale(ctx.request, { locales: ['en', 'fr'], defaultLocale: 'en' });
+            return ctx.rewrite(localePath(locale, '/welcome'));
+          }
+          if (ctx.query.move) return ctx.rewrite('/article?');
+          if (ctx.params.id) return ctx.rewrite('/' + ctx.params.id);
+        }`,
+      'src/pages/article.tsx': `export const page = { mode: 'server', revalidate: 600 };
+        let renders = 0;
+        export function getServerData() { return { n: ++renders }; }
+        export default function Article({ n }) { return <h1>article:{n}</h1>; }`,
+      'src/pages/[...slug].tsx': `export const page = { mode: 'server' };
+        export default function Other({ params }) { return <p>slug:{params.slug}</p>; }`,
+      'src/pages/static.tsx': `export const page = { mode: 'static' };
+        export default function Static() { return <p>static-page</p>; }`,
+      'src/pages/dedicated.tsx': `export const page = { mode: 'server', compute: { class: 'dedicated' } };
+        export default function Dedicated() { return <p>dedicated-page</p>; }`,
+      'src/api/echo.ts': `export function GET() { return { original: true }; }
+        export function POST(req, reply) {
+          return reply.header('cache-control', 'public').json({ body: req.body, tag: req.query.tag });
+        }`,
+    });
+    await withNodeServer(app.dist, async base => {
+      const article = () => fetch(base + '/article').then(r => r.text());
+      expect(await article()).toContain('article:1');
+      const alias = await fetch(base + '/alias/article');
+      expect(alias.headers.get('cache-control')).toBe('private, no-store');
+      expect(await alias.text()).toContain('article:2');
+      expect(await article()).toContain('article:1');
+      expect(await (await fetch(base + '/alias/static')).text()).toContain('static-page');
+      expect((await fetch(base + '/alias/private')).status).toBe(401);
+      expect((await fetch(base + '/alias/__health')).status).toBe(400);
+      const post = await fetch(base + '/alias/api?tag=x&tag=y', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"kept":true}',
+      });
+      expect(post.headers.get('cache-control')).toBe('private, no-store');
+      expect(await post.json()).toEqual({ body: { kept: true }, tag: ['x', 'y'] });
+    });
+    await withFunction('vura_pages', async mf => {
+      const alias = await mf.dispatchFetch('https://app.example/alias/locale', { headers: { 'accept-language': 'fr-CA' } });
+      expect(alias.headers.get('cache-control')).toBe('private, no-store');
+      expect(await alias.text()).toContain('slug:fr/welcome');
+      const denied = await mf.dispatchFetch('https://app.example/alias/private');
+      expect(denied.status).toBe(401);
+      expect(await denied.text()).toBe('guarded');
+      for (const path of ['dedicated', 'static', 'api']) {
+        const unsupported = await mf.dispatchFetch('https://app.example/alias/' + path);
+        expect(unsupported.status).toBe(501);
+        expect(unsupported.headers.get('cache-control')).toBe('private, no-store');
+        await unsupported.arrayBuffer();
+      }
+    }, app.dist);
+    for (const [name, path] of [['vura_middleware', '/static'], ['api_echo', '/api/echo']] as const) {
+      await withFunction(name, async mf => {
+        const res = await mf.dispatchFetch('https://app.example' + path + '?move=1');
+        expect(res.status).toBe(501);
+        expect(res.headers.get('cache-control')).toBe('private, no-store');
+        if (name === 'vura_middleware') expect(res.headers.get('x-vura-middleware')).toBe('respond');
+        await res.arrayBuffer();
+      }, app.dist);
+    }
   });
 
   it('answers with the middleware response when middleware returns one', async () => {
@@ -457,6 +624,102 @@ describe('vura build: serverless pages, actions and middleware', () => {
       await forged.arrayBuffer();
     });
   });
+
+  it('accepts server-rendered forms without JS across separate page and action bundles in Node and workerd', async () => {
+    const app = await buildApp({
+      'src/pages/todos.tsx': `import { actionFormToken, useLoaderData } from '@celsian/vura-core';
+export const page = { mode: 'server', revalidate: 60 };
+export function loader({ request }) { return { csrf: actionFormToken(request) }; }
+export default function Todos() {
+  return <form action="/__vura/action" method="post">
+    <input type="hidden" name="_action" value="todos#save" />
+    <input type="hidden" name="_csrf" value={useLoaderData().csrf} />
+    <input name="text" /><button>Save</button>
+  </form>;
+}`,
+      'src/actions/todos.ts': `import { defineFormAction, badRequest } from '@celsian/vura-core';
+export const save = defineFormAction({ redirectTo: '/todos?saved=1' }, (fields, request) => {
+  if (fields.has('_csrf') || fields.has('_action') || fields.getAll('text').join(',') !== 'a,b' ||
+      !request.headers.get('cookie').includes('session=ok')) throw badRequest('Invalid fields');
+  if (request.headers.get('content-type').startsWith('multipart/') && fields.get('photo')?.name !== 'test.txt') {
+    throw badRequest('Invalid upload');
+  }
+});
+export function ordinary() { return 'JSON only'; }`,
+      'src/api/_hooks.ts': `export function onRequest(req, reply) {
+  if (req.headers.get('x-deny') === 'response') return new Response('Denied', {status:401});
+  if (req.headers.get('x-deny') === 'null') return reply.status(401).send(null);
+  if (!req.headers.get('cookie')?.includes('session=ok')) return reply.status(401).send('Sign in');
+}`,
+      'vura.config.js': 'export default { api: { bodyLimit: 0 } };',
+    });
+    async function check(base: string, send: typeof fetch) {
+      const page = await send(base + '/todos');
+      expect(page.status).toBe(200);
+      expect(page.headers.get('cache-control')).toBe('private, no-store');
+      const cookie = page.headers.get('set-cookie')!.split(';')[0]!;
+      const html = await page.text();
+      const token = html.match(/name="_csrf"[^>]*value="([0-9a-f]{64})"/)?.[1];
+      expect(token).toBeTruthy();
+      expect(cookie).toBe((base.startsWith('https:') ? '__Host-' : '') + 'vura-form-csrf=' + token);
+      const post = (extra: string, auth = true, origin = base) => send(base + '/__vura/action', {
+        method: 'POST', redirect: 'manual',
+        headers: { origin, 'content-type': 'application/x-www-form-urlencoded', cookie: cookie + (auth ? '; session=ok' : '') },
+        body: '_action=todos%23save&_csrf=' + token + '&text=a' + extra,
+      });
+      const saved = await post('&text=b&_redirect=//evil.example');
+      for (const deny of ['response', 'null']) {
+        const denied = await send(base + '/__vura/action', {
+          method:'POST', redirect:'manual',
+          headers:{origin:base, 'x-deny':deny,'content-type':'application/x-www-form-urlencoded', cookie:cookie + '; session=ok'},
+          body: '_action=todos%23save&_csrf=' + token + '&text=a&text=b',
+        });
+        expect(denied.status, deny).toBe(401);
+      }
+      expect(saved.status).toBe(303);
+      expect(saved.headers.get('location')).toBe('/todos?saved=1');
+      expect(saved.headers.get('cache-control')).toBe('no-store');
+      const upload = new FormData();
+      upload.set('_action', 'todos#save');
+      upload.set('_csrf', token!);
+      upload.append('text', 'a');
+      upload.append('text', 'b');
+      upload.set('photo', new Blob(['hi']), 'test.txt');
+      // Miniflare has its own FormData class. Give both hosts the same wire
+      // representation, including the browser-generated boundary.
+      const wire = new Request(base, { method: 'POST', body: upload });
+      const multipart = await send(base + '/__vura/action', {
+        method: 'POST', redirect: 'manual', body: await wire.arrayBuffer(),
+        headers: { origin: base, cookie: cookie + '; session=ok', 'content-type': wire.headers.get('content-type')! },
+      });
+      expect(multipart.status).toBe(303);
+      expect((await post('&text=b', false)).status).toBe(401);
+      expect((await post('&text=b', true, 'https://evil.example')).status).toBe(403);
+      expect((await post('&text=b&_csrf=' + token)).status).toBe(403);
+      expect((await post('&text=b&_action=todos%23ordinary')).status).toBe(400);
+      // Read the last byte before refusing so workerd does not reset the
+      // connection during upload (see the streamed JSON limit test below).
+      const oversized = await send(base + '/__vura/action', {
+        method: 'POST', redirect: 'manual', duplex: 'half',
+        headers: { origin: base, cookie: cookie + '; session=ok', 'content-type': 'application/x-www-form-urlencoded' },
+        body: new ReadableStream({ start(controller) {
+          controller.enqueue(new Uint8Array(1024 * 1024 + 1));
+          controller.close();
+        } }),
+      } as RequestInit);
+      expect(oversized.status).toBe(413);
+      const invalid = await post('');
+      expect(invalid.status).toBe(400);
+      expect(await invalid.text()).toBe('Invalid fields');
+    }
+    await withNodeServer(app.dist, base => check(base, fetch));
+    await withFunction('vura_pages', async pages => {
+      await withFunction('vura_actions', async actions => {
+        await check('https://app.example', ((url: string, init?: RequestInit) =>
+          (init ? actions : pages).dispatchFetch(url, init)) as typeof fetch);
+      }, app.dist);
+    }, app.dist);
+  }, 60_000);
 
   it("refuses an action body over Celsian's default 1 MiB limit with its 413, as the Node server does", async () => {
     // Exactly one byte over the limit, streamed with no Content-Length, so the

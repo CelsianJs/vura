@@ -84,6 +84,9 @@ export interface VuraConfig {
   /** Vite config overrides */
   vite?: Record<string, unknown>;
 
+  /** Local responsive assets to prepare before the build. */
+  images?: import('./image-build.js').ImageConfig;
+
   /** ISR / on-demand revalidation cache configuration */
   cache?: import('./runtime/cache.js').VuraCacheConfig;
 

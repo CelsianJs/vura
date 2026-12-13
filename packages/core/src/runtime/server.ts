@@ -31,7 +31,7 @@ import {
   type Stats,
 } from 'node:fs';
 import { extname, join, normalize, relative, resolve, sep } from 'node:path';
-import { nodeToWebRequest, writeWebResponse } from '@celsian/core';
+import { nodeToWebRequest, setRemoteAddress, writeWebResponse } from '@celsian/core';
 import { createApiApp, type RuntimeApiRoute, type GlobalHooks } from './api-app.js';
 import { registerActionModules } from './actions.js';
 import { buildWhatRoutes, createPagesHandler, type RuntimePage } from './pages.js';
@@ -152,19 +152,16 @@ function tryResolveStaticFile(
   }
 
   const candidates: string[] = [normalize(resolve(baseDir, '.' + decoded))];
-  if (allowIndexFallback) {
-    if (decoded.endsWith('/')) {
-      candidates.push(normalize(resolve(baseDir, '.' + decoded, 'index.html')));
-    } else if (extname(decoded) === '') {
-      candidates.push(normalize(resolve(baseDir, '.' + decoded, 'index.html')));
-    }
-  }
-
   for (const filePath of candidates) {
     try {
       // stat follows symlinks, so these are the stats of the real file. A
       // miss or a directory costs this one call, not a realpath walk.
       const stats = statSync(filePath, { throwIfNoEntry: false });
+      // Only probe index.html for an actual directory. Dots in a slug
+      // (for example /releases/v1.2) don't imply a file extension.
+      if (stats?.isDirectory() && allowIndexFallback && candidates.length === 1) {
+        candidates.push(join(filePath, 'index.html'));
+      }
       if (!stats?.isFile()) continue;
       const realFilePath = realpathSync(filePath);
       // Symlink traversal guard: realpath must be under the real base dir
@@ -578,6 +575,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
     globalHooks: opts.globalHooks,
     revalidateWebhook: webhook,
     enableActions: hasActions,
+    formActions: actionModules,
     bodyLimit: opts.bodyLimit,
   });
 
@@ -782,7 +780,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
     nodeRes.on('close', () => { inFlight--; });
 
     try {
-      const url = parseIncomingUrl(nodeReq.url, nodeReq.headers.host, nodeReq.method);
+      let url = parseIncomingUrl(nodeReq.url, nodeReq.headers.host, nodeReq.method);
       if (!url) {
         nodeRes.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'private, no-store' });
         nodeRes.end(JSON.stringify({ error: 'Bad Request' }));
@@ -810,7 +808,8 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       //   4. SSR pages (what-fw pagesHandler).
 
       // Authorize before serving even prerendered and static files.
-      const webReq = nodeToWebRequest(nodeReq, url);
+      let webReq = nodeToWebRequest(nodeReq, url);
+      let staticHeaders = nodeReq.headers;
 
       // ── Middleware ──
       let privateResponse = false;
@@ -830,6 +829,12 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
           await sendResponse(outcome.response);
           return;
         }
+        if (outcome.rewrittenRequest) {
+          webReq = setRemoteAddress(outcome.rewrittenRequest, nodeReq.socket.remoteAddress);
+          url = new URL(webReq.url);
+          // Validators for an alias may describe a different destination.
+          staticHeaders = { 'accept-encoding': nodeReq.headers['accept-encoding'] };
+        }
         // Set these on the Node response so static-file replies carry them too.
         // Middleware's own value for a security header replaces the default.
         if (outcome.headers) {
@@ -840,7 +845,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       }
 
       // ── Static files: public/ only (first dir, globalIndex 0) ──
-      if (serveFromRoots(publicRoots, url.pathname, nodeReq.method ?? 'GET', nodeRes, privateResponse, nodeReq.headers, publicCacheControl)) {
+      if (serveFromRoots(publicRoots, url.pathname, nodeReq.method ?? 'GET', nodeRes, privateResponse, staticHeaders, publicCacheControl)) {
         return;
       }
 
@@ -851,7 +856,7 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       }
 
       // ── Static files: dist/static and beyond (remaining dirs, globalIndex 1+) ──
-      if (serveFromRoots(laterRoots, url.pathname, nodeReq.method ?? 'GET', nodeRes, privateResponse, nodeReq.headers, publicCacheControl)) {
+      if (serveFromRoots(laterRoots, url.pathname, nodeReq.method ?? 'GET', nodeRes, privateResponse, staticHeaders, publicCacheControl)) {
         return;
       }
 

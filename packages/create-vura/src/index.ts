@@ -248,7 +248,7 @@ export interface ScaffoldOptions {
 }
 
 export function getFiles(projectName: string, options: ScaffoldOptions = {}): Record<string, string> {
-  const files = getBaseFiles(projectName);
+  const files = getBaseFiles(projectName, options);
   if (options.hot) {
     const packageJson = JSON.parse(files['package.json']);
     packageJson.dependencies = { ...packageJson.dependencies, 'ws': '^8.23.1' };
@@ -261,7 +261,7 @@ export function getFiles(projectName: string, options: ScaffoldOptions = {}): Re
   return files;
 }
 
-function getBaseFiles(projectName: string): Record<string, string> {
+function getBaseFiles(projectName: string, options: ScaffoldOptions): Record<string, string> {
   return {
     'package.json': JSON.stringify(
       {
@@ -328,13 +328,14 @@ npm run typecheck  # tsc --noEmit
 
 ## What deploys where
 
-Everything in this scaffold runs on Vura's free tier:
+${options.hot ? 'The chat route requires hot approval and an active paid plan on Vura.' : "The default pages and Functions run on Vura's free tier."}
 
 | File | Runs as |
 |---|---|
 | \`src/pages/index.tsx\`, \`src/pages/about.tsx\` | static HTML |
 | \`src/pages/dashboard.tsx\` | client page |
 | \`src/api/hello.ts\`, \`src/api/health.ts\` | Functions (scale to zero) |
+${options.hot ? '| `src/api/chat.ts` | Dedicated WebSocket route |\n' : ''}${options.tasks ? '| `src/api/cleanup.ts` | Scheduled task |\n' : ''}
 
 ## Deploy
 
@@ -344,7 +345,6 @@ Everything in this scaffold runs on Vura's free tier:
 To deploy to the Vura Platform instead:
 
 \`\`\`sh
-npm install @celsian/vura-adapter-vura
 npx vura login
 npx vura projects create ${projectName}
 npm run build
@@ -617,6 +617,7 @@ ${bold('create-vura')} — Scaffold a new Vura project
 
 ${bold('Usage:')}
   npm create vura@latest ${dim('[path]')}
+  npm create vura@latest my-app -- --hot --tasks
   pnpm create vura@latest ${dim('[path]')}
   npx create-vura ${dim('[path]')}
 
@@ -702,6 +703,21 @@ ${bold('Options:')}
 
   // 3. Generate files
   const files = getFiles(projectName, { hot: args.hot, tasks: args.tasks });
+  const pm = detectPackageManager();
+  // Newer pnpm requires an explicit install-script decision. esbuild's
+  // platform binary is an optional dependency; never authorize arbitrary
+  // scripts or shadow the package policy of a parent workspace.
+  if (pm === 'pnpm' && Number(process.env.npm_config_user_agent?.match(/^pnpm\/(\d+)/)?.[1]) >= 11) {
+    let dir = targetDir;
+    while (!fs.existsSync(path.join(dir, 'pnpm-workspace.yaml'))) {
+      const parent = path.dirname(dir);
+      if (parent === dir) {
+        files['pnpm-workspace.yaml'] = 'allowBuilds:\n  esbuild: false\n';
+        break;
+      }
+      dir = parent;
+    }
+  }
 
   if (args.dryRun) {
     console.log(yellow('  --dry-run mode: no files will be created.\n'));
@@ -731,7 +747,6 @@ ${bold('Options:')}
   }
 
   // 4. Install dependencies
-  const pm = detectPackageManager();
   console.log();
 
   if (args.noInstall) {

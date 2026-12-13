@@ -8,6 +8,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { matchDevPage } from '@celsian/vura-core/build';
 import {
   matchPageRoute,
   matchApiPath,
@@ -128,6 +129,7 @@ export interface DevRequest {
   req: IncomingMessage;
   res: ServerResponse;
   url: URL;
+  rewritten?: boolean;
   method: string;
   requestId: string;
   log: ReturnType<DevLogger['child']>;
@@ -179,11 +181,15 @@ export async function serveMiddleware(ctx: DevContext, scope: DevRequest, securi
       });
       const outcome = await runner.run(webReq, url);
       if (outcome.response) {
-        const headers: Record<string, string> = {};
-        outcome.response.headers.forEach((v, k) => { headers[k] = v; });
-        res.writeHead(outcome.response.status, headers);
-        res.end(outcome.response.body ? await outcome.response.text() : '');
+        const response = new Response(outcome.response.body, outcome.response);
+        response.headers.set('cache-control', 'private, no-store');
+        await writeWebResponse(res, response);
         return true;
+      }
+      if (outcome.rewrittenRequest) {
+        scope.url = new URL(outcome.rewrittenRequest.url);
+        scope.rewritten = true;
+        res.setHeader('cache-control', 'private, no-store');
       }
       middlewareHeaders = outcome.headers;
     }
@@ -304,7 +310,11 @@ export async function serveApi(ctx: DevContext, scope: DevRequest): Promise<bool
           }
         }
         const webReq = nodeToWebRequest(req, url);
-        const webRes = await scope.apiApp.handle(webReq);
+        let webRes = await scope.apiApp.handle(webReq);
+        if (scope.rewritten) {
+          webRes = new Response(webRes.body, webRes);
+          webRes.headers.set('cache-control', 'private, no-store');
+        }
         // A matched route's response is always delivered — including intentional
         // 404s from the handler. The pre-check above guarantees the route exists.
         await writeWebResponse(res, webRes);
@@ -354,9 +364,10 @@ export async function serveBrowserBundle(ctx: DevContext, scope: DevRequest): Pr
 export async function servePage(ctx: DevContext, scope: DevRequest): Promise<boolean> {
   const { res, url, method } = scope;
   if (method === 'GET' || method === 'HEAD') {
-    const pageMatch = matchPageRoute(scope.pages, url.pathname);
-    if (pageMatch) {
+    if (matchPageRoute(scope.pages, url.pathname)) {
       try {
+        const pageMatch = await matchDevPage(scope.pages, url.pathname, file => ctx.loadModule(file, scope.modules));
+        if (!pageMatch) return false;
         const mod = await ctx.loadModule(pageMatch.page.filePath, scope.modules);
         const Component = mod.default;
         const pageConfig = (mod.page ?? {}) as PageConfig;
@@ -580,7 +591,7 @@ export async function buildStandaloneApiApp(ctx: DevApiAppContext, forManifest: 
   const compiledApiRoutes = compileRoutes(routes);
 
   return {
-    app: createApiApp({ routes, globalHooks: mergedHooks, enableActions: hasActions, bodyLimit: ctx.bodyLimit }),
+    app: createApiApp({ routes, globalHooks: mergedHooks, enableActions: hasActions, formActions: actionModules, bodyLimit: ctx.bodyLimit }),
     compiledApiRoutes,
     internalPaths: hasActions ? [ACTION_ENDPOINT] : [],
     actionModules,

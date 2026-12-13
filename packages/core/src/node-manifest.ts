@@ -10,8 +10,8 @@ import {
 /**
  * The existing Node build-and-serve pipeline, not a provider support matrix.
  * Build-time page modes require the CLI's static-render/client-bundle stage;
- * core build() alone does not prerender them. Dynamic hybrid pages retain their
- * documented literal-prerender-only limitation.
+ * core build() alone does not prerender them. The CLI expands getStaticPaths
+ * into concrete manifest pages before publication.
  *
  * Compute support means function/task artifacts plus in-process hot/task
  * dispatch. It does not promise isolated functions, machine provisioning,

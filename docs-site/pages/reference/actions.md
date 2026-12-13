@@ -1,8 +1,9 @@
-<!-- description: Server actions in Vura: a file under src/actions/ runs only on the server, and every function it exports is callable from client code. -->
+<!-- description: Use server actions in Vura from JavaScript or submit a server-rendered form without JavaScript. -->
 # Server actions
 
-A file under `src/actions/` runs on the server, always. Every function it
-exports can be called from client code by importing it.
+A file under `src/actions/` runs on the server. Import a named function to call
+it over JSON, or [define a form action](#forms-without-javascript) for a native
+HTML submission.
 
 ```ts
 // src/actions/todos.ts
@@ -25,7 +26,7 @@ export default function Todos() {
 }
 ```
 
-That is the whole feature. No endpoint to write, no fetch to hand-roll, no
+No endpoint to write, no fetch to hand-roll, no
 route to keep in sync with a client call site. The import is type-checked
 against the real function, so renaming an argument is a compile error at the
 call site rather than a 400 at runtime.
@@ -68,15 +69,80 @@ Ids are derived, not generated, so they are stable across builds and readable
 in a network tab. Renaming a file or an export changes the id, which is the
 correct behaviour: it is a different function.
 
-Only **named** function exports become actions. A `default` export is not an
-action, and a non-function export (a constant, a schema) is skipped rather
-than exposed.
+Use **named** exports. Functions are JSON actions. Only a
+`defineFormAction(...)` export can receive a native form submission. Ordinary
+constants and schemas are not callable.
+
+---
+
+## Forms without JavaScript
+
+Use a server page for a form that works before JavaScript loads or with it
+disabled. The handler receives `FormData` and the request's `method`, `url` and
+`headers`. Check the caller before writing anything. This example uses the
+same [signed session options](/reference/auth#protected-pages) as the login route.
+
+```ts
+// src/actions/todos.ts
+import { badRequest, defineFormAction, readSession, unauthorized } from '@celsian/vura-core';
+import { db } from '../lib/db.js';
+import { session } from '../session.js';
+
+export const save = defineFormAction({ redirectTo: '/todos' }, async (fields, request) => {
+  const userId = readSession(request, session)?.userId;
+  if (typeof userId !== 'string') throw unauthorized('Please sign in');
+  const text = fields.get('text');
+  if (typeof text !== 'string' || !text.trim()) throw badRequest('Enter a todo');
+  await db.todos.insert({ userId, text: text.trim() });
+});
+```
+
+```tsx
+// src/pages/todos.tsx
+import { actionFormToken, useLoaderData, type LoaderContext } from '@celsian/vura-core';
+
+export const page = { mode: 'server' };
+
+export function loader({ request }: LoaderContext) {
+  return { csrf: actionFormToken(request) };
+}
+
+export default function Todos() {
+  const { csrf } = useLoaderData<typeof loader>();
+  return (
+    <form method="post" action="/__vura/action">
+      <input type="hidden" name="_action" value="todos#save" />
+      <input type="hidden" name="_csrf" value={csrf} />
+      <label>New todo <input name="text" required /></label>
+      <button type="submit">Add</button>
+    </form>
+  );
+}
+```
+
+The loader issues or reuses a per-browser token. The page is served with
+`Cache-Control: private, no-store`. Do not put a token into prerendered HTML.
+The browser sends the hidden token and its matching `HttpOnly` cookie on POST.
+The form cookie is separate from the JSON token cookie, so a JavaScript call
+doesn't invalidate an open form.
+
+Send exactly one `_action` and one `_csrf`. Vura removes both before calling the
+handler. Use `fields.getAll(name)` for repeated values. The default URL encoding
+and `enctype="multipart/form-data"` are supported. The entire encoded form,
+including files, must fit within 1 MiB and any smaller `api.bodyLimit`.
+
+On success the browser gets **303 See Other** and follows `redirectTo` with a
+GET. Refreshing that page does not resubmit the form. Use a root-relative path
+such as `/todos?saved=1#latest`; Vura rejects external destinations. Neither
+posted fields nor the handler's return value chooses the redirect. A thrown
+4xx `HttpError` returns its message as plain text without redirecting.
+Unexpected failures return a generic 500.
 
 ---
 
 ## Arguments and return values
 
-Arguments and return values cross the wire as JSON, so they must be
+For imported functions, arguments and return values cross the wire as JSON, so they must be
 JSON-serializable. A `Date` arrives as a string; a `Map`, a `Set` or a `File`
 does not survive at all. For file uploads, use an [API route](/reference/route-kinds)
 with `multipart/form-data`.
@@ -126,13 +192,16 @@ Actions are a browser-to-server call, and the endpoint is guarded accordingly.
 a browser always sends one: a request without them is a script, and a script
 should be calling an API route.
 
-**JSON only.** The endpoint requires `content-type: application/json`, which an
-HTML form cannot send cross-site without a preflight.
+**Separate transports.** Imported functions require `content-type: application/json`.
+Native submissions can reach only explicit form actions. A form action cannot
+be called through the JSON transport, even with a valid JSON token.
 
-**CSRF token.** The client fetches a token from `GET /__vura/action`, which also
+**CSRF token.** For JSON calls, the client fetches a token from `GET /__vura/action`, which also
 sets it as an `HttpOnly` cookie; every call sends the token in a header and the
 server compares the two. Over HTTPS the cookie uses the `__Host-` prefix, so a
-sibling subdomain cannot write it.
+sibling subdomain cannot write it. Native forms use the same cookie protections
+with the hidden token shown above. A form's `Origin`, when present, must match
+the request's scheme, host and port, even with `Sec-Fetch-Site: same-origin`.
 
 Arguments must be a JSON array, are size-capped, and an unknown id returns 404
 without echoing what was asked for.
@@ -147,11 +216,11 @@ action. Middleware skips `/__vura/`, including the action token and call
 endpoints, so an anonymous visitor can call an action directly even when the
 page is inaccessible.
 
-Actions receive only the arguments sent by the browser, not an injected Request
+JSON actions receive only the arguments sent by the browser, not an injected Request
 or session. Vura does not supply a `currentUser()` API. Never trust a user or
 tenant id supplied as an argument. If authorization needs the request's session
-cookie or Celsian authentication hooks, use an authenticated API route, where
-the request is available, rather than assuming a page guard covers the action.
+cookie, use a form action with `readSession` or an authenticated API route.
+Global API hooks run around the action endpoint, including native submissions.
 
 ---
 
@@ -162,6 +231,7 @@ the request is available, rather than assuming a page guard covers the action.
 | `vura dev` | Yes |
 | `vura build` + `node dist/server/entry.js` (Node) | Yes |
 | Docker / VPS | Yes |
+| Vura Platform (managed action Worker) | Yes |
 | Cloudflare adapter | Not yet |
 | Lambda adapter | Not yet |
 
