@@ -32,7 +32,14 @@ export async function matchDevPage(
   if (!first || !/\/[:*]/.test(first.page.urlPattern)) return first;
   const matching = compiled.filter(route => matchPageRoute([route], pathname));
   if (matching.length < 2) return first;
-  const path = pathname.replace(/\/$/, '');
+  // Compare segment identities, not their spelling. A literal "+" and
+  // "%2B" name the same slug; encoded slashes must not become separators.
+  let path: string;
+  try {
+    path = pathname.replace(/\/$/, '').split('/').map(part => encodeURIComponent(decodeURIComponent(part))).join('/');
+  } catch {
+    return first;
+  }
   for (const { page } of matching) {
     if (!enumeratesPaths(page)) continue;
     const { getStaticPaths } = await load(page.filePath);

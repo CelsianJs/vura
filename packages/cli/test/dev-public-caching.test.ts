@@ -26,7 +26,7 @@ beforeAll(() => {
     'src/pages/[locale]/welcome.tsx': `export const page = { mode: 'server' };
 export default function Locale({ params }) { return <main>locale:{params.locale}</main>; }`,
     'src/pages/posts/[slug].tsx': `export const page = { mode: 'hybrid' };
-export function getStaticPaths() { return { paths: [{ params: { slug: 'welcome' } }] }; }
+export function getStaticPaths() { return { paths: ['welcome','a+b'].map(slug => ({ params: { slug } })) }; }
 export default function Post({ params }) { return <main>article:{params.slug}</main>; }`,
     'public/robots.txt': 'User-agent: *\n',
     'src/pages/items/[key].tsx': `import { readFileSync } from 'node:fs';
@@ -72,6 +72,9 @@ describe('vura dev public/ caching', () => {
   it('prefers enumerated paths over a matching locale route', async () => {
     await withDev(undefined, async base => {
       expect(await (await fetch(base + '/posts/welcome')).text()).toContain('article:welcome');
+      for (const slug of ['a+b', 'a%2Bb', 'a%2bb']) {
+        expect(await (await fetch(base + '/posts/' + slug)).text()).toContain('article:a+b');
+      }
       expect(await (await fetch(base + '/fr/welcome')).text()).toContain('locale:fr');
     });
   });
