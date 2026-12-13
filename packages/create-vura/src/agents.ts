@@ -182,7 +182,7 @@ ${FENCE}
   never trust an id passed as an argument, and throw an \`HttpError\`
   (\`notFound\`, \`badRequest\`, \`forbidden\`) for a status the caller should see;
   any other error reaches the browser as a plain 500.
-- A \`hybrid\` page with a dynamic segment is prerendered only for its literal
-  path. Use \`server\` for per-request pages.
+- Export \`getStaticPaths()\` to prerender dynamic \`static\` or \`hybrid\`
+  pages. Use \`server\` for paths that are not known at build time.
 `;
 }

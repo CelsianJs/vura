@@ -294,7 +294,7 @@ Three are written, and the difference between them matters for containers.
 
 | File | Contents |
 |---|---|
-| `dist/package.json` | `{ "type": "module" }` **plus the runtime dependencies** the server bundles kept external, with the version pinned to what the project has installed |
+| `dist/package.json` | `{ "type": "module" }` plus the installed What Framework version. WebSocket builds also include the CLI's pinned `ws` 8.23.1, which can differ from the version installed for development. |
 | `dist/server/package.json` | `{ "type": "module" }` only |
 | `dist/functions/package.json` | `{ "type": "module" }` only |
 

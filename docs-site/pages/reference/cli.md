@@ -424,7 +424,8 @@ Exits with code `1` when any step fails. This is not a gate on capability — `v
 Scaffold a new Vura project.
 
 ```sh
-npm create vura@latest [project-name] [--hot] [--tasks] [--no-install]
+npm create vura@latest my-app
+npm create vura@latest my-app -- --hot --tasks --no-install
 # or
 npx create-vura [project-name] [--hot] [--tasks] [--no-install] [--dry-run]
 ```

@@ -1,6 +1,7 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PageRoute } from './manifest.js';
+import { compilePageRoutes, matchPageRoute, type CompiledPageRoute } from './match.js';
 
 export interface StaticPathsResult {
   paths: readonly { params: Record<string, string | number | readonly string[]> }[];
@@ -15,6 +16,35 @@ export interface RenderPage extends PageRoute {
 
 function enumeratesPaths(page: PageRoute): boolean {
   return (page.mode === 'static' || page.mode === 'hybrid') && /\/[:*]/.test(page.urlPattern);
+}
+
+/** Prefer the same concrete, prerendered file the production static layer
+ * serves ahead of SSR. Never execute path enumerators at scan time, or for
+ * unambiguous URLs where dev can render a single route directly. */
+export async function matchDevPage(
+  pages: CompiledPageRoute[] | PageRoute[],
+  pathname: string,
+  load: (file: string) => Promise<Record<string, unknown>>,
+) {
+  const compiled = pages.length && 'regex' in pages[0]!
+    ? pages as CompiledPageRoute[] : compilePageRoutes(pages as PageRoute[]);
+  const first = matchPageRoute(compiled, pathname);
+  if (!first || !/\/[:*]/.test(first.page.urlPattern)) return first;
+  const matching = compiled.filter(route => matchPageRoute([route], pathname));
+  if (matching.length < 2) return first;
+  const path = pathname.replace(/\/$/, '');
+  for (const { page } of matching) {
+    if (!enumeratesPaths(page)) continue;
+    const { getStaticPaths } = await load(page.filePath);
+    if (typeof getStaticPaths !== 'function') continue;
+    const result = await getStaticPaths();
+    if (!record(result) || !Array.isArray(result.paths)) throw new Error('Invalid getStaticPaths result: ' + page.filePath);
+    for (const [index, entry] of result.paths.entries()) {
+      const concrete = concretePage(page, entry, index);
+      if (concrete.urlPattern === path) return { page, params: concrete.params };
+    }
+  }
+  return matchPageRoute(matching.filter(({ page }) => !enumeratesPaths(page)), pathname);
 }
 
 function record(value: unknown): value is Record<string, unknown> {

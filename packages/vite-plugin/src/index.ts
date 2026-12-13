@@ -20,7 +20,6 @@
 import {
   buildManifest,
   routingOptions,
-  matchPageRoute as coreMatchPageRoute,
   matchApiPath,
   queryFromUrl,
   compileRoutes,
@@ -74,7 +73,7 @@ import type {
 
 // CelsianApp type derived from createApiApp return — avoids needing @celsian/core as a direct dep
 type CelsianApp = ReturnType<typeof createApiApp>;
-import { staticPathBuiltins } from '@celsian/vura-core/build';
+import { matchDevPage, staticPathBuiltins } from '@celsian/vura-core/build';
 import type { Plugin, ViteDevServer } from 'vite';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -795,10 +794,9 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
         }
         // Authored pages may contain dots, including catch-all parameters.
         // Unmatched files fall through to Vite's public/static serving.
-        const matched = coreMatchPageRoute(manifest.pages, url.pathname);
-        if (!matched) return next();
-
         try {
+          const matched = await matchDevPage(manifest.pages, url.pathname, file => server.ssrLoadModule('/' + file));
+          if (!matched) return next();
           const pageMode = matched.page.mode;
           const modulePath = `/${matched.page.filePath}`;
           const mod = await server.ssrLoadModule(modulePath);

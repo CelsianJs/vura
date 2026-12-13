@@ -83,6 +83,14 @@ describe('create-vura templates', () => {
     expect(packageJson.dependencies['@celsian/vura-adapter-vura']).toBe(vuraVersion);
   });
 
+  it('documents the selected deployment requirements and included routes', () => {
+    const readme = getFiles('demo-app', { hot: true, tasks: true })['README.md'];
+    expect(readme).not.toContain("Everything in this scaffold runs on Vura's free tier");
+    expect(readme).toContain('src/api/chat.ts');
+    expect(readme).toContain('src/api/cleanup.ts');
+    expect(readme).not.toContain('npm install @celsian/vura-adapter-vura');
+  });
+
   it('adds the ws dependency only when the hot WebSocket example is requested', () => {
     expect(JSON.parse(getFiles('demo-app')['package.json']).dependencies).not.toHaveProperty('ws');
     const hot = JSON.parse(getFiles('demo-app', { hot: true })['package.json']);

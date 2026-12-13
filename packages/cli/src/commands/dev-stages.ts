@@ -8,6 +8,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { matchDevPage } from '@celsian/vura-core/build';
 import {
   matchPageRoute,
   matchApiPath,
@@ -363,9 +364,10 @@ export async function serveBrowserBundle(ctx: DevContext, scope: DevRequest): Pr
 export async function servePage(ctx: DevContext, scope: DevRequest): Promise<boolean> {
   const { res, url, method } = scope;
   if (method === 'GET' || method === 'HEAD') {
-    const pageMatch = matchPageRoute(scope.pages, url.pathname);
-    if (pageMatch) {
+    if (matchPageRoute(scope.pages, url.pathname)) {
       try {
+        const pageMatch = await matchDevPage(scope.pages, url.pathname, file => ctx.loadModule(file, scope.modules));
+        if (!pageMatch) return false;
         const mod = await ctx.loadModule(pageMatch.page.filePath, scope.modules);
         const Component = mod.default;
         const pageConfig = (mod.page ?? {}) as PageConfig;

@@ -168,6 +168,11 @@ describe('real Vite dev runtime parity', () => {
       }
     }
   });
+  it('prefers enumerated paths over a matching locale route', async () => {
+    expect(await (await fetch(base + '/posts/welcome')).text()).toContain('article:welcome');
+    expect(await (await fetch(base + '/fr/welcome')).text()).toContain('locale:fr');
+  });
+
   it('hydrates dynamic params without bundling build-only Node imports', async () => {
     const html = await (await fetch(base + '/items/ruby')).text();
     expect(html).toContain('item:ruby');

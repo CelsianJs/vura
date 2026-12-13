@@ -50,6 +50,12 @@ decoded values, not percent-encoded strings.
 
 ## Build and hydration
 
+In development, an enumerated URL wins over a matching dynamic server route.
+For example, a generated `/posts/welcome` takes priority over `/[locale]/welcome`.
+Both development servers may call `getStaticPaths` to resolve those overlaps.
+Keep the function read-only. A development server can preview unlisted slugs
+on an unambiguous route; only the enumerated files ship.
+
 Route scanning reads source without importing the page. During the build,
 Vura calls `getStaticPaths()` once per dynamic page, even when it reuses a
 cached module bundle. The built manifest lists the concrete URLs. Removing

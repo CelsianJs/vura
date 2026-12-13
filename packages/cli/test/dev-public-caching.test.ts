@@ -23,6 +23,11 @@ beforeAll(() => {
   symlinkSync(fileURLToPath(new URL('../node_modules/what-framework', import.meta.url)), join(root, 'node_modules/what-framework'), 'junction');
   const files: Record<string, string> = {
     'package.json': JSON.stringify({ type: 'module' }) + '\n',
+    'src/pages/[locale]/welcome.tsx': `export const page = { mode: 'server' };
+export default function Locale({ params }) { return <main>locale:{params.locale}</main>; }`,
+    'src/pages/posts/[slug].tsx': `export const page = { mode: 'hybrid' };
+export function getStaticPaths() { return { paths: [{ params: { slug: 'welcome' } }] }; }
+export default function Post({ params }) { return <main>article:{params.slug}</main>; }`,
     'public/robots.txt': 'User-agent: *\n',
     'src/pages/items/[key].tsx': `import { readFileSync } from 'node:fs';
 export const page = { mode: 'hybrid' };
@@ -64,6 +69,12 @@ async function withDev<T>(publicCacheControl: string | undefined, fn: (base: str
 }
 
 describe('vura dev public/ caching', () => {
+  it('prefers enumerated paths over a matching locale route', async () => {
+    await withDev(undefined, async base => {
+      expect(await (await fetch(base + '/posts/welcome')).text()).toContain('article:welcome');
+      expect(await (await fetch(base + '/fr/welcome')).text()).toContain('locale:fr');
+    });
+  });
   it('hydrates dynamic params without bundling build-only Node imports', async () => {
     await withDev(undefined, async base => {
       const html = await (await fetch(base + '/items/ruby')).text();
