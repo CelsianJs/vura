@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0 - 2026-12-13
+
+Upgrade all nine published Vura packages together and rebuild the app. Node 20+ and the What Framework and Celsian dependency ranges are unchanged. No additional runtime package is required.
+
+- Prerender dynamic static and hybrid pages with `getStaticPaths`. List every URL you need: an unlisted slug has no prerendered file. Dynamic builds without an enumerator warn and skip those routes.
+- Generate responsive local images with `@celsian/vura-core/image`, `images.local` and an optional project installation of Sharp. Without Sharp the original is served. Remote transforms require an app-supplied URL loader.
+- Use opt-in HTML form actions with CSRF checks and safe redirects, signed expiring draft sessions, locale helpers, and best-effort `after` and `waitUntil` work in API handlers.
+- Render server fragments separately from the page shell. Public fragment caching is opt-in and local to the runtime. This is not same-request partial prerendering.
+- Rewrite internal requests with middleware. Managed rewrites stay within the same pages Worker. Unsupported cross-target rewrites return 501.
+- Managed page caching requires platform support. Without the binding, pages render per request and managed invalidation rejects. Anonymous buffered pages with positive revalidation refresh on expiry. Node and managed caches are separate; standalone Cloudflare and Lambda adapters have no managed cache.
+
 ## 0.12.1 - 2026-12-11
 
 Upgrade all nine published Vura JavaScript packages together. Dependencies are unchanged from 0.12.0.

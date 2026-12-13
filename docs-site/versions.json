@@ -1,12 +1,19 @@
 {
-  "latest": "0.12",
-  "latestExact": "0.12.1",
+  "latest": "0.13",
+  "latestExact": "0.13.0",
   "versions": [
+    {
+      "id": "0.13",
+      "exact": "0.13.0",
+      "tag": "v0.13.0",
+      "status": "latest",
+      "released": "2026-12-13"
+    },
     {
       "id": "0.12",
       "exact": "0.12.1",
       "tag": "v0.12.1",
-      "status": "latest",
+      "status": "archived",
       "released": "2026-12-11"
     },
     {
