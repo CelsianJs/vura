@@ -53,7 +53,7 @@
     }
   },
   "dependencies": {
-    "what-core": "^0.16.0",
+    "what-core": "^0.17.0",
     "what-framework": "^0.16.0"
   },
   "license": "MIT",
