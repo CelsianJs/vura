@@ -7,7 +7,7 @@ import { publishPackages } from './package-list.mjs';
 import { prepareArchives, preflightTrust, validatePlan, verifyArchives } from './trusted-release.mjs';
 
 const plan = publishPackages.map(pkg => {
-  const { name } = JSON.parse(readFileSync(new URL('../' + pkg + '/package.json', import.meta.url)));
+  const { name } = JSON.parse(readFileSync(new URL('../' + pkg + '/package.json', import.meta.url), 'utf8'));
   return { name, version: '1.2.3', pkg };
 });
 const env = {
@@ -31,7 +31,7 @@ it.each([
   ['GITHUB_REF', 'refs/tags/v1.2.3'], ['GITHUB_EVENT_NAME', 'pull_request'],
   ['GITHUB_REPOSITORY_ID', '12'], ['GITHUB_WORKFLOW_REF', 'another.yml'],
   ['GITHUB_REPOSITORY', 'other/vura'], ['RUNNER_ENVIRONMENT', 'self-hosted'],
-  ['NPM_TOKEN', 'legacy'], ['NODE_AUTH_TOKEN', 'legacy'], ['NPM_PROVENANCE', '0'],
+  ['NPM_TOKEN', 'legacy'], ['NODE_AUTH_TOKEN', 'legacy'], ['NPM_ID_TOKEN', 'other'], ['NPM_PROVENANCE', '0'],
   ['ACTIONS_ID_TOKEN_REQUEST_URL', 'https://actions.githubusercontent.com.invalid/'],
 ])('refuses a non-release context before issuing requests: %s', async (key, value) => {
   const request = vi.fn();
@@ -56,7 +56,8 @@ it('checks every package independently, never follows redirects, and discards gr
   });
   expect(cancel).toHaveBeenCalledTimes(9);
   expect(exchanged).toEqual(plan.map(({ name }) =>
-    'https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/' + encodeURIComponent(name)));
+    'https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/' + name.replace('/', '%2f')));
+  expect(exchanged).toContain('https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@celsian%2fvura-core');
 });
 
 it.each([401, 403, 404, 500])('stops the batch on registry status %s without echoing the body', async status => {

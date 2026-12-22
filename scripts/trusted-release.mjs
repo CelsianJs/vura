@@ -70,12 +70,13 @@ export async function preflightTrust(plan, env, request = fetch) {
       env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REF !== 'refs/heads/main' ||
       env.GITHUB_WORKFLOW_REF !== 'CelsianJs/vura/.github/workflows/release.yml@refs/heads/main' ||
       env.RUNNER_ENVIRONMENT !== 'github-hosted' || env.NPM_PROVENANCE !== '1' ||
-      env.NPM_TOKEN || env.NODE_AUTH_TOKEN || !env.ACTIONS_ID_TOKEN_REQUEST_TOKEN ||
+      env.NPM_TOKEN || env.NODE_AUTH_TOKEN || env.NPM_ID_TOKEN || !env.ACTIONS_ID_TOKEN_REQUEST_TOKEN ||
       !env.ACTIONS_ID_TOKEN_REQUEST_URL) throw new Error('Expected a token-free trusted release on main');
   const issuer = new URL(env.ACTIONS_ID_TOKEN_REQUEST_URL);
   if (issuer.protocol !== 'https:' || !issuer.hostname.endsWith('.actions.githubusercontent.com') ||
       issuer.username || issuer.password || issuer.port) throw new Error('Unexpected Actions issuer');
   issuer.searchParams.set('audience', 'npm:registry.npmjs.org');
+  /** @returns {RequestInit} */
   const options = token => ({
     headers: { authorization: 'Bearer ' + token, accept: 'application/json' },
     redirect: 'error', signal: AbortSignal.timeout(15000),
@@ -86,7 +87,8 @@ export async function preflightTrust(plan, env, request = fetch) {
       if (!response.ok) throw new Error();
       const { value } = await response.json();
       if (typeof value !== 'string' || !value) throw new Error();
-      const grant = await request(registry + '-/npm/v1/oidc/token/exchange/package/' + encodeURIComponent(name),
+      // Same escapedName representation as npm-package-arg for this allowlist.
+      const grant = await request(registry + '-/npm/v1/oidc/token/exchange/package/' + name.replace('/', '%2f'),
         { ...options(value), method: 'POST' });
       await grant.body?.cancel();
       if (grant.status !== 201) throw new Error();
