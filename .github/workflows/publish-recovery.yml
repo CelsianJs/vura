@@ -1,8 +1,6 @@
-name: Recover tagged publication
+name: Verify tagged recovery (no publication)
 
-# Moved from Depot CI (.depot/workflows/publish-recovery.yml) to GitHub-hosted
-# runners on 2026-10-25. Same steps; it publishes without npm provenance, as
-# it did on Depot.
+# Use release.yml on main with the same immutable tag and SHA to publish.
 on:
   workflow_dispatch:
     inputs:
@@ -14,52 +12,30 @@ on:
         description: Full immutable commit SHA resolved by the release tag
         required: true
         type: string
-      dist_tag:
-        description: npm dist-tag to publish under. Empty uses the NPM_DIST_TAG repository variable, else latest.
-        required: false
-        type: string
+
 permissions:
   contents: read
-  id-token: write
-concurrency:
-  group: recover-tagged-publication
-  cancel-in-progress: false
+
 jobs:
-  recover:
+  verify:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'CelsianJs/vura'
     runs-on: ubuntu-latest
+    env:
+      VURA_RELEASE_TAG: ${{ inputs.release_tag }}
+      VURA_RELEASE_COMMIT: ${{ inputs.release_commit }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v6
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.11.0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
-      - name: Verify immutable release payload
-        env:
-          VURA_RELEASE_TAG: ${{ inputs.release_tag }}
-          VURA_RELEASE_COMMIT: ${{ inputs.release_commit }}
-        run: node scripts/assert-release-payload.mjs
+      - run: node scripts/assert-release-payload.mjs
       - run: pnpm install --frozen-lockfile
-      - name: Run complete credential-free release gate
-        run: pnpm release:check
-      - name: Recheck payload and publish not-yet-published packages
-        env:
-          VURA_RELEASE_TAG: ${{ inputs.release_tag }}
-          VURA_RELEASE_COMMIT: ${{ inputs.release_commit }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_DIST_TAG: ${{ inputs.dist_tag || vars.NPM_DIST_TAG || 'latest' }}
-          NPM_PROVENANCE: '1'
-        run: |
-          node scripts/assert-release-payload.mjs
-          node scripts/publish-packages.mjs
-      - run: pnpm verify:registry
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: recovered-registry-smoke
-          path: artifacts/registry-smoke.json
-          if-no-files-found: warn
+      - run: pnpm release:check
+      - run: node scripts/assert-release-payload.mjs
+      - run: echo 'Verification only. Use release.yml on main for trusted publication.'

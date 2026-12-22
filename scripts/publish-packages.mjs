@@ -4,10 +4,19 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { publishPackages } from './package-list.mjs';
+import { assertReleasePayload } from './assert-release-payload.mjs';
+import { prepareArchives, preflightTrust, verifyArchives } from './trusted-release.mjs';
 
 const root = process.cwd();
 const dryRun = process.argv.includes('--dry-run') || process.env.VURA_PUBLISH_DRY_RUN === '1' || process.env.NPM_PUBLISH_DRY_RUN === '1';
 const distTag = process.env.NPM_DIST_TAG || 'latest';
+const prepare = process.argv.includes('--prepare');
+const trusted = process.argv.includes('--trusted');
+if (process.argv.slice(2).some(arg => !['--dry-run', '--prepare', '--trusted'].includes(arg)) ||
+    [prepare, trusted, dryRun].filter(Boolean).length > 1) {
+  throw new Error('Expected only one of --prepare, --trusted or --dry-run');
+}
+if (prepare || trusted) assertReleasePayload(process.env.VURA_RELEASE_TAG, process.env.VURA_RELEASE_COMMIT);
 
 function run(cmd, args, opts = {}) {
   const res = spawnSync(cmd, args, {
@@ -119,7 +128,7 @@ if (planned.length === 0) {
 }
 
 console.log(`Publish plan: ${planned.length} package(s), dist-tag=${distTag}, dry-run=${dryRun ? 'yes' : 'no'}`);
-if (!dryRun) assertPackageWriteAccess(planned);
+if (!dryRun && !prepare && !trusted) assertPackageWriteAccess(planned);
 for (const item of planned) {
   assertVersionNotPublished(item.name, item.version);
 }
@@ -131,14 +140,22 @@ function pnpmPack(pkg, outDir) {
   return isAbsolute(file) ? file : join(outDir, file);
 }
 
-const tmp = await mkdtemp(join(tmpdir(), 'vura-publish-'));
+if (prepare) {
+  prepareArchives(planned, pnpmPack, process.env);
+  console.log('Verified and packaged the release; nothing was published.');
+  process.exit(0);
+}
+const archives = trusted ? verifyArchives(planned, process.env) : null;
+if (trusted) await preflightTrust(planned, process.env);
+const tmp = trusted ? null : await mkdtemp(join(tmpdir(), 'vura-publish-'));
 try {
   const published = [];
-  for (const item of planned) {
+  for (const [index, item] of planned.entries()) {
     console.log(`${dryRun ? 'Dry-run publishing' : 'Publishing'} ${packageSpec(item.name, item.version)} from ${item.pkg}`);
-    const tarball = pnpmPack(item.pkg, tmp);
+    const tarball = trusted ? archives[index] : pnpmPack(item.pkg, tmp);
     const args = ['publish', tarball, '--access', 'public', '--tag', distTag];
     if (dryRun) args.push('--dry-run');
+    if (trusted) args.push('--ignore-scripts', '--registry=https://registry.npmjs.org/');
     // Provenance is EXPLICIT OPT-IN (NPM_PROVENANCE=1), set only by the
     // GitHub-hosted fallback publisher. Env sniffing does not work: Depot CI
     // emulates the full GHA env INCLUDING ACTIONS_ID_TOKEN_REQUEST_URL, but
@@ -159,5 +176,5 @@ try {
     console.log(`  - ${spec}`);
   }
 } finally {
-  await rm(tmp, { recursive: true, force: true });
+  if (tmp) await rm(tmp, { recursive: true, force: true });
 }

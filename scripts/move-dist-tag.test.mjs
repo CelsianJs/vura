@@ -187,14 +187,40 @@ const DIST_TAG_INPUT = `
 const DIST_TAG_ENV = "NPM_DIST_TAG: ${{ inputs.dist_tag || vars.NPM_DIST_TAG || 'latest' }}";
 
 describe('npm dist-tag in the workflows', () => {
-  it.each([
-    ['release.yml', '- run: node scripts/publish-packages.mjs'],
-    ['publish-recovery.yml', '  node scripts/publish-packages.mjs'],
-  ])('%s publishes under the input, else the repository variable, else latest', async (file, marker) => {
-    const source = await workflow(file);
+  it('only publishes the prepared artifacts from a main dispatch in the protected environment', async () => {
+    const source = await workflow('release.yml');
     expect(source).toContain(DIST_TAG_INPUT);
-    expect(step(source, marker)).toContain(`          ${DIST_TAG_ENV}\n`);
+    const publisher = source.split('\n  publish:\n')[1].split('\n  registry:\n')[0];
+    expect(step(publisher, 'node scripts/publish-packages.mjs --trusted')).toContain(DIST_TAG_ENV);
     expect(source.split(DIST_TAG_ENV)).toHaveLength(2);
+    expect(publisher).toContain("github.event_name == 'workflow_dispatch'");
+    expect(publisher).toContain("github.ref == 'refs/heads/main'");
+    expect(publisher).toContain("github.repository == 'CelsianJs/vura'");
+    expect(publisher).toContain('environment: npm-vura');
+    expect(publisher).toContain('needs: prepare');
+    expect(publisher).toContain('id-token: write');
+    expect(source.match(/id-token: write/g)).toHaveLength(1);
+    expect(publisher).toContain('needs.prepare.outputs.digest');
+    expect(publisher).toContain('node scripts/assert-release-payload.mjs');
+    expect(publisher).not.toMatch(/pnpm|npm install|registry-url/);
+    expect(source).not.toMatch(/NODE_AUTH_TOKEN|NPM_TOKEN|run:.*\$\{\{/);
+    expect(source).toContain('needs: [verify, selfhost-audit]');
+    expect(source).toContain('node scripts/publish-packages.mjs --prepare');
+    expect(source).toContain('pnpm release:check');
+    expect(source).toContain('pnpm verify:registry');
+  });
+
+  it('keeps the old recovery entry point verification-only', async () => {
+    const source = await workflow('publish-recovery.yml');
+    expect(source).toContain('node scripts/assert-release-payload.mjs');
+    expect(source).toContain('pnpm release:check');
+    expect(source).not.toMatch(/id-token:|NODE_AUTH_TOKEN|NPM_TOKEN|publish-packages|npm publish|run:.*\$\{\{/);
+  });
+
+  it.each(['release.yml', 'publish-recovery.yml'])('%s pins every action to a full commit', async file => {
+    const refs = [...(await workflow(file)).matchAll(/uses: (\S+)/g)];
+    expect(refs.length).toBeGreaterThan(0);
+    for (const [, ref] of refs) expect(ref).toMatch(/@[0-9a-f]{40}$/);
   });
 
   it('dist-tag.yml runs only on demand, passes its inputs through env, and never publishes', async () => {
