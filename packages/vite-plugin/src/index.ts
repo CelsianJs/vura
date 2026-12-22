@@ -230,6 +230,14 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
     name: 'vite-plugin-then',
     enforce: 'pre',
 
+    // Apply the opt-in before Vite picks FSEvents.
+    config({ server }, { command }) {
+      if (command === 'serve' && process.platform === 'darwin' && server?.watch !== null &&
+          server?.watch?.usePolling === undefined && /^(1|true)$/i.test(process.env.CHOKIDAR_USEPOLLING ?? '')) {
+        return { server: { watch: { usePolling: true } } };
+      }
+    },
+
     async configResolved(config) {
       projectRoot = options.root ?? config.root;
     },

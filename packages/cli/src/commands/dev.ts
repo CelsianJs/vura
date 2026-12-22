@@ -15,7 +15,7 @@ import type { PluginOption } from 'vite';
 import { importBundle, loadEnvFiles } from './shared.js';
 import { loadConfig } from '../config-loader.js';
 import { createDevBundler, type DevBuildOptions, type DevBundle } from './dev-bundles.js';
-import { changedFiles, createStandaloneReload, emptiedFiles, sourceSnapshot, watchStandaloneSource } from './standalone-reload.js';
+import { changedFiles, createStandaloneReload, emptiedFiles, sourceSnapshot, watchMissedSaves, watchStandaloneSource } from './standalone-reload.js';
 import {
   buildStandaloneApiApp,
   devErrorDocument,
@@ -544,6 +544,13 @@ export async function startStandaloneServer(
     rescanTimer.unref();
   }
   const stopWatching = watchStandaloneSource(opts.projectRoot, GLOBAL_HOOKS_FILENAMES, scheduleRescan, sourceRoots);
+  const stopRecovery = process.platform === 'darwin'
+    ? watchMissedSaves(opts.projectRoot, GLOBAL_HOOKS_FILENAMES, sourceRoots, () => {
+        // Don't interrupt a pending save or the empty-file guard.
+        if (rescanPromise) rescanRequested = true;
+        else if (!rescanTimer) scheduleRescan();
+      })
+    : undefined;
   // Catch a save made between the initial source snapshot and watcher setup.
   scheduleRescan();
   let closing: Promise<void> | undefined;
@@ -554,6 +561,7 @@ export async function startStandaloneServer(
       clearTimeout(rescanTimer);
       sourceEvent?.();
       stopWatching();
+      stopRecovery?.();
       reload.close();
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));

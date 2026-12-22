@@ -6,13 +6,15 @@ Vite plugin for [Vura](https://vura.io) — API middleware, route watching, and 
 
 ## What it does
 
-`@celsian/vura-vite-plugin` optionally wires the Vite dev server to your Vura project: it mounts CelsianJS API middleware for `src/api` routes, handles all four page modes, exposes the task admin endpoint (`/__tasks`), and hot-reloads route modules when files change. The default `create-vura` starter uses the standalone `vura dev` server; it does not install Vite or this plugin. Add them and configure the plugin explicitly when you want a Vite development server.
+`create-vura` defaults to standalone `vura dev`. For Vite, install both packages below. This plugin mounts CelsianJS routes (`src/api`) and task admin (`/__tasks`), handles all four page modes and reloads route modules on save.
 
-Static, server, and hybrid pages use the shared Vura renderer, including hooks, page/layout loaders, loader redirects and not-found responses, and opt-in streaming. Hybrid browser bundles rebuild the layout chain and use the serialized loader payload. Client pages receive a browser shell rather than server-rendering their component.
+Static, server and hybrid pages share Vura hooks, page/layout loaders, redirects, 404s and optional streaming. Hybrid bundles rebuild layouts with serialized loader data. Client pages get a browser shell.
 
 `src/middleware.ts` runs before pages, APIs, and static serving. Server actions under `src/actions` are registered at `/__vura/action`, and their browser imports become fetch stubs instead of shipping server code. The native action endpoint enforces same-origin and CSRF checks, **not user authorization**: middleware skips framework-internal endpoints, so enforce session and permission checks inside your action handlers.
 
-Direct HTTP requests for action, API, and middleware source are blocked, including Vite's raw and filesystem URLs; internal server module loading remains available. Source edits rebuild the API/action generation and invalidate browser bundles, including changes to shared dependencies. Deleted or renamed actions stop being callable after a successful rescan without clearing another app's action registry.
+Only the server can load action, API and middleware source, even with Vite raw or filesystem URLs. Shared edits also rebuild APIs and actions and invalidate browser bundles. Rescans retire removed or renamed actions only for this app.
+
+Missed saves on macOS? Try `CHOKIDAR_USEPOLLING=1 vura dev`. Polling costs CPU. Explicit Vite watch settings take precedence.
 
 ## Install
 
