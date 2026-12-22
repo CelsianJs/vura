@@ -77,6 +77,7 @@ describe('vite dev — all four page modes are served', () => {
     expect(html).toContain('<script type="module" src="/_then/pages/app.js"></script>');
     // The component body is NOT server-rendered into the shell.
     expect(html).not.toContain('Client App');
+    expect(html).not.toContain('imagesrcset=');
   });
 
   it('second client page `/stats` serves the SPA shell + its own bundle', async () => {
@@ -85,6 +86,17 @@ describe('vite dev — all four page modes are served', () => {
     const html = await res.text();
     expect(html).toContain('id="loading"');
     expect(html).toContain('<script type="module" src="/_then/pages/stats.js"></script>');
+  });
+
+  it('puts the responsive preload in the client document head before the app mounts', async () => {
+    const res = await fetch(`${base}/stats`);
+    expect(res.status).toBe(200);
+    const [head, body] = (await res.text()).split('</head>');
+    expect(head).toContain('<link rel="preload" as="image" fetchpriority="high" ' +
+      'imagesrcset="/stats-480.webp 480w, /stats.webp?v=1&amp;size=960 960w" ' +
+      'imagesizes="(min-width: 960px) 960px, 100vw" media="(min-width: 768px)">');
+    expect(body).toContain('id="loading"');
+    expect(body).not.toContain('imagesrcset=');
   });
 
   it('client bundle `/_then/pages/app.js` is a valid ESM module that boots the page', async () => {

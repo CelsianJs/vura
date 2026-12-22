@@ -32,8 +32,8 @@ export const USAGE: Record<string, CommandUsage> = {
   },
   build: {
     summary: 'Build the project into dist/ for production',
-    usage: ['vura build'],
-    flags: [],
+    usage: ['vura build [--worker-pages-only]'],
+    flags: [{ name: '--worker-pages-only', description: 'Build only server pages for a Worker. Refuse routes needing a Node server.' }],
   },
   login: {
     summary: 'Authenticate against the Vura Platform',

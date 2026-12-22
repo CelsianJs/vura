@@ -1,31 +1,16 @@
 /**
- * Vura Build Pipeline
+ * The default build emits both the Node entry and the platform functions.
+ * generateServerEntry writes inspectable wiring in entry.source.mjs, which
+ * esbuild bundles into dist/server/entry.js. startVuraServer owns cron and
+ * /__tasks; generateTaskEntry handles serverless task invocations.
  *
- * Takes a route manifest and produces deployment-ready output:
- * 1. Server bundle (Node.js app that handles API routes + SSR pages + tasks)
- * 2. Client bundle (static assets for CDN)
- * 3. Function bundles (one per serverless route, for Lambda/Workers)
- * 4. Task entries (one per task route, for serverless task execution)
- *
- * The adapter then takes these artifacts and generates platform-specific config.
- *
- * Server entry strategy:
- *   generateServerEntry() emits a THIN wiring file that imports startVuraServer
- *   from @celsian/vura-core instead of inlining all runtime code as JS strings.
- *   build() then esbuild-bundles that thin source (bundle:true) into a fully
- *   self-contained dist/server/entry.js that includes vura-core + celsian + what-fw.
- *   The thin source is also written as entry.source.mjs for inspection.
- *
- * Task cron scheduling and admin endpoints (/__tasks) are handled by
- * startVuraServer via celsian app.cron.  Task routes are passed
- * in apiRoutes; createApiApp skips them for HTTP; startVuraServer wires them
- * to cron and the /__tasks admin layer.  generateTaskEntry remains for
- * serverless/adapter invocation paths.
+ * buildWorkerPages is a separate target: an incomplete Worker is an error,
+ * never permission to publish a deployment without its required Node entry.
  */
 
 import type { PluginBuild } from 'esbuild';
 import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { join, dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMissingDir, type RouteManifest, type ApiRoute, type PageRoute } from './manifest.js';
@@ -40,7 +25,7 @@ import { PARSE_BODY_SOURCE } from './body-parser.js';
 import { taskNameFromPattern } from './task-route.js';
 import { checkSecurityConfig, resolveSecurityHeaders, securityHeadersSource, type SecurityConfig } from './security-headers.js';
 import { hashKey, type BuildCache } from './build-cache.js';
-import { emitPlatformFunctions } from './function-build.js';
+import { emitPlatformFunctions, FUNCTION_SOURCES_DIR, serverlessPagesOf } from './function-build.js';
 import { NODE_REQUIRE_BANNER, UNAVAILABLE, WORKER_CONDITIONS, WORKER_MAIN_FIELDS, nodeBuiltinsPlugin, workerNodeBuiltinsPlugin } from './node-builtins.js';
 import type { FunctionArtifact } from '@celsian/vura-contract';
 
@@ -601,17 +586,42 @@ export interface BuildResult {
   manifest: RouteManifest;
 }
 
+/** A fresh CLI staging tree only. Never claim Node output exists for this target. */
+export async function buildWorkerPages(
+  input: RouteManifest, config: VuraConfig, projectRoot: string, outDir: string,
+): Promise<Omit<BuildResult, 'serverEntry'> & { serverEntry: null }> {
+  const manifest = readNodeManifest(input);
+  const fail = () => new Error('--worker-pages-only requires every page to run in one Worker. Use vura build for a full server build.');
+  if (config.adapter || config.build?.workerFunctions === false || manifest.middleware ||
+      manifest.api.length || manifest.actions?.length || manifest.layouts.length || findGlobalHooksFile(projectRoot) ||
+      !manifest.pages.length || serverlessPagesOf(manifest).length !== manifest.pages.length) throw fail();
+  const functionsDir = join(outDir, 'functions');
+  // Never mix a partial Worker build with a previously emitted Node entry.
+  if (existsSync(join(outDir, 'server'))) throw fail();
+  await mkdir(functionsDir);
+  await writeFile(join(functionsDir, 'package.json'), '{\n  "type": "module"\n}\n');
+  const result = await emitPlatformFunctions({
+    manifest, projectRoot, outDir, corePackageDir: CORE_PACKAGE_DIR, security: config.security,
+    bodyLimit: checkBodyLimit(config.api?.bodyLimit, 'vura.config api.bodyLimit'),
+    // Cached function metadata does not verify the emitted bundle. Always
+    // validate fresh output when there is no Node fallback.
+    strictPages: true,
+  });
+  const worker = result.functions?.[0];
+  const routes = new Set(manifest.pages.map(p => p.urlPattern));
+  if (!worker || result.functions?.length !== 1 || worker.kind !== 'pages' || routes.size !== manifest.pages.length ||
+      !worker.routes.every(r => routes.delete(r.pattern)) || routes.size) throw fail();
+  const bundle = lstatSync(join(functionsDir, 'vura_pages', 'index.js'));
+  if (!bundle.isFile() || !bundle.size) throw fail();
+  await rm(join(functionsDir, FUNCTION_SOURCES_DIR), { recursive: true, force: true });
+  const output = readNodeManifest({ ...manifest, functions: result.functions });
+  await writeFile(join(outDir, 'manifest.json'), JSON.stringify(output, null, 2));
+  return { serverEntry: null, functions: [], taskEntries: [], platformFunctions: result.functions, manifest: output };
+}
+
 /**
- * Run the Vura build pipeline.
- *
- * 1. Bundle API, server page, layout, middleware and action modules
- * 2. Generate server entry (for hot server deployment)
- * 3. Generate function entries (for serverless deployment)
- * 4. Generate task entries (for serverless task execution)
- * 4b. Emit the pages, actions and middleware functions (function-build.ts)
- * 5. Write manifest.json, with its `functions` table, then remove outputs
- *    this build did not write
- * 6. Run adapter.buildEnd() if configured
+ * Build the Node entry, functions and tasks, reconcile stale files, then run
+ * the configured adapter against the final manifest and output tree.
  */
 export async function build(
   manifest: RouteManifest,

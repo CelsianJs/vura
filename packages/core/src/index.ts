@@ -90,6 +90,7 @@ export {
 } from './adapter-pages.js';
 
 export type { PageAsset } from './adapter-pages.js';
+export type { ImagePreload } from './document.js';
 
 export {
   renderStaticPages,

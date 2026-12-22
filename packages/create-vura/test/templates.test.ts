@@ -124,6 +124,16 @@ describe('create-vura templates', () => {
     expect(files['README.md']).toContain('--hot');
     expect(files['README.md']).toContain("compute: { class: 'dedicated' }");
     expect(files['README.md']).toContain('--tasks');
+    expect(files['README.md']).toContain('access code');
+    expect(files['README.md']).not.toContain('npm install @celsian/vura-adapter-vura');
+  });
+
+  it('scaffolds the chat route used in every WebSocket self-host walkthrough', () => {
+    for (const name of ['node-vps', 'docker', 'railway', 'fly']) {
+      const guide = readFileSync(new URL(`../../../docs-site/pages/self-host/${name}.md`, import.meta.url), 'utf8');
+      expect(guide, name).toContain('/api/chat');
+      expect(guide, name).toContain('npm create vura@latest my-app -- --hot');
+    }
   });
 
   it('does not claim the starter ships a CelsianJS integration', () => {

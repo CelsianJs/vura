@@ -34,7 +34,7 @@ import { h, type Component, type VNode, type VNodeChild } from 'what-framework';
 // document.js, not static-render.js: this module is bundled into the
 // Cloudflare Worker and the Lambda pages function, and static-render.js
 // imports node:fs/promises at module scope, which does not resolve there.
-import { wrapDocument, documentShell, DEFAULT_PAGE_TITLE, type DocumentOptions } from '../document.js';
+import { wrapDocument, documentShell, pageDocument, type DocumentOptions } from '../document.js';
 import { buildVuraCacheTagHeader } from './cache-tags.js';
 import { compilePageRoutes, matchPageRoute, queryFromUrl } from '../match.js';
 import {
@@ -60,7 +60,7 @@ export { NOT_FOUND_HTML };
 export type PageComponent = Component<Record<string, unknown>>;
 
 /** The `export const page` fields the runtime reads at request time. */
-export interface PageModuleConfig extends Partial<Pick<DocumentOptions, 'title' | 'meta' | 'styles' | 'scripts' | 'head' | 'lang' | 'dir'>> {
+export interface PageModuleConfig extends Partial<Omit<DocumentOptions, 'preloads' | 'bodyEnd'>> {
   streaming?: boolean;
   [key: string]: unknown;
 }
@@ -306,36 +306,18 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
     }
 
     const { vnode, pageConfig, byId, page } = prepared;
-    if (request.method === 'HEAD') {
-      // Resolve loader control flow, but do not render or start a stream that
-      // has no reader. HEAD must bypass ISR just like its corresponding GET.
-      return new Response(null, {
-        status: 200,
-        headers: {
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'private, no-store',
-          'x-accel-buffering': 'no',
-        },
-      });
-    }
-    const { open, close } = documentShell({
-      title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
-      meta: pageConfig.meta ?? [],
-      styles: pageConfig.styles ?? [],
-      scripts: [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(page) ?? [])],
-      head: pageConfig.head ?? '',
-      lang: pageConfig.lang,
-      dir: pageConfig.dir,
-      bodyEnd: serializeLoaderPayload(byId),
-    });
-
+    // Streaming bypasses ISR. Leave framing to the host (HTTP/2 forbids transfer-encoding).
+    const headers = {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'private, no-store',
+      'x-accel-buffering': 'no',
+    };
+    // Resolve loader control flow on HEAD, but never start a stream with no reader.
+    if (request.method === 'HEAD') return new Response(null, { headers });
+    const scripts = [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(page) ?? [])];
+    const { open, close } = documentShell(pageDocument(pageConfig, scripts, serializeLoaderPayload(byId)));
     const encoder = new TextEncoder();
-    // A reader that goes away mid-stream is a normal event, not a failure: the
-    // visitor navigated, closed the tab, or hit stop. Without this flag the
-    // `enqueue` that follows throws `ERR_INVALID_STATE`, and the catch below
-    // reported every such disconnect as "render failed mid-document" with a
-    // stack trace. That is noise on the most common interruption there is, and
-    // it buries the real render failures it exists to surface.
+    // A reader disconnect isn't a render failure, even when enqueue races cancel.
     let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
       cancel() {
@@ -378,21 +360,7 @@ export function createVuraStreamRoute(options: RenderRouteOptions = {}) {
       },
     });
 
-    return new Response(body, {
-      status: 200,
-      headers: {
-        'content-type': 'text/html; charset=utf-8',
-        // Streaming bypasses ISR, even when a page declares revalidate. Its
-        // request-specific loader output must not be stored by a shared cache.
-        'cache-control': 'private, no-store',
-        // No content-length: the length is not known until the last chunk, and
-        // omitting it is what makes the host chunk the response. Setting
-        // `transfer-encoding` by hand instead would be wrong twice over: HTTP/2
-        // forbids the header outright, and the Lambda adapter would echo it
-        // into the response payload.
-        'x-accel-buffering': 'no',
-      },
-    });
+    return new Response(body, { headers });
   };
 }
 
@@ -417,17 +385,9 @@ export function createVuraRenderRoute(options: RenderRouteOptions = {}) {
         route, params, query, path, request, () => { usedRequest = true; },
       );
 
-      // Produce full HTML document
-      const html = wrapDocument(renderToString(vnode), {
-        title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
-        meta: pageConfig.meta ?? [],
-        styles: pageConfig.styles ?? [],
-        scripts: [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(p) ?? [])],
-        head: pageConfig.head ?? '',
-        lang: pageConfig.lang,
-        dir: pageConfig.dir,
-        bodyEnd: serializeLoaderPayload(byId),
-      });
+      const rendered = renderToString(vnode);
+      const scripts = [...(pageConfig.scripts ?? []), ...(options.extraScripts?.(p) ?? [])];
+      const html = wrapDocument(rendered, pageDocument(pageConfig, scripts, serializeLoaderPayload(byId)));
 
       // tags come from route.page (= routeMatch.config), not the render return,
       // but we echo them back for any cache engines that read the result.

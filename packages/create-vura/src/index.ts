@@ -328,7 +328,7 @@ npm run typecheck  # tsc --noEmit
 
 ## What deploys where
 
-Everything in this scaffold runs on Vura's free tier:
+The default starter uses free-tier routes:
 
 | File | Runs as |
 |---|---|
@@ -341,10 +341,9 @@ Everything in this scaffold runs on Vura's free tier:
 \`npm run build\` writes a Node server to \`dist/\`. Start it with
 \`NODE_ENV=production node dist/server/entry.js\` (guides: https://vura.io/self-host/).
 
-To deploy to the Vura Platform instead:
+The Vura Platform adapter is included. Sign-up requires a beta access code.
 
 \`\`\`sh
-npm install @celsian/vura-adapter-vura
 npx vura login
 npx vura projects create ${projectName}
 npm run build

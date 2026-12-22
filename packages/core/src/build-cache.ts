@@ -6,8 +6,8 @@
 
 import { createHash } from 'node:crypto';
 import { constants as fsConstants, existsSync, statSync } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { VuraConfig } from './config.js';
 import type { PrecompressCache } from './precompress.js';
@@ -43,6 +43,7 @@ interface StageManifest<M = unknown> {
   key: string;
   inputs: Record<string, string>;
   outputs: string[];
+  workerDigests?: Record<string, string>;
   meta?: M;
 }
 
@@ -69,15 +70,11 @@ const sha256 = (data: string | Uint8Array): string => createHash('sha256').updat
 
 function isVirtualInput(key: string): boolean {
   if (key.includes('__vura-client-entry__.js')) return true;
-  const colon = key.indexOf(':');
-  if (colon <= 0 || (colon === 1 && /^[A-Za-z]:[\\/]/.test(key))) return false;
-  const s = key.indexOf('/'), b = key.indexOf('\\');
-  const firstSep = s === -1 ? b : b === -1 ? s : Math.min(s, b);
-  return firstSep === -1 || colon < firstSep;
+  // esbuild namespaces precede any separator; Windows drive letters do not count.
+  return /^[^:/\\]+:/.test(key) && !/^[A-Za-z]:[\\/]/.test(key);
 }
 
 async function runBounded<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  if (items.length === 0) return;
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (next < items.length) await fn(items[next++]!);
@@ -86,12 +83,8 @@ async function runBounded<T>(items: readonly T[], limit: number, fn: (item: T) =
 
 async function cloneFile(src: string, dst: string, dirs: Map<string, Promise<unknown>>): Promise<void> {
   const dir = dirname(dst);
-  let mk = dirs.get(dir);
-  if (!mk) {
-    mk = mkdir(dir, { recursive: true });
-    dirs.set(dir, mk);
-  }
-  await mk;
+  if (!dirs.has(dir)) dirs.set(dir, mkdir(dir, { recursive: true }));
+  await dirs.get(dir);
   await copyFile(src, dst, fsConstants.COPYFILE_FICLONE);
 }
 
@@ -139,31 +132,26 @@ export async function createBuildCache(projectRoot: string, options: BuildCacheO
   ]);
 
   const precompress = createPrecompressCache(join(cacheDir, 'precompress'), disabled);
-  if (disabled) {
-    return {
-      enabled: false, envKey, precompress,
-      async tryRestoreStage() { return null; },
-      async saveStage() {},
-      async flush() {},
-    };
-  }
 
   const pendingSaves: Promise<void>[] = [];
   const normInput = (rawKey: string, outDir: string): string => {
-    const abs = isAbsolute(rawKey) ? resolve(rawKey) : resolve(projectRoot, rawKey);
+    const abs = resolve(projectRoot, rawKey);
     const outPrefix = outDir.endsWith(sep) ? outDir : outDir + sep;
     return abs.startsWith(outPrefix) ? '@out/' + relative(outDir, abs).split(sep).join('/') : abs;
   };
   const resolveInput = (stored: string, outDir: string) => stored.startsWith('@out/') ? join(outDir, stored.slice(5)) : stored;
 
   return {
-    enabled: true,
-    envKey,
-    precompress,
+    enabled: !disabled, envKey, precompress,
     async tryRestoreStage<M = undefined>(stage: string, stageKey: string, targetDir: string, outDir: string) {
+      if (disabled) return null;
       let record: StageManifest<M>;
       try { record = JSON.parse(await readFile(join(cacheDir, `${stage}.json`), 'utf8')) as StageManifest<M>; } catch { return null; }
       if (!record || record.key !== stageKey || !Array.isArray(record.outputs) || !record.inputs) return null;
+      const digests = stage === 'platform-functions' ? record.workerDigests : undefined;
+      if (stage === 'platform-functions' && (!digests || Object.keys(digests).length !== record.outputs.length ||
+        new Set(record.outputs).size !== record.outputs.length || record.outputs.some(rel =>
+          !Object.hasOwn(digests, rel) || !/^[^./\\][^/\\]*\/(index|middleware)\.js$/.test(rel)))) return null;
 
       let matched = true;
       await runBounded(Object.entries(record.inputs), 32, async ([stored, expected]) => {
@@ -174,13 +162,22 @@ export async function createBuildCache(projectRoot: string, options: BuildCacheO
       const stageDir = join(cacheDir, stage);
       const dirs = new Map<string, Promise<unknown>>();
       const copied: string[] = [];
-      try {
-        await runBounded(record.outputs, 32, async (rel) => {
+      // Drain all copies before cleanup so a late clone cannot race a rebuild.
+      await runBounded(record.outputs, 32, async (rel) => {
+        if (!matched) return;
+        try {
+          const src = join(stageDir, rel);
           const dst = join(targetDir, rel);
-          await cloneFile(join(stageDir, rel), dst, dirs);
+          if (digests) {
+            const file = await lstat(src);
+            if (!file.isFile() || !file.size) { matched = false; return; }
+          }
+          await cloneFile(src, dst, dirs);
           copied.push(dst);
-        });
-      } catch {
+          if (digests && sha256(await readFile(dst)) !== digests[rel]) matched = false;
+        } catch { matched = false; }
+      });
+      if (!matched) {
         await runBounded(copied, 32, (dst) => rm(dst, { force: true }).catch(() => {}));
         return null;
       }
@@ -188,6 +185,7 @@ export async function createBuildCache(projectRoot: string, options: BuildCacheO
     },
 
     async saveStage<M = undefined>(stage: string, stageKey: string, metafileInputs: Iterable<string>, targetDir: string, outDir: string, outputRelPaths: string[], meta?: M) {
+      if (disabled) return;
       const task = (async () => {
         try {
           const inputs: Record<string, string> = {};
@@ -205,14 +203,19 @@ export async function createBuildCache(projectRoot: string, options: BuildCacheO
           const tmpStage = join(cacheDir, `.${stage}.tmp-${stamp}`);
           await mkdir(tmpStage, { recursive: true });
           const dirs = new Map<string, Promise<unknown>>();
-          await runBounded(outputRelPaths, 32, (rel) => cloneFile(join(targetDir, rel), join(tmpStage, rel), dirs));
+          const workerDigests: Record<string, string> | undefined = stage === 'platform-functions' ? {} : undefined;
+          await runBounded(outputRelPaths, 32, async (rel) => {
+            const file = join(tmpStage, rel);
+            await cloneFile(join(targetDir, rel), file, dirs);
+            if (workerDigests) workerDigests[rel] = sha256(await readFile(file));
+          });
           const stageDir = join(cacheDir, stage);
           await rm(stageDir, { recursive: true, force: true });
           await rename(tmpStage, stageDir);
 
           const manifestPath = join(cacheDir, `${stage}.json`);
           const tmpManifest = `${manifestPath}.tmp-${stamp}`;
-          await writeFile(tmpManifest, JSON.stringify({ key: stageKey, inputs, outputs: outputRelPaths, meta } satisfies StageManifest<M>));
+          await writeFile(tmpManifest, JSON.stringify({ key: stageKey, inputs, outputs: outputRelPaths, workerDigests, meta } satisfies StageManifest<M>));
           await rename(tmpManifest, manifestPath);
         } catch { /* best-effort */ }
       })();

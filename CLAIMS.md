@@ -102,6 +102,26 @@ support. Reader adoption and registry publication are separate release gates.
 
 ## Sign-off
 
+### 0.12.2 candidate · scoped factual review, 2026-12-22
+
+Codex checked the release changes against the generated docs and a clean
+Node 22 consumer using all nine 0.12.2 tarballs. No workspace links were
+needed. The default starter and the explicit `--hot --tasks` variant built;
+the latter provided the chat route used by the WebSocket guides. The
+packaged CLI accepted a server-page-only Worker project without Node output
+and refused mixed cases without replacing the previous build. Literal
+responsive preloads appeared in the document head; invalid inputs failed.
+Standalone and Vite development picked up edits on this Mac.
+
+Evidence: `pnpm verify:publish`, `pnpm package:size`, the release PR's
+packed walkthrough, and tests in `packages/core/test/preload-images.test.ts`,
+`packages/cli/test/worker-pages-only.test.ts` and
+`packages/create-vura/test/templates.test.ts`. The docs build passed all
+44 local checks; all 11 distinct vura.io destinations in package READMEs
+returned the intended pages. No hosted speed claim, provider-side
+provisioning, registry publication or production release is inferred from
+this candidate review. The native compiler prototype stays private.
+
 ### October 8 source-candidate package-size ledger
 
 The existing `pnpm package:size` gate rejected the added development-runtime

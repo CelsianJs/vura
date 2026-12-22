@@ -12,7 +12,7 @@ Supports all route kinds: serverless, hot (WebSocket), task.
 ### 1. Scaffold and build
 
 ```sh
-npm create vura@latest my-app
+npm create vura@latest my-app -- --hot
 cd my-app
 npm install
 npm run build

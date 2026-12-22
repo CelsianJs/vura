@@ -2,6 +2,8 @@
  * Tests for startVuraServer — the top-level runtime compositor.
  *
  * Uses port: 0 so the OS assigns a free port; srv.port is the actual value.
+ * Except when testing bind defaults, match the IPv4 client explicitly.
+ * On macOS an IPv6 wildcard can share a port with another IPv4 listener.
  * Signal handlers are NOT installed (installSignalHandlers: false, which is
  * also the default when NODE_ENV === 'test') to avoid accumulation across tests.
  */
@@ -145,6 +147,7 @@ describe('startVuraServer', () => {
   it('composes api + pages + health on one port', async () => {
     srv = await startVuraServer({
       port: 0,
+      host: '127.0.0.1',
       apiRoutes: [
         {
           urlPattern: '/api/ping',
@@ -189,6 +192,7 @@ describe('startVuraServer', () => {
   it('returns 503 during shutdown for new requests', async () => {
     srv = await startVuraServer({
       port: 0,
+      host: '127.0.0.1',
       apiRoutes: [],
       pages: [],
       cache: {},
@@ -218,6 +222,7 @@ describe('startVuraServer', () => {
     let renders = 0;
     srv = await startVuraServer({
       port: 0,
+      host: '127.0.0.1',
       apiRoutes: [],
       pages: [
         {
@@ -273,6 +278,7 @@ describe('startVuraServer', () => {
   it('ISR: sanitises declared tags in the emitted cache-tag headers end-to-end', async () => {
     srv = await startVuraServer({
       port: 0,
+      host: '127.0.0.1',
       apiRoutes: [],
       pages: [
         {
@@ -305,6 +311,7 @@ describe('startVuraServer', () => {
   it('500 handler: returns JSON error when writeWebResponse throws (monkeypatched)', async () => {
     srv = await startVuraServer({
       port: 0,
+      host: '127.0.0.1',
       apiRoutes: [],
       pages: [
         {
@@ -331,6 +338,7 @@ describe('startVuraServer', () => {
   it('health check returns framework: Vura', async () => {
     srv = await startVuraServer({
       port: 0,
+      host: '127.0.0.1',
       apiRoutes: [],
       pages: [],
       cache: {},
@@ -342,6 +350,7 @@ describe('startVuraServer', () => {
   it('unknown paths return 404', async () => {
     srv = await startVuraServer({
       port: 0,
+      host: '127.0.0.1',
       apiRoutes: [],
       pages: [],
       cache: {},

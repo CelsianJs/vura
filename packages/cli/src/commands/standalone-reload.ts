@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readdirSync, watch, type FSWatcher } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
+import { lstat, readFile, readdir } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join, sep } from 'node:path';
 import { isMissingPath } from './shared.js';
@@ -196,6 +196,52 @@ function watchDirectories(dir: string, changed: () => void): { close(): void } {
   };
   add(dir);
   return { close: () => unwatch(dir) };
+}
+
+// macOS fallback. Only the regular rescan reads and validates file contents.
+export function watchMissedSaves(
+  root: string, hooks: readonly string[], roots: readonly string[], reconcile: () => void, interval = 750,
+): () => void {
+  let previous: string | null | undefined;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const paths = [...roots, ...hooks.filter(f => !roots.some(dir => f === dir || f.startsWith(dir + '/')))];
+  async function inspect(): Promise<void> {
+    const start = performance.now();
+    const stack = [...paths];
+    const stamps: string[] = [];
+    try {
+      while (!stopped && stack.length) {
+        const checks = await Promise.allSettled(stack.splice(-32).map(async file => {
+          const path = join(root, file);
+          try {
+            const st = await lstat(path, { bigint: true });
+            if (stopped) return;
+            if (st.isDirectory()) {
+              stamps.push('dir:' + file);
+              for (const name of await readdir(path)) stack.push(file + '/' + name);
+            } else if (st.isFile()) {
+              stamps.push(`file:${st.ino}:${st.ctimeNs}:${st.mtimeNs}:${st.size}:${file}`);
+            }
+          } catch (err) { if (!isMissingPath(err)) throw err; }
+        }));
+        for (const check of checks) if (check.status === 'rejected') throw check.reason;
+      }
+      if (stopped) return;
+      const stamp = stamps.sort().join('\0');
+      // Recheck on startup too: this walk can race an edit.
+      if (stamp !== previous) reconcile();
+      previous = stamp;
+    } catch {
+      if (previous !== null && !stopped) reconcile();
+      previous = null; // Retry on recovery, not on each failed poll.
+    } finally {
+      const delay = Math.max(interval, Math.ceil((performance.now() - start) * 10));
+      if (!stopped) timer = setTimeout(inspect, delay).unref();
+    }
+  }
+  void inspect();
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
 /** Watch source trees and reattach when their root directories are replaced. */

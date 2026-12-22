@@ -396,6 +396,7 @@ function reachable(meta: Metafile, roots: string[]): Set<string> {
  * calls for, and each API function's middleware.js.
  */
 export async function emitPlatformFunctions(options: {
+  strictPages?: boolean;
   manifest: RouteManifest;
   projectRoot: string;
   outDir: string;
@@ -535,6 +536,7 @@ export async function emitPlatformFunctions(options: {
     try {
       return await requestTimeCodeGeneration(await readFile(item.outfile, 'utf8'), inputs);
     } catch (error) {
+      if (options.strictPages) throw new Error('--worker-pages-only could not verify the Worker', { cause: error });
       warnings.push(`${metaKey(item.outfile)} could not be checked for code generation: ${firstError(error)}.`);
       return [];
     }
@@ -564,6 +566,7 @@ export async function emitPlatformFunctions(options: {
     // reach, as in generated code, is every page's.
     const uses = (await usesIn(pagesUnit)).filter(use => fromPage(use.file) || !middlewareGraph.has(use.file ?? ''));
     const flagged = new Map<PageRoute, CodeGenerationUse[]>();
+    if (options.strictPages && uses.length) throw new Error(`--worker-pages-only refused ${describe(uses)}`);
     for (const page of pages) {
       const own = uses.filter(use => !fromPage(use.file) || pageGraphs.get(page)!.has(use.file!));
       if (own.length === 0 || kept.has(page)) continue;

@@ -55,6 +55,12 @@ That is the default scaffold. With `vite` installed in the project, `vura dev` r
 
 File changes in the configured API and page directories are picked up without restart. Type changes to route config (e.g. changing `kind`) require a page reload.
 
+On macOS, the standalone server also checks source metadata for saves missed
+by native file notifications. It only reloads when content changes and the new
+generation builds successfully. If you use Vite and a save is missed on a
+mounted or busy filesystem, try `CHOKIDAR_USEPOLLING=1 vura dev`.
+Polling can use more CPU; prefer native events where reliable.
+
 Without Vite, a save rebuilds only the bundles that import the changed file, and open pages reload once all of them build. Other modules keep their instance, and their module-level state, until a file they import changes. Adding, removing or reconfiguring a route rebuilds everything. While a save fails to build, the dev server keeps serving the last version that built and prints the error. When a page or loader throws at request time, both standalone `vura dev` and the Vite plugin render an escaped HTML error overlay showing the error name, message, source location, and stack trace (production responses remain masked).
 
 Request URLs are parsed with the same `parseIncomingUrl` guard used in production, rejecting malformed `Host` headers and protocol-relative targets (`//evil.com`) with `400 Bad Request`. Repeated query parameters (`?tag=a&tag=b`) are passed as arrays to pages, API routes, and middleware, matching production. Set `VURA_CORS_ORIGIN` (legacy `THEN_CORS_ORIGIN` is still accepted) to enable automatic CORS headers and preflight responses during standalone development.
@@ -71,7 +77,15 @@ Build the project for production.
 vura build
 ```
 
-No flags. Reads the first project config it finds in the current directory: `vura.config.js`, `vura.config.mjs`, then `vura.config.ts`. TypeScript config works on all supported Node lines. See the [config reference](/reference/config/).
+Reads the first project config it finds in the current directory: `vura.config.js`, `vura.config.mjs`, then `vura.config.ts`. TypeScript config works on all supported Node lines. See the [config reference](/reference/config/).
+
+For a server-page-only deployment to Vura Workers, `vura build --worker-pages-only`
+skips generating the Node server and its duplicate page bundles. It checks
+every page against the generated Worker route table. An app with a custom
+adapter, middleware, hooks, layouts, API routes, actions, disabled Workers
+or a page outside that Worker needs the normal build. If a page cannot
+be bundled, the command fails without replacing the previous `dist/`.
+Run `vura build` without the flag for Node hosting or a mixed deployment.
 
 **Expected output:**
 
