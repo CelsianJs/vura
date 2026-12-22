@@ -9,6 +9,7 @@ import {
   hasLegacyServerImport,
 } from '@celsian/vura-compiler';
 import type { VuraConfig } from './config.js';
+import { preloadImages, type ImagePreload } from './document.js';
 import { ACTIONS_DIR, actionModuleId, extractActionExports } from './actions-build.js';
 
 // Keep existing core type imports compatible while the contract owns the DTO.
@@ -51,6 +52,8 @@ export function extractPageConfig(source: string, defaultMode: PageMode = 'stati
   let mode = defaultMode;
   const code = maskNonCode(source);
   const config = readPageConfig(source, code);
+  // Validate literal hints before publishing a server page that cannot render.
+  if (config.imagePreloads !== undefined) preloadImages(config.imagePreloads as unknown as ImagePreload[]);
   const modeWasDeclared = typeof config.mode === 'string' && isPageMode(config.mode);
   if (modeWasDeclared) {
     mode = config.mode as PageMode;

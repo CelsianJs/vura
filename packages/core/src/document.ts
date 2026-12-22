@@ -20,6 +20,7 @@ export interface DocumentOptions {
    * parsing each one.
    */
   preloads?: string[];
+  imagePreloads?: readonly ImagePreload[];
   head: string;
   /**
    * Markup appended after the app root and before the script tags.
@@ -39,6 +40,48 @@ export interface DocumentOptions {
    * case, are written; anything else is left off, and the browser's default is `ltr`.
    */
   dir?: string;
+}
+
+/** Whitelist the same page fields in prerendered, buffered and streamed HTML. */
+export function pageDocument(config: Partial<DocumentOptions>, scripts: string[], bodyEnd: string, preloads?: string[]): DocumentOptions {
+  const { title, meta, styles, head, lang, dir } = config;
+  return { title: title ?? DEFAULT_PAGE_TITLE, meta: meta ?? [], styles: styles ?? [], head: head ?? '',
+    lang, dir, scripts, bodyEnd, preloads, imagePreloads: config.imagePreloads };
+}
+
+export type ImagePreload = { media?: string } & (
+  | { href: string; srcset?: never; sizes?: never }
+  | { href?: never; srcset: string; sizes: string }
+);
+
+const path = /^\/(?!\/)[^\s\\,\x00-\x1f\x7f]+$/;
+const text = (s: unknown): s is string => typeof s === 'string' && !!s.trim();
+
+/** Public, origin-relative assets only. No fallback href for responsive images. */
+export function preloadImages(images: readonly ImagePreload[]): string {
+  if (!Array.isArray(images)) throw new Error('Expected an array of image preloads');
+  const tags = new Set<string>();
+  for (const entry of images) {
+    if (!entry || typeof entry !== 'object') throw new Error('Invalid image preload');
+    const { href, srcset, sizes, media } = entry;
+    let attrs: string;
+    if (text(srcset) && text(sizes) && href === undefined) {
+      const widths = new Set<string>();
+      for (const candidate of srcset.split(',')) {
+        const [url, width, extra] = candidate.trim().split(/\s+/);
+        if (!url || !path.test(url) || !width || !/^[1-9]\d*w$/.test(width) || widths.has(width) || extra)
+          throw new Error('Image preload needs local paths with distinct width descriptors');
+        widths.add(width);
+      }
+      attrs = 'imagesrcset="' + escapeHtml(srcset) + '" imagesizes="' + escapeHtml(sizes) + '"';
+    } else if (text(href) && path.test(href) && srcset === undefined && sizes === undefined) {
+      attrs = 'href="' + escapeHtml(href) + '"';
+    } else throw new Error('Image preload expects href or srcset and sizes');
+    if (media !== undefined && !text(media)) throw new Error('Invalid image preload media condition');
+    if (media) attrs += ' media="' + escapeHtml(media) + '"';
+    tags.add('<link rel="preload" as="image" fetchpriority="high" ' + attrs + '>');
+  }
+  return [...tags].join('\n');
 }
 
 const DIRECTIONS = new Set(['ltr', 'rtl', 'auto']);
@@ -88,7 +131,7 @@ export function documentShell(opts: DocumentOptions): { open: string; close: str
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>${escapeHtml(opts.title)}</title>
     ${metaTags}
-    ${styleTags}
+    ${preloadImages(opts.imagePreloads ?? [])}${styleTags}
     ${preloadTags}${opts.head}
 </head>
 <body>

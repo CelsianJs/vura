@@ -287,6 +287,31 @@ Per mode, that means:
 
 This dispatch order is locked in by the self-host audit (`tests/self-host-audit/`, assertions A10–A12): one booted entry serves a static `/`, a client shell + bundle, and a prerendered hybrid page, alongside the API/ISR/WebSocket/task assertions A0–A9.
 
+## Preload a hero image
+
+Set `page.imagePreloads` on the page that needs the image. Vura emits a high-priority `<link rel="preload" as="image">` in the document head, including on streamed and Worker-rendered pages. It does not add a client script. The hint only starts a download; keep the image and its alt text in the page.
+
+```tsx
+export const page = {
+  mode: 'server',
+  imagePreloads: [{
+    srcset: '/images/hero-480.webp 480w, /images/hero-960.webp 960w',
+    sizes: '(min-width: 960px) 960px, 100vw',
+    media: '(min-width: 768px)',
+  }],
+};
+
+export default function Home() {
+  const hero = page.imagePreloads[0];
+  return <img src="/images/hero-960.webp" srcset={hero.srcset} sizes={hero.sizes}
+    width="960" height="640" fetchpriority="high" alt="The studio at sunrise" />;
+}
+```
+
+Use literal values so the build can validate them. For a single image or a video poster, use `imagePreloads: [{ href: '/images/poster.jpg' }]`. For responsive images, supply `srcset` and `sizes` together, without `href`. Match the rendered image's candidate list and sizes exactly. Only origin-relative paths starting with one slash and distinct positive integer width descriptors such as `480w` are supported. Encode spaces and commas in paths.
+
+The optional `media` condition restricts the **preload**, not what the image itself fetches. Omit it for an always-visible hero. Avoid preloading offscreen images; each distinct hint competes with critical resources. Identical hints on a page are emitted once. With no hints the document markup is unchanged.
+
 ## Document shell escaping
 
 When Vura wraps prerendered and server-rendered pages in its HTML document shell (`documentShell`), all metadata and asset references are escaped by default:

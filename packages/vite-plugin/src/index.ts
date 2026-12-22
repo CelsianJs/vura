@@ -788,6 +788,7 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
               styles: pageConfig.styles ?? [],
               scripts: [...(pageConfig.scripts ?? []), browserScriptPath(matched.page)],
               head: pageConfig.head ?? '',
+              imagePreloads: pageConfig.imagePreloads,
               lang: pageConfig.lang,
               dir: pageConfig.dir,
               bodyEnd: await clientLayoutPayload(matched.page, layoutModules),

@@ -28,7 +28,7 @@ import {
   type LoaderSegment,
 } from './runtime/loader.js';
 import { extractPageConfig, type PageRoute } from './manifest.js';
-import { documentShell, wrapDocument, escapeHtml, formatDevErrorHtml, DEFAULT_PAGE_TITLE, CLIENT_PAGE_SHELL } from './document.js';
+import { pageDocument, documentShell, wrapDocument, escapeHtml, formatDevErrorHtml, DEFAULT_PAGE_TITLE, CLIENT_PAGE_SHELL } from './document.js';
 import type { DocumentOptions } from './document.js';
 import type { PageComponent, PageModuleConfig } from './runtime/pages.js';
 
@@ -310,18 +310,7 @@ async function renderOnePage(
     }
   }
 
-  // Wrap in full HTML document
-  const html = wrapDocument(bodyHtml, {
-    title: pageConfig.title ?? DEFAULT_PAGE_TITLE,
-    meta: pageConfig.meta ?? [],
-    styles: pageConfig.styles ?? [],
-    scripts,
-    preloads,
-    head: pageConfig.head ?? '',
-    lang: pageConfig.lang,
-    dir: pageConfig.dir,
-    bodyEnd: loaderPayload,
-  });
+  const html = wrapDocument(bodyHtml, pageDocument(pageConfig, scripts, loaderPayload, preloads));
 
   // Determine output path
   const outputPath = join(

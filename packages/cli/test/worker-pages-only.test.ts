@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync, fork } from 'node:child_process';
+import { listeningPort } from '../../core/test/listening-port.js';
 import { buildCommand } from '../src/commands/build.js';
 import { unknownFlag } from '../src/usage.js';
 
@@ -25,6 +27,51 @@ afterEach(() => {
 });
 
 describe('Worker pages build target', () => {
+  it('puts responsive page hints above the body on Node, in emitted HTML and both worker targets', async () => {
+    fixture();
+    const srcset = '/media/hero/41a2d95f85061330c660-746.webp 746w, /hero.webp?v=1&k=2 960w';
+    const hero = { srcset, sizes: 'min(45.834vw, 640px)', media: '(min-width: 768px)' };
+    const page = (mode: string, streaming = false) => `
+      export const page = { mode: '${mode}', streaming: ${streaming}, imagePreloads: ${JSON.stringify([hero, hero])} };
+      export default function Home(){return <img src="/hero.webp" srcset="${srcset}" sizes="${hero.sizes}" />}`;
+    const verify = (body: string) => {
+      const [head, content] = body.split('</head>');
+      expect(head!.match(/rel="preload"/g)).toHaveLength(1);
+      expect(head).toContain('imagesrcset="' + srcset.replace('&', '&amp;') + '"');
+      expect(head).toContain('imagesizes="' + hero.sizes + '" media="' + hero.media + '"');
+      expect(content).not.toContain('rel="preload"');
+      expect(content).toContain('<img');
+    };
+    writeFileSync('src/pages/index.tsx', page('server'));
+    writeFileSync('src/pages/live.tsx', page('server', true));
+    writeFileSync('src/pages/about.tsx', page('static'));
+    await buildCommand([]);
+    verify(readFileSync('dist/static/about/index.html','utf8'));
+    const node = fork(join(root, 'dist/server/entry.js'), [], { stdio: 'pipe', env: { PORT: '0' } });
+    try {
+      const port = await listeningPort(node);
+      for (const path of ['/', '/live']) verify(await (await fetch('http://127.0.0.1:' + port + path)).text());
+    } finally { node.kill(); }
+    rmSync('src/pages/about.tsx');
+    for (const target of ['normal', 'only']) {
+      if (target === 'only') await buildCommand(['--worker-pages-only']);
+      // Run the emitted module in its own isolate, without the test runner's copy of What.
+      const output = execFileSync(process.execPath, ['--input-type=module', '-e', `
+        import worker from './dist/functions/vura_pages/index.js';
+        const pages = [];
+        for (const path of ['/', '/live']) {
+          const res = await worker.fetch(new Request('https://fixture.test' + path));
+          if (res.status !== 200) throw new Error(path + ' HTTP ' + res.status);
+          pages.push(await res.text());
+        }
+        console.log(JSON.stringify(pages));
+      `], { encoding: 'utf8', cwd: root });
+      const pages: string[] = JSON.parse(output);
+      expect(pages).toHaveLength(2);
+      pages.forEach(verify);
+    }
+  }, 30000);
+
   it('can switch from the normal Node build and back without stale output', async () => {
     fixture();
     expect(unknownFlag('build', ['--worker-pages-only'])).toBeFalsy();

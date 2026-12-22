@@ -404,6 +404,7 @@ async function serveClientShell(ctx: DevContext, scope: DevRequest, page: PageRo
     styles: pageConfig.styles ?? [],
     scripts: [...(pageConfig.scripts ?? []), browserScriptPath(page), scope.reloadScript],
     head: pageConfig.head ?? '',
+    imagePreloads: pageConfig.imagePreloads,
     lang: pageConfig.lang,
     dir: pageConfig.dir,
     bodyEnd: await clientLayoutPayload(page, layoutModules),
