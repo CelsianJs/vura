@@ -29,11 +29,15 @@ it('accepts reviewed tooling changes while preserving immutable release inputs',
   const f = await fixture();
   await f.put('scripts/publish-packages.mjs', '// repaired tooling');
   await f.put('.github/workflows/publish-recovery.yml', 'name: recovery');
+  await f.put('.github/workflows/release.yml', 'name: scoped release');
+  await f.put('scripts/move-dist-tag.test.mjs', '// verify job scope');
+  await f.put('scripts/trusted-release.mjs', '// release tooling');
+  await f.put('scripts/trusted-release.test.mjs', '// tooling tests');
   f.commit();
   expect(assertReleasePayload('v0.8.3', f.sha, f.dir).commit).toBe(f.sha);
 });
 
-it.each(['packages/core/package.json', 'pnpm-lock.yaml', 'scripts/package-list.mjs', 'docs-site/build.mjs', '.npmrc', ' README.md'])('rejects changed payload/build input %s', async (name) => {
+it.each(['packages/core/package.json', 'pnpm-lock.yaml', 'scripts/package-list.mjs', 'docs-site/build.mjs', '.npmrc', ' README.md', '.github/workflows/ci.yml', 'scripts/move-dist-tag.mjs'])('rejects changed payload/build input %s', async (name) => {
   const f = await fixture();
   await f.put(name, 'changed');
   f.commit();

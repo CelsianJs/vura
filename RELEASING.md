@@ -1,42 +1,37 @@
 # Releasing Vura
 
-Releases are tag-driven (`v*`) through `.github/workflows/release.yml`
-(verify matrix → publish → registry smoke) on GitHub-hosted runners, like CI,
-docs, security and self-host checks. Depot CI is no longer used: the two
-publishers moved back from `.depot/workflows/` on 2026-10-25. The release
-publisher explicitly enables npm provenance; `publish-recovery.yml` does not.
-Dispatching `release.yml` against the release tag is the manual fallback. Do not
-run two publishers concurrently. Use the repository's `NPM_TOKEN` secret and
-verify its publish authority through the release tooling rather than assuming a
-token type or expiry policy.
+Tag pushes verify the candidate; they do **not** publish. After verification,
+dispatch `release.yml` from `main` with the exact tag and full commit ID:
 
-> **Token hygiene:** rotate the npm token if it has ever appeared in a
-> chat transcript, browser session, or screenshot — even in a private
-> context. A leaked publish token can authorize malicious new releases or
-> other package changes within its permissions. Never print token values in
-> release evidence, commands, or screenshots.
+```sh
+gh workflow run release.yml --repo CelsianJs/vura --ref main \
+  -f release_tag=vX.Y.Z -f release_commit=FULL_IMMUTABLE_COMMIT
+```
 
-Before any upload, the publisher resolves the npm identity once and then runs
-`npm access list collaborators <package> <username> --json` for every planned
-package. The package-specific collaborator map must show that identity as
-`read-write` for each package, including unscoped `create-vura`. Empty,
-malformed, missing, or read-only access fails the whole preflight before packing
-or publishing; an organization's package list and the account-wide
-`npm access list packages <username>` inventory are not sufficient evidence.
-This checks package-level account access, not all granular-token restrictions or
-package 2FA requirements. The registry still enforces those at publish time.
+## Trusted publication
 
-`pnpm release:check` and publisher `--dry-run` deliberately stay credential-free:
-they check artifacts and the version plan, not live account access. The real
-publisher performs the authenticated preflight before **any** upload, so an ACL
-rejection cannot itself leave a partially uploaded batch. Mocked CLI regressions
-verify that ordering and failure handling; they do not verify a live credential.
-Keep npm credentials out of pull-request verification jobs.
+Configure each of the nine existing npm packages for GitHub Actions,
+organization `CelsianJs`, repository `vura`, workflow `release.yml`, environment
+`npm-vura`. Allow publishing only, not independent dist-tag management. Limit
+that GitHub environment to the `main` branch, not tags or PR branches. See
+[npm's trusted publishing guide](https://docs.npmjs.com/trusted-publishers/).
+Never print or copy a personal npm credential into the workflow.
 
-A new package with no access entry requires a separately reviewed first
-publication that establishes its exact name, scope and ownership. The batch
-publisher deliberately does not infer permission to create a package from its
-absence. Do not bypass the check or grant broader access just to make CI green.
+Only the protected publish job has `id-token: write`. Tests, builds, the clean
+release gate and the packing step run without this permission. The publisher
+installs no project dependencies. It checks the tag, ancestry, allowed
+tooling-only differences, nine names, versions, repository metadata and
+checksums from the packing job before uploading. It checks npm's OIDC exchange
+for each package, discards each response and lets the npm CLI obtain its own
+short-lived authorization for publication with provenance. An exchange does
+not prove direct-publish permission: verify the package settings separately.
+A missing or denied exchange stops the batch. Registry uploads are not atomic.
+
+The local `--dry-run` and `pnpm release:check` never publish. The account-based
+publisher, if used separately outside CI, still checks `npm whoami` and
+package-specific collaborator rights before upload. These account checks
+cannot establish trusted-publisher permissions. A first publication requires
+separate review and is not supported by the nine-package workflow.
 
 ## Release evidence and acceptance
 
@@ -103,7 +98,7 @@ automated test is not a reason to transfer verification to the user.
 
 ### Agent-owned publication — after pre-release acceptance
 
-- [ ] Tag `vX.Y.Z`, push, watch `release.yml`, and confirm
+- [ ] Push `vX.Y.Z`, verify the tag, dispatch `release.yml` on main and confirm
       `pnpm verify:registry` succeeds against all published packages;
       attach the workflow and registry evidence before checking this box
 
@@ -132,58 +127,27 @@ inputs are unchanged. No silent carry-forward of checks from an older candidate.
 
 ### Repairing tooling after a tagged publisher fails before uploads
 
-Do not move the immutable tag. When **none** of its package versions were
-uploaded, reviewed publishing-tool fixes may use `publish-recovery.yml`.
-It requires the existing stable tag and its exact commit, permits only a small
-allowlist of tooling/documentation differences, verifies all package versions
-match the tag, and runs the complete clean release gate before authenticated
-publication. Package sources, manifests, lockfiles and the publish list cannot
-change. Run only one publisher at a time.
+Do not move the immutable tag. If **none** of the nine packages have been
+uploaded, review and merge the tooling fix. Rehearse without publishing:
 
 ```sh
 gh workflow run publish-recovery.yml --repo CelsianJs/vura --ref main \
   -f release_tag=vX.Y.Z -f release_commit=FULL_IMMUTABLE_COMMIT
 ```
 
-The dry-run gate rejects already-published versions, so this is not a partial-
-upload or registry-propagation recovery path. Use verification-only recovery
-after all uploads succeed. Record both the immutable payload commit and the
-reviewed tooling/workflow commit in release evidence.
+Publish with the same `release.yml` dispatch described above. The payload
+checker allows only the enumerated release tooling, tests and documentation
+to differ from the tag; changing a package, lockfile or publish list blocks
+recovery. Record the tag, payload commit and tooling commit. If some versions
+already exist, stop and inventory the registry. Do not overwrite a version
+or run a competing publisher.
 
 ### Publishing under `next`, then moving `latest`
 
-A release that `npm install` users must not get yet publishes under another
-dist-tag, such as `next`, and moves `latest` later. Vura 0.12.0 does this: it
-publishes under `next` before the Vura platform opens serverless to every
-team, and moves to `latest` after.
-
-Both publishers pass `NPM_DIST_TAG` to `scripts/publish-packages.mjs`. They
-take it from the `dist_tag` input of a manual run, else the `NPM_DIST_TAG`
-repository variable, else `latest`. A tag push has no inputs, so it reads the
-repository variable.
-
-1. Set the variable before pushing the tag:
-
-   ```sh
-   gh variable set NPM_DIST_TAG --repo CelsianJs/vura --body next
-   ```
-
-2. Push the tag. The publish plan in the job log names the dist-tag. A manual
-   run of `release.yml` or `publish-recovery.yml` takes `-f dist_tag=next`
-   instead.
-3. Once the publish finishes, delete the variable, so the next release goes
-   to `latest`:
-
-   ```sh
-   gh variable delete NPM_DIST_TAG --repo CelsianJs/vura
-   ```
-
-4. Confirm every package with `npm view <package> dist-tags`: `next` is the
-   new version and `latest` the previous one.
-
-This only works for packages already on npm. npm gives a package `latest` on
-its first publication whatever the tag, and a first publication is a separate
-reviewed step anyway (see above).
+Dispatch `release.yml` from main with `-f dist_tag=next` to publish under the
+`next` tag. Without an input, the job uses the `NPM_DIST_TAG` repository
+variable or defaults to `latest`. Confirm the tags for each package. Do not
+change the default for a single release.
 
 To move `latest` later, run `dist-tag.yml`:
 

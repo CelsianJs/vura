@@ -8,9 +8,13 @@ import { publishPackages } from './package-list.mjs';
 const toolingPaths = new Set([
   'scripts/publish-packages.mjs',
   'scripts/publish-packages.test.mjs',
+  'scripts/trusted-release.mjs',
+  'scripts/trusted-release.test.mjs',
+  'scripts/move-dist-tag.test.mjs',
   'scripts/assert-release-payload.mjs',
   'scripts/assert-release-payload.test.mjs',
   '.github/workflows/publish-recovery.yml',
+  '.github/workflows/release.yml',
   'README.md',
   'CONTRIBUTING.md',
   'RELEASING.md',
@@ -27,6 +31,7 @@ export function assertReleasePayload(tag, commit, cwd = process.cwd()) {
   if (git('status', '--porcelain').trim()) throw new Error('Recovery requires a clean checkout.');
   const resolved = git('rev-parse', '--verify', `refs/tags/${tag}^{commit}`).trim();
   if (resolved !== commit) throw new Error(`Release tag ${tag} does not match the supplied immutable commit.`);
+  git('merge-base', '--is-ancestor', commit, 'HEAD');
   // Include both sides of a rename so moving payload into an allowed tooling
   // path cannot hide the deletion of a tagged input.
   const changed = git('diff', '--no-renames', '--name-only', '-z', commit, 'HEAD').split('\0').filter(Boolean);

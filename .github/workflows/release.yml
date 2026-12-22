@@ -1,19 +1,17 @@
 name: Release JS packages
 
-# Releases are tag-driven (v*) on GitHub-hosted runners, which are free for a
-# public repo. From 2026-07-11 to 2026-10-25 they ran on Depot CI
-# (.depot/workflows/release.yml), which is paid and could not attach npm
-# provenance. This publisher attaches provenance (the publish script gates it
-# on NPM_PROVENANCE and the GitHub OIDC env). workflow_dispatch against a tag
-# stays as the manual fallback.
-#
-# The npm dist-tag comes from the dispatch input, else the NPM_DIST_TAG
-# repository variable, else `latest`. A tag push has no inputs, so set the
-# variable before pushing a tag that must not become `latest`, and delete it
-# after. See RELEASING.md.
+# Tags verify only. Dispatch from main with the exact tag and commit to publish.
 on:
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: Existing stable tag whose payload must remain unchanged
+        required: true
+        type: string
+      release_commit:
+        description: Full immutable commit SHA resolved by the release tag
+        required: true
+        type: string
       dist_tag:
         description: npm dist-tag to publish under. Empty uses the NPM_DIST_TAG repository variable, else latest.
         required: false
@@ -24,7 +22,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -38,15 +35,16 @@ jobs:
       matrix:
         node-version: [20, 22, 24, 26]
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.11.0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: pnpm
-          registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm assert:release-private
       - run: pnpm lint
@@ -58,7 +56,7 @@ jobs:
         if: matrix.node-version == 22
       - run: pnpm verify:publish
       - run: pnpm package:size
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-sizes-node-${{ matrix.node-version }}
           path: artifacts/package-sizes.json
@@ -67,11 +65,13 @@ jobs:
   selfhost-audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.11.0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -79,34 +79,91 @@ jobs:
       - run: pnpm build
       - run: pnpm test:selfhost-audit
 
-  publish:
+  prepare:
     needs: [verify, selfhost-audit]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'CelsianJs/vura'
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.pack.outputs.digest }}
+    env:
+      VURA_RELEASE_TAG: ${{ inputs.release_tag }}
+      VURA_RELEASE_COMMIT: ${{ inputs.release_commit }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.11.0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
-          cache: pnpm
-          registry-url: https://registry.npmjs.org
+          node-version: 22
+      - run: node scripts/assert-release-payload.mjs
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm build
-      - run: pnpm verify:publish
-      - run: node scripts/publish-packages.mjs
+      - run: pnpm release:check
+      - run: node scripts/assert-release-payload.mjs
+      - id: pack
+        run: node scripts/publish-packages.mjs --prepare
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VURA_RELEASE_ARCHIVES: ${{ runner.temp }}/release-tarballs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tarballs
+          path: ${{ runner.temp }}/release-tarballs
+          if-no-files-found: error
+          retention-days: 1
+
+  # No dependency install, restore, build, or project lifecycle scripts here.
+  publish:
+    needs: prepare
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'CelsianJs/vura'
+    runs-on: ubuntu-latest
+    environment: npm-vura
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VURA_RELEASE_TAG: ${{ inputs.release_tag }}
+      VURA_RELEASE_COMMIT: ${{ inputs.release_commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.18.0'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-tarballs
+          path: ${{ runner.temp }}/release-tarballs
+      - run: node scripts/assert-release-payload.mjs
+      - run: node scripts/publish-packages.mjs --trusted
+        env:
+          VURA_RELEASE_ARCHIVES: ${{ runner.temp }}/release-tarballs
+          VURA_RELEASE_DIGEST: ${{ needs.prepare.outputs.digest }}
           NPM_DIST_TAG: ${{ inputs.dist_tag || vars.NPM_DIST_TAG || 'latest' }}
-          # Provenance is explicit opt-in: only this GitHub-hosted publisher has
-          # a Sigstore-accepted OIDC identity (Depot emulates the GHA env but
-          # its identity token is rejected with a 400).
           NPM_PROVENANCE: '1'
+
+  registry:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.11.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
       - run: pnpm verify:registry
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: vura-registry-smoke
