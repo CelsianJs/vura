@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.2 - 2026-12-22
+
+Upgrade the Vura packages you use together. External dependencies are unchanged from 0.12.1.
+
+- Opt in to `page.imagePreloads` for a local image or responsive source set. Hints appear in the document head, including for streamed pages. Pages without hints keep their existing markup.
+- Use `vura build --worker-pages-only` for eligible server-page apps. It validates Worker coverage before omitting Node output. Keep the normal build for mixed apps and self-hosting.
+- An incomplete or changed cached function module now triggers a rebuild.
+- On macOS, standalone development recovers missed saves and Vite honors an explicit polling request. The normal Vite watch settings still take precedence.
+- The self-host walkthroughs request the chat example with `--hot`. The starter now explains that its managed adapter is included and that hosted sign-up requires an access code.
+
+See [the upgrade notes](./docs/releases/v0.12.2.md) for scope and limitations.
+
 ## 0.12.1 - 2026-12-11
 
 Upgrade all nine published Vura JavaScript packages together. Dependencies are unchanged from 0.12.0.

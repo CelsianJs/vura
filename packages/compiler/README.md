@@ -28,7 +28,7 @@ const result = scanRoute(`
 
 ## Documentation
 
-- [CLI build reference](/reference/cli/) (https://vura.io/reference/cli/)
+- [CLI build reference](https://vura.io/reference/cli/)
 
 ## License
 
