@@ -1,4 +1,4 @@
-import { buildManifest, build, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER, NOT_FOUND_HTML } from '@celsian/vura-core/build';
+import { buildManifest, build, buildWorkerPages, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER, NOT_FOUND_HTML } from '@celsian/vura-core/build';
 import type { Plugin } from 'esbuild';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -153,7 +153,7 @@ const generatedPaths = new Set([
   '.page-tmp', publicVariantsDir,
 ]);
 
-export async function buildCommand(_args: string[]): Promise<void> {
+export async function buildCommand(args: string[]): Promise<void> {
   const config = await loadConfig(process.cwd());
   const { root } = config;
   const distDir = join(root, 'dist');
@@ -168,7 +168,7 @@ export async function buildCommand(_args: string[]): Promise<void> {
 
   try {
     await mkdir(outDir);
-    await buildInto(root, outDir, distDir, config);
+    await buildInto(root, outDir, distDir, config, args.includes('--worker-pages-only'));
     // Only one invocation can publish at a time.
     try {
       await mkdir(lock);
@@ -223,6 +223,7 @@ async function buildInto(
   outDir: string,
   distDir: string,
   config: Awaited<ReturnType<typeof loadConfig>>,
+  workerPagesOnly: boolean,
 ): Promise<void> {
   console.log(`\n  vura build\n\n  Root: ${root}`);
 
@@ -632,7 +633,7 @@ async function buildInto(
     await Promise.all([prerenderStage?.(), copyPublicStage()]);
     await notFoundPage();
   })();
-  const coreBuild = build(manifest, config, root, outDir, {
+  const coreBuild = workerPagesOnly ? buildWorkerPages(manifest, config, root, outDir) : build(manifest, config, root, outDir, {
     publicVariantsDir,
     beforeAdapter: staticAndPublic,
     cache,
@@ -667,7 +668,7 @@ async function buildInto(
     console.log(`  API routes: ${count('serverless')} serverless, ${count('hot')} hot, ${count('task')} task`);
   }
 
-  console.log(`  Server entry: ${join(distDir, relative(outDir, result.serverEntry))}`);
+  if (result.serverEntry) console.log(`  Server entry: ${join(distDir, relative(outDir, result.serverEntry))}`);
   console.log(`  Functions: ${plural(result.functions.length, 'serverless bundle')}`);
   if (result.platformFunctions.length > 0) {
     const label = (fn: (typeof result.platformFunctions)[number]) =>

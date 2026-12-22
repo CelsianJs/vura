@@ -71,7 +71,15 @@ Build the project for production.
 vura build
 ```
 
-No flags. Reads the first project config it finds in the current directory: `vura.config.js`, `vura.config.mjs`, then `vura.config.ts`. TypeScript config works on all supported Node lines. See the [config reference](/reference/config/).
+Reads the first project config it finds in the current directory: `vura.config.js`, `vura.config.mjs`, then `vura.config.ts`. TypeScript config works on all supported Node lines. See the [config reference](/reference/config/).
+
+For a server-page-only deployment to Vura Workers, `vura build --worker-pages-only`
+skips generating the Node server and its duplicate page bundles. It checks
+every page against the generated Worker route table. An app with a custom
+adapter, middleware, hooks, layouts, API routes, actions, disabled Workers
+or a page outside that Worker needs the normal build. If a page cannot
+be bundled, the command fails without replacing the previous `dist/`.
+Run `vura build` without the flag for Node hosting or a mixed deployment.
 
 **Expected output:**
 
