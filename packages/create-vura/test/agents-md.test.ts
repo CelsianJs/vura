@@ -74,7 +74,7 @@ describe('AGENTS.md in generated projects', () => {
     expect(runs.length).toBeGreaterThan(0);
     for (const script of runs) expect(scripts, `npm run ${script}`).toHaveProperty(script);
 
-    const invocations = [...markdown.matchAll(/npx vura ([a-z]+)([^`|\n]*)/g)];
+    const invocations = [...markdown.matchAll(/(?:npx @celsian\/vura-cli|npm run(?= dev --)) ([a-z]+)([^`|\n]*)/g)];
     expect(invocations.length).toBeGreaterThan(0);
     for (const [, command, rest] of invocations) {
       const usage = usageOf(command!);
@@ -83,6 +83,16 @@ describe('AGENTS.md in generated projects', () => {
       if (sub) expect(usage, `vura ${command} ${sub}`).toContain(`vura ${command} ${sub}`);
       for (const [, flag] of rest!.matchAll(/(--[a-z-]+)/g)) expect(usage, `vura ${command} ${flag}`).toContain(flag);
     }
+  });
+});
+
+describe('npx in generated projects', () => {
+  // `vura` is the name of the command. Without an install npx takes it for the
+  // name of a package.
+  it.each(TEMPLATES)('%s: runs the CLI by the name of its package', (_name, options) => {
+    const text = Object.values(getFiles('demo-app', options)).join('\n');
+    const packages = [...text.matchAll(/\bnpx (?:-\S+ )*([@\w/-]+)/g)].map((m) => m[1]!);
+    expect([...new Set(packages)]).toEqual(['@celsian/vura-cli']);
   });
 });
 

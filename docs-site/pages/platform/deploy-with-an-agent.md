@@ -78,7 +78,7 @@ Next.js Cache Components (`cacheComponents: true`, on in a new create-next-app a
 
 **Vura server pages** run serverless from Vura 0.12.0 on (`npm create vura@latest` scaffolds the current release). An app on Vura 0.11 or older is refused with `HOT_APPROVAL_REQUIRED`: upgrade with `npm install @celsian/vura-core@0.12 @celsian/vura-cli@0.12 @celsian/vura-adapter-vura@0.12`, rebuild, redeploy.
 
-A Vura app can also deploy with the framework's own CLI, `npx vura deploy [--prod]`. It uses the same token and `.vura/project.json`, but has no `--team` and no `--json`, so agents should use `vura-platform`.
+A Vura app can also deploy with the framework's own CLI, `npx @celsian/vura-cli deploy [--prod]`. It uses the same token and `.vura/project.json`, but has no `--team` and no `--json`, so agents should use `vura-platform`.
 
 ### Framework notes
 

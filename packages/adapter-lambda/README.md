@@ -38,8 +38,9 @@ sam local start-api --template dist/template.yaml
 
 API routes and all four page modes are supported. `src/middleware.ts` and server
 actions are unsupported: builds declaring either fail before adapter output is
-written. Deploy those apps to Node or Vura instead. ISR is not provided, and
-streaming pages are buffered.
+written, and name the files of the actions. Deploy those apps to Node or Vura
+instead, or move functions that no page calls out of `src/actions/`. ISR is not
+provided, and streaming pages are buffered.
 
 - [Self-host on Lambda — /self-host/lambda/](https://vura.io/self-host/lambda/)
 - [Adapters overview — /self-host/](https://vura.io/self-host/)

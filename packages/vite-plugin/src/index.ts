@@ -177,8 +177,9 @@ async function buildApiApp(
   return { app, actionModules, compiledRoutes };
 }
 
+/** `native` also corrects the letter case, which macOS and Windows ignore when they open a file. */
 function realPath(path: string): string {
-  try { return realpathSync(path); } catch { return resolve(path); } // not on disk: compare the resolved path
+  try { return realpathSync.native(path); } catch { return resolve(path); } // not on disk: compare the resolved path
 }
 
 function isInside(directory: string, path: string): boolean {
@@ -225,6 +226,8 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
   // Compiled API route regexes for path-existence pre-check (method-agnostic).
   // Kept in sync with apiApp — rebuilt together whenever manifest rescans.
   let compiledApiRoutes: ReturnType<typeof compileRoutes> = [];
+  // Whether only the server may read the file at a real path. Set by configureServer.
+  let isPrivateSource = (_path: string): boolean => false;
 
   return {
     name: 'vite-plugin-then',
@@ -240,6 +243,15 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
 
     async configResolved(config) {
       projectRoot = options.root ?? config.root;
+    },
+
+    // configureServer refuses private source by URL, and for some URLs only
+    // Vite knows the file: `/@id/` takes an alias or a package name. When a
+    // file is loaded, all of Vite's rules have been applied.
+    load(id) {
+      if (this.environment.config.consumer === 'client' && isPrivateSource(realPath(id.replace(/[?#].*$/, '')))) {
+        throw new Error('Server-only source');
+      }
     },
 
     async configureServer(server: ViteDevServer) {
@@ -343,7 +355,18 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
       const { pagesDir, apiDir } = routingOptions(projectRoot, options);
       const apiRoot = resolve(projectRoot, apiDir);
       const sourceRoots = [...new Set([srcDir, resolve(projectRoot, pagesDir), apiRoot])];
-      const privateRoots = [join(srcDir, 'actions'), join(srcDir, 'api'), apiRoot];
+      const privateRoots = [
+        join(srcDir, 'actions'), join(srcDir, 'api'), apiRoot,
+        // `vura build` leaves the same code here, compiled.
+        ...['dist/server', 'dist/functions', 'dist/cloudflare', 'dist/lambda', '.vura'].map(dir => join(projectRoot, dir)),
+      ];
+      const privateFiles = () =>
+        [manifest.middleware, findGlobalHooksFile(projectRoot), ...(manifest.actions ?? []).map(action => action.filePath), ...manifest.api.map(route => route.filePath)]
+          .filter((file): file is string => typeof file === 'string')
+          .map(file => realPath(resolve(projectRoot, file)));
+      isPrivateSource = path =>
+        privateRoots.some(dir => isInside(realPath(dir), path)) || privateFiles().includes(path) ||
+        /^middleware\.(?:tsx?|jsx?|mts|mjs)$/.test(relative(realPath(srcDir), path));
       server.watcher.add(sourceRoots);
 
       // Open ws connection count — used by the rescan notice below.
@@ -460,21 +483,16 @@ export function vuraPlugin(options: VuraPluginOptions = {}): Plugin {
           candidates.push(publicPath);
           if (publicName !== pathname) candidates.push(realPath(resolve(server.config.publicDir, '.' + pathname)));
         }
-        const privateDirectories = privateRoots.map(realPath);
-        const privateFiles = [manifest.middleware, findGlobalHooksFile(projectRoot), ...(manifest.actions ?? []).map(action => action.filePath), ...manifest.api.map(route => route.filePath)]
-          .filter((file): file is string => typeof file === 'string')
-          .map(file => realPath(resolve(projectRoot, file)));
-        const privateCandidates = candidates.filter(candidate =>
-          privateDirectories.some(dir => isInside(dir, candidate)) || privateFiles.includes(candidate) ||
-          /^middleware\.(?:tsx?|jsx?|mts|mjs)$/.test(relative(realPath(srcDir), candidate)));
+        const privateCandidates = candidates.filter(isPrivateSource);
         if (privateCandidates.length > 0 ||
           privateRoots.some(dir => isInside(dir, resolve(source)))) {
           const matched = apiForPath(requestPath);
           // A public asset or API handler can share the API directory's URL.
           // Handle it here so a miss never falls through to Vite's source server.
           const publicRead = (req.method === 'GET' || req.method === 'HEAD') && publicPath && isFile(publicPath);
+          const files = privateFiles();
           if ((matched || publicRead) && !pathname.startsWith('/@fs/') && isInside(apiRoot, source) &&
-              [source, ...privateCandidates].every(path => !privateFiles.includes(path) && isDirectoryOrMissing(path))) {
+              [source, ...privateCandidates].every(path => !files.includes(path) && isDirectoryOrMissing(path))) {
             return runProjectMiddleware(req, res, () => servePublicOrApi(matched, req, res, parsed));
           }
           return denySource(res);

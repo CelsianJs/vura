@@ -39,8 +39,9 @@ wrangler dev
 
 API routes and all four page modes are supported. `src/middleware.ts` and server
 actions are unsupported: builds declaring either fail before adapter output is
-written. Deploy those apps to Node or Vura instead. ISR is not provided, and hot
-routes require a persistent Node host.
+written, and name the files of the actions. Deploy those apps to Node or Vura
+instead, or move functions that no page calls out of `src/actions/`. ISR is not
+provided, and hot routes require a persistent Node host.
 
 - [Self-host on Cloudflare — /self-host/cloudflare/](https://vura.io/self-host/cloudflare/)
 - [Adapters overview — /self-host/](https://vura.io/self-host/)

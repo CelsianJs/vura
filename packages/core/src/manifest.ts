@@ -10,7 +10,7 @@ import {
 } from '@celsian/vura-compiler';
 import type { VuraConfig } from './config.js';
 import { preloadImages, type ImagePreload } from './document.js';
-import { ACTIONS_DIR, actionModuleId, extractActionExports } from './actions-build.js';
+import { ACTIONS_DIR, actionModuleId, extractActionExports } from './actions-scan.js';
 
 // Keep existing core type imports compatible while the contract owns the DTO.
 import type {
@@ -356,18 +356,19 @@ export async function buildManifest(
 }
 
 /**
- * Scan `src/actions/` for server actions.
+ * Scan `src/actions/` for server actions. This is the one list of them: the
+ * server registers what is on it, and a page gets a stub for nothing else.
  *
  * A file that exports no functions is skipped rather than reported: a module of
  * shared constants living beside the actions is a reasonable thing to write,
  * and it has no endpoints to mount.
  */
-async function scanActions(projectRoot: string): Promise<ActionModule[]> {
+export async function scanActions(projectRoot: string): Promise<ActionModule[]> {
   const actionsDir = join(projectRoot, ACTIONS_DIR);
   const files = await scanDir(actionsDir, ['.ts', '.tsx', '.js', '.mjs']);
   const scanned = await mapBounded(files, 32, async (file): Promise<ActionModule | null> => {
     const source = await readFile(file, 'utf-8');
-    const exports = extractActionExports(maskNonCode(source));
+    const exports = extractActionExports(source);
     if (exports.length === 0) return null;
     const filePath = relative(projectRoot, file);
     return { filePath, moduleId: actionModuleId(filePath), exports };

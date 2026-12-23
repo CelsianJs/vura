@@ -276,10 +276,11 @@ A `static` page ships **no** framework JavaScript at all. A `client` or
 `hybrid` page ships one bundle, built for the browser, which is where
 `what-framework` is inlined (a browser has no module resolver).
 
-Files under `src/actions/` are never opened for a browser bundle. An import
-that lands there is replaced with a generated fetch stub before the bundler
-reads the file, so a credential in an action module cannot reach the client.
-See [server actions](/reference/actions).
+A page that imports a file under `src/actions/` gets a generated fetch stub in
+its place, written from the names of the file's exports alone, so a credential
+in an action module stays on the server. The build stops when a browser bundle
+holds the source of an action file all the same. See
+[server actions](/reference/actions#what-browser-code-can-import).
 
 Everything else on the server side keeps `what-framework` external, so a
 running app holds one copy of the framework per process rather than one per

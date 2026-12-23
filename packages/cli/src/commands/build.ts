@@ -1,4 +1,4 @@
-import { buildManifest, build, buildWorkerPages, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER, NOT_FOUND_HTML } from '@celsian/vura-core/build';
+import { buildManifest, build, buildWorkerPages, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, actionFiles, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER, NOT_FOUND_HTML } from '@celsian/vura-core/build';
 import type { Plugin } from 'esbuild';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -415,6 +415,9 @@ async function buildInto(
       cache.envKey, 'browser', splitting, minify,
       ...entries.map((e) => `${e.page.filePath}|${e.page.mode}|${e.contents}`),
       JSON.stringify(manifest.actions ?? []),
+      // Which files are actions decides what a page gets, and a link in the
+      // folder can move without a change to any file.
+      JSON.stringify([...actionFiles(root)]),
     ]);
     type BrowserMeta = { scripts: Record<string, string>; preloads: Record<string, string[]>; chunks: number };
     const browserHit = await cache.tryRestoreStage<BrowserMeta>('browser', browserKey, clientPagesDir, outDir);

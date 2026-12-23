@@ -34,9 +34,9 @@ function shellLines(markdown: string): string[] {
     .filter(Boolean);
 }
 
-/** Every `vura <command> ...` invocation on a shell line (also after `npx` or `&&`). */
+/** Every `vura <command> ...` invocation on a shell line (also after `&&`, and as `npx @celsian/vura-cli <command>`). */
 function invocations(line: string): Array<{ command: string; rest: string }> {
-  return [...line.matchAll(/(?:^|\s)(?<!create\s)(?:npx\s+)?vura\s+([a-z][a-z-]*)([^&|;]*)/g)].map((m) => ({
+  return [...line.matchAll(/(?:^|\s)(?<!create\s)(?:npx\s+@celsian\/vura-cli|vura)\s+([a-z][a-z-]*)([^&|;]*)/g)].map((m) => ({
     command: m[1]!,
     rest: m[2]!.trim(),
   }));
@@ -108,13 +108,13 @@ describe('commands named in docs exist', () => {
   it('every `vura` invocation in the scaffold README is a real command', () => {
     for (const options of [{}, { hot: true, tasks: true }]) {
       const readme = getFiles('my-app', options)['README.md']!;
-      const lines = shellLines(readme).concat([...readme.matchAll(/`((?:npx )?vura [^`]+)`/g)].map((m) => m[1]!));
+      const lines = shellLines(readme).concat([...readme.matchAll(/`((?:npx @celsian\/vura-cli|vura) [^`]+)`/g)].map((m) => m[1]!));
       const found = lines.flatMap((line) => invocations(line).map((i) => ({ ...i, line })));
       expect(found.length).toBeGreaterThan(0);
       for (const { command, rest, line } of found) checkInvocation(`README.md: ${line}`, command, rest);
-      // `npx` runs a binary the project has installed: in a new project, only `vura`.
+      // `npx` runs a package the project has installed: in a new project, only the CLI.
       for (const line of lines) {
-        for (const [, bin] of line.matchAll(/npx\s+([^\s`]+)/g)) expect(bin, `README.md: ${line}`).toBe('vura');
+        for (const [, name] of line.matchAll(/npx\s+([^\s`]+)/g)) expect(name, `README.md: ${line}`).toBe('@celsian/vura-cli');
       }
     }
   });

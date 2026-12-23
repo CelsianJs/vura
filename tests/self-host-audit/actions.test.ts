@@ -17,6 +17,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { scaffoldAndBuild, bootServer, pageModules } from './helpers.js';
 
 let app: Awaited<ReturnType<typeof scaffoldAndBuild>>;
@@ -103,17 +104,23 @@ describe('V2: action source does not reach the browser', () => {
     expect(source).toContain('/__vura/action');
   });
 
-  it('stubs the Node16 `.js` spelling of the same import', () => {
-    // The form tsc requires under moduleResolution Node16, and the one the
-    // resolver used to miss: the page bundle held the action module's real
-    // source, secret included, with no callAction anywhere in it.
-    const modules = pageModules(app.dir, '/todos-node16');
+  // `.js` is the form tsc requires under moduleResolution Node16. Both it and
+  // the tsconfig alias once put the module's real source, secret included, in
+  // the page bundle, with no callAction anywhere in it.
+  it.each([['the Node16 `.js` spelling', '/todos-node16'], ['a tsconfig alias', '/todos-alias']])('stubs %s of the same import', (_form, path) => {
+    const modules = pageModules(app.dir, path);
     expect(modules.size).toBeGreaterThan(0);
 
     const source = [...modules.values()].join('\n');
     expect(source).not.toContain(SECRET);
     expect(source).toContain('todos#addTodo');
     expect(source).toContain('/__vura/action');
+  });
+
+  it('stubs the actions an index file passes on, by the ids of the files that declare them', () => {
+    const source = [...pageModules(app.dir, '/todos-index').values()].join('\n');
+    expect(source).not.toContain(SECRET);
+    for (const id of ['todos#addTodo', 'shop#price', 'shop#delete']) expect(source).toContain(id);
   });
 
   it('leaves the secret out of every client-served file, not just that bundle', () => {
@@ -123,7 +130,11 @@ describe('V2: action source does not reach the browser', () => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const full = join(dir, entry.name);
         if (entry.isDirectory()) walk(full);
-        else if (readFileSync(full, 'utf8').includes(SECRET)) offenders.push(full);
+        else {
+          const bytes = readFileSync(full);
+          const unpacked = full.endsWith('.br') ? brotliDecompressSync(bytes) : full.endsWith('.gz') ? gunzipSync(bytes) : bytes;
+          if (unpacked.includes(SECRET)) offenders.push(full);
+        }
       }
     };
     walk(staticDir);
@@ -137,6 +148,12 @@ describe('V3: the endpoint runs an action', () => {
     const res = await callAction('todos#addTodo', ['milk'], auth);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ result: { text: 'milk', added: true } });
+  });
+
+  it.each([['a typed const', 'shop#price', 'tea costs 2'], ['a list, by a name no function can have', 'shop#delete', 'tea is gone']])('runs one exported as %s', async (_form, id, result) => {
+    const res = await callAction(id, ['tea'], await withToken());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ result });
   });
 
   it('is never cached', async () => {

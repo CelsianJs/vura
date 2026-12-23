@@ -485,13 +485,7 @@ export type {
   ActionDispatchOptions,
 } from './runtime/actions.js';
 
-export {
-  ACTIONS_DIR,
-  ACTION_ENDPOINT,
-  actionModuleId,
-  extractActionExports,
-  generateActionStub,
-  vuraActionsStubPlugin,
-} from './actions-build.js';
+export { ACTIONS_DIR, actionModuleId, extractActionExports } from './actions-scan.js';
+export { ACTION_ENDPOINT, generateActionStub, vuraActionsStubPlugin } from './actions-build.js';
 
 export type { ActionModule } from './manifest.js';

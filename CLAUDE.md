@@ -81,7 +81,7 @@ src/pages/**/_layout.tsx   layout, wraps everything below it
 src/api/**         API routes; `export const route = { compute: { class } }`: function | dedicated; `kind: 'task'` for tasks (`serverless` / `hot` kinds are legacy)
 src/api/_hooks.ts  lifecycle hooks (API routes only)
 src/middleware.ts  runs before static, API and pages alike
-src/actions/**     server actions; every named export is callable from the browser
+src/actions/**     server actions; every function exported by name is callable from the browser, which gets nothing else from this folder
 ```
 
 A page's file path is its URL (`[id]` is a param, `[...rest]` a catch-all,

@@ -2,7 +2,7 @@
 
 Vura is an MIT full-stack meta-framework built on What Framework and CelsianJS: static pages, cached SSR, typed API routes, websocket hot routes, and background tasks in one project, self-hostable anywhere.
 
-Docs are versioned at [vura.io](https://vura.io) (defaulting to the latest `v0.12` release at canonical root URLs, with archived `v0.11`, `v0.10` and `v0.9` snapshots under `/v/0.11/`, `/v/0.10/` and `/v/0.9/` and agent feeds at `/llms.txt` and `/llms-full.txt`). See the [0.12.2 release notes](./docs/releases/v0.12.2.md) and [changelog](./CHANGELOG.md) for changes and upgrade instructions.
+Docs are versioned at [vura.io](https://vura.io) (defaulting to the latest `v0.13` release at canonical root URLs, with archived `v0.12`, `v0.11`, `v0.10` and `v0.9` snapshots under `/v/0.12/`, `/v/0.11/`, `/v/0.10/` and `/v/0.9/` and agent feeds at `/llms.txt` and `/llms-full.txt`). See the [0.13.0 release notes](./docs/releases/v0.13.0.md) and [changelog](./CHANGELOG.md) for changes and upgrade instructions.
 
 ## License: MIT, forever
 

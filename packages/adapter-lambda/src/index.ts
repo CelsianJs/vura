@@ -900,9 +900,13 @@ export function lambdaAdapter(options: LambdaAdapterOptions = {}): VuraAdapter {
 
     async buildEnd(ctx: AdapterBuildContext): Promise<void> {
       const { manifest, outDir } = ctx;
-      const unsupported = [manifest.middleware && 'middleware', manifest.actions?.length && 'actions'].filter(Boolean);
+      const actions = manifest.actions?.map(({ filePath }) => filePath).join(', ');
+      const unsupported = [manifest.middleware && 'middleware', actions && `server actions (${actions})`].filter(Boolean);
       if (unsupported.length > 0) {
-        throw new Error(`[vura] lambda does not support ${unsupported.join(' and ')}; deploy this app to Node or Vura instead.`);
+        throw new Error(
+          `[vura] lambda does not support ${unsupported.join(' and ')}; deploy this app to Node or Vura instead.` +
+          (actions ? ' If no page calls these actions, move their files out of src/actions/.' : ''),
+        );
       }
       const lambdaDir = join(outDir, 'lambda');
       await mkdir(lambdaDir, { recursive: true });
