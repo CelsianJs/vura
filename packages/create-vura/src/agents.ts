@@ -19,8 +19,8 @@ export function agentsMd(projectName: string, options: ScaffoldOptions = {}): st
     options.tasks ? '- `src/api/cleanup.ts`: scheduled task route (`kind: \'task\'`, cron `0 3 * * *`).' : '',
   ].filter(Boolean).join('\n');
   const taskCommands = options.tasks
-    ? `| \`npx vura tasks list\` | The task routes and their schedules |
-| \`npx vura tasks run cleanup --input '{}'\` | Run a task now, with its retries and timeout |
+    ? `| \`npx @celsian/vura-cli tasks list\` | The task routes and their schedules |
+| \`npx @celsian/vura-cli tasks run cleanup --input '{}'\` | Run a task now, with its retries and timeout |
 `
     : '';
 
@@ -37,17 +37,17 @@ all from one Node process. Reference: https://vura.io/reference/page-modes/.
 
 | Command | What it does |
 |---------|--------------|
-| \`npm run dev\` | \`vura dev\` on http://127.0.0.1:3000 (\`npx vura dev --port 4000\` for another port) |
+| \`npm run dev\` | \`vura dev\` on http://127.0.0.1:3000 (\`npm run dev -- --port 4000\` for another port) |
 | \`npm run build\` | \`vura build\`: writes \`dist/\` (server, static pages, browser bundles, \`manifest.json\`) |
 | \`npm run typecheck\` | \`tsc --noEmit\`: type errors, without building. Run it before \`npm run build\`. |
 | \`node dist/server/entry.js\` | Serve the build. Listens on \`PORT\` (default 3000). |
-| \`npx vura routes inspect --json\` | Every route's kind, compute class and memory, read from source without building |
-| \`npx vura manifest\` | The API routes and pages a build would find, with their kinds and modes |
+| \`npx @celsian/vura-cli routes inspect --json\` | Every route's kind, compute class and memory, read from source without building |
+| \`npx @celsian/vura-cli manifest\` | The API routes and pages a build would find, with their kinds and modes |
 ${taskCommands}
 Every \`vura\` command takes \`--help\` for its flags, and exits 1 on a flag it does not take.
 
-\`npx vura mcp\` serves the manifest, route placement, \`vura build\` and every command's help to an
-MCP client over stdio. Register it as a stdio server with the command \`npx vura mcp\`.
+\`npx @celsian/vura-cli mcp\` serves the manifest, route placement, \`vura build\` and every command's help to an
+MCP client over stdio. Register it as a stdio server with the command \`npx @celsian/vura-cli mcp\`.
 
 ## Layout
 
@@ -128,7 +128,9 @@ deploying one to Vura needs hot approval for the project and an active paid plan
 
 Every named function exported from a file in \`src/actions/\` can be called from
 a page by importing it. The browser bundle gets a stub that POSTs to the
-server; the action file itself never reaches the browser.
+server; the action file itself never reaches the browser. The build stops when
+browser code uses anything else from that folder, so keep constants, schemas and
+helpers that a page needs in \`src/lib/\`.
 
 ${FENCE}ts
 // src/actions/todos.ts

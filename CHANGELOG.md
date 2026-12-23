@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.13.0 - 2026-12-23
+
+Upgrade all nine published Vura JavaScript packages together. Dependencies are unchanged from 0.12.2.
+
+### Fixes
+
+- **A page that imports a server action gets the fetch stub, however the import is written.** In 0.7.0 to 0.12.2, an import through a tsconfig alias, a package.json `imports` key, a workspace package, a linked folder or a re-export through one of them put the action's own code in the page's browser file and ran it there. In 0.7.0 and 0.8.0, so did a relative path that ends in `.js`. The build now goes by the file an import leads to, in `vura build`, `vura dev` and the Vite plugin. Build and deploy again to get the fix.
+- The Vite plugin's dev server goes by the file a URL leads to when it refuses the source of actions, API routes and middleware. It also refuses the server code that `vura build` leaves in `dist/` and `.vura/`.
+
+### Breaking changes
+
+- **Files in `src/actions/` that had no endpoints can have them now.** The build did not see `export const addTodo: AddTodo = async ...` and `export { addTodo }` as server actions, and now it does. A file in `src/actions/` whose functions are all written this way had no endpoints before and has them now. Anyone who can reach the server can call them, even if no page imports the file, and the server loads the file when it starts. **Check that each function the file exports authorizes its caller, or move the file out.** `vura dev` prints the list of actions, and `dist/manifest.json` has it under `actions`. Cloudflare and Lambda builds, which do not support actions, stop at such a file and name it.
+- **`vura build` stops when browser code uses something from `src/actions/` that is not an action of the app.** The error names the page and the file. An app that built before can stop at:
+  - A constant, an object, a class, an enum or a default export of an action file. By a relative import a constant reached the page as a function, and from there the server as `null`.
+  - A function that is not written as `export async function addTodo`, `export const addTodo = ...` or `export { addTodo }`: a generator, one that comes from `export const { addTodo } = ...`, one that a `let` gets later, or one with a letter outside ASCII in its name.
+  - A helper in a folder such as `src/actions/_shared/`, a file in a linked folder, or a file that is not `.ts`, `.tsx`, `.js` or `.mjs`. The server registers no action from these. A page got the file itself, or a stub whose calls were answered with a 404.
+  - An action of another Vura app in the same repository, which is a package with Vura in its `dependencies` or `devDependencies`. It has no endpoint in this app.
+  - A copy or a hard link of an action file, which some package managers make to install a `file:` dependency.
+  - A name that an index file lists and no file exports. That was a warning at most, and the click did nothing.
+
+  Move what the browser needs to a file outside `src/actions/`, for example to `src/lib/`, and import it from there on both sides. If you load an action file with `import()`, `require()` or as a whole namespace, import its actions by name or move its other exports out, because these forms take every export. Types and what only a `loader` uses still work.
+
+  The build reads an action file without running it, so two things do not stop it. A small function that an action file exports, such as `formatPrice`, is an action too: a page calls it on the server and gets a promise. A value that could be a function for all the build can tell gets a stub that no endpoint answers. Examples are `z.object({})`, `LIMITS.max`, `process.env.KEY ?? 'x'` and `(60 * 60) * 24`. By a relative import both were like this before. If your pages named an action file in another way, look for them and move them out as well.
+
+### Other changes
+
+- An index file such as `src/actions/index.ts` can pass on the actions of other files, with `export *`, `export { addTodo } from` or `export * as`. By a relative path it gave a page nothing before.
+- Cloudflare and Lambda builds that stop at server actions name the files. They no longer stop at a file in `src/actions/` that exports only plain values.
+- The docs and new projects run the CLI as `npx @celsian/vura-cli`, by the name of its package. If `AGENTS.md`, `README.md` or the MCP settings of your project say `npx vura`, change them the same way.
+
+See [the upgrade notes](./docs/releases/v0.13.0.md) for what to do, in order.
+
 ## 0.12.2 - 2026-12-22
 
 Upgrade the Vura packages you use together. External dependencies are unchanged from 0.12.1.

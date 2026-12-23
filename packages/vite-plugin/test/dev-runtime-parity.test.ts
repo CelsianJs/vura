@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cp, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { createServer, type Plugin, type ViteDevServer } from 'vite';
 import { vuraPlugin } from '../src/index.js';
 import { actionRegistry, buildManifest } from '@celsian/vura-core';
@@ -29,6 +29,7 @@ beforeAll(async () => {
   await symlink(join(root, 'src/actions/parity.ts'), join(root, 'public/docs/private.json'));
   server = await createServer({
     root, configFile: false, logLevel: 'silent',
+    resolve: { alias: { '@': join(root, 'src') } },
     server: { host: '127.0.0.1', port: 0 },
     plugins: [vuraPlugin({ root })],
   });
@@ -158,6 +159,54 @@ describe('real Vite dev runtime parity', () => {
       }
     }
   });
+
+  it('blocks private source behind URLs whose file only Vite knows', async () => {
+    for (const [file, text] of [
+      ['actions/parity.ts', 'VURA_ACTION_PRIVATE_CANARY_57'], ['api/echo.ts', 'sharedValue'], ['middleware.ts', 'fixture middleware failure'],
+    ]) {
+      for (const id of [`@/${file}`, realpathSync(join(root, 'src', file!))]) {
+        for (const query of ['', '?raw', '?inline', '?worker_file&type=module']) {
+          const response = await fetch(`${base}/@id/${id}${query}`);
+          expect(response.status, id + query).toBe(500);
+          const body = await response.text();
+          expect(body).toContain('Server-only source');
+          expect(body).not.toContain(text);
+        }
+      }
+    }
+    const ordinary = await fetch(`${base}/@id/@/shared.ts`);
+    expect(ordinary.status).toBe(200);
+    expect(await ordinary.text()).toContain('sharedValue');
+  });
+
+  it('blocks what a build made of private source, and nothing else in dist', async () => {
+    const compiled = ['dist/server/actions/parity.js', 'dist/functions/vura_actions/index.js', 'dist/cloudflare/worker.js', 'dist/lambda/api/index.mjs', '.vura/cache/build/server-modules/actions/parity.js'];
+    for (const file of [...compiled, 'dist/static/asset.js']) {
+      await mkdir(dirname(join(root, file)), { recursive: true });
+      await writeFile(join(root, file), `export const text = 'VURA_ACTION_PRIVATE_CANARY_57';`);
+    }
+    for (const file of compiled) {
+      for (const path of [`/${file}`, `/${file}?raw`, `/@fs${realpathSync(join(root, file))}`]) {
+        const response = await fetch(`${base}${path}`);
+        expect(response.status, path).toBe(403);
+        expect(await response.text()).toBe('Server-only source');
+      }
+      expect(await (await fetch(`${base}/@id/${realpathSync(join(root, file))}`)).text()).not.toContain('VURA_ACTION_PRIVATE_CANARY_57');
+    }
+    expect((await fetch(`${base}/dist/static/asset.js`)).status).toBe(200);
+  });
+
+  // macOS and Windows open a file whatever the case of the letters.
+  it.runIf(existsSync(fileURLToPath(import.meta.url).toUpperCase()))('blocks private source in another letter case', async () => {
+    for (const file of ['src/Actions/parity.ts', 'src/Api/echo.ts', 'src/Middleware.ts']) {
+      for (const path of ['/' + file, '/' + file + '?raw', '/@fs' + join(realpathSync(root), file)]) {
+        const response = await fetch(`${base}${path}`);
+        expect(response.status, path).toBe(403);
+        expect(await response.text()).toBe('Server-only source');
+      }
+    }
+  });
+
   it('runs page and layout loaders with hook context and serializes both for hydration', async () => {
     const response = await fetch(`${base}/nested/loader?tag=first&tag=second`);
     expect(response.status).toBe(200);
@@ -253,7 +302,7 @@ describe('real Vite dev runtime parity', () => {
     expect(html).toContain('id="loading"');
     expect(html).toContain('<html lang="he" dir="rtl">');
     expect(html).not.toContain('browser-only-page');
-    for (const path of ['client', 'nested/loader']) {
+    for (const path of ['client', 'alias', 'nested/loader']) {
       const bundle = await fetch(`${base}/_then/pages/${path}.js`);
       expect(bundle.status).toBe(200);
       const code = await bundle.text();

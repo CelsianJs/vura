@@ -34,8 +34,9 @@ call site rather than a 400 at runtime.
 
 ## What the browser actually gets
 
-Not the module. During the build, any import that lands in `src/actions/` is
-replaced with a generated stub before the bundler opens the file:
+Not the module. However a page imports a file in `src/actions/`, by a path, a
+tsconfig alias or a package name, the bundler gets a generated stub in its
+place:
 
 ```js
 export function addTodo(...args) {
@@ -43,15 +44,60 @@ export function addTodo(...args) {
 }
 ```
 
-The real module is never read for a browser bundle, so a database URL, an API
-key or a `node:fs` import inside an action file cannot reach the client through
-any path: not through a constant, not through a transitive import, not by
-accident. This is the reason actions live in their own directory rather than
-being marked with a directive inside a page file: the boundary is a location,
-which is easy to see and impossible to get half-right.
+The stub is written from the names of the file's exports alone, so a database
+URL, an API key or a `node:fs` import inside an action file stays on the server.
+This is the reason actions live in their own directory rather than being marked
+with a directive inside a page file: the boundary is a location, which is easy
+to see.
 
 The server bundle imports the real module, and that import is what registers
-the action. An action file that nothing builds is not a live endpoint.
+the action. It imports every action file, also one that no page uses.
+
+---
+
+## What browser code can import
+
+From `src/actions/` the browser code of a page gets the server actions of its
+own app and nothing else. An action is a function exported by name, as
+`export async function addTodo`, `export const addTodo = ...` or
+`export { addTodo }`, from a `.ts`, `.tsx`, `.js` or `.mjs` file. The file can be
+in a subfolder, unless that is a link or its name starts with `_`. A small helper
+that an action file exports, such as `formatPrice`, is an action too: a page calls
+it on the server and gets a promise.
+
+An index file can pass actions on, with `export * from './todos.js'`,
+`export { addTodo } from './todos.js'` or `export * as todos from './todos.js'`.
+
+`vura build` stops when browser code uses anything else, and names the page and
+the file:
+
+- a constant, an object, a class, an enum or a default export of an action file
+- a function that is written in another way: a generator, one that comes from
+  `export const { addTodo } = ...`, one that a `let` gets later, or one with a
+  letter outside ASCII in its name
+- a helper in a folder such as `src/actions/_shared/`, or a file in a linked folder
+- an action of another Vura app in the same repository, which has no endpoint in this one
+- a copy or a hard link of an action file, which some package managers make to install a `file:` dependency
+
+Move what the browser needs to a file outside `src/actions/`, for example to
+`src/lib/`, and import it from there on both sides. Types do not count, and
+neither does what only the server runs: a `static` or `server` page, or a
+`loader`. An `import()`, a `require()` and a namespace that is passed around use
+every export of a file, so import actions by name from a file that also exports
+something else.
+
+The build reads an action file without running it. A value that could be a
+function for all it can tell, such as `export const schema = z.object({})`, gets
+a stub that no endpoint answers. Keep such values outside as well.
+
+It knows another Vura app by its `package.json`, which has to name a Vura package
+in `dependencies` or `devDependencies`. If it does not, for example because the
+root of the repository has all dependencies, a page that imports an action of
+that app gets its source.
+
+The folder is `src/actions/`, in lower case. A single file `src/actions.ts` is
+an ordinary module, and so is anything in `src/Actions/` on Linux: a page that
+imports it gets its source.
 
 ---
 
@@ -68,9 +114,7 @@ Ids are derived, not generated, so they are stable across builds and readable
 in a network tab. Renaming a file or an export changes the id, which is the
 correct behaviour: it is a different function.
 
-Only **named** function exports become actions. A `default` export is not an
-action, and a non-function export (a constant, a schema) is skipped rather
-than exposed.
+A page can import only **named** function exports.
 
 ---
 
@@ -137,6 +181,12 @@ sibling subdomain cannot write it.
 Arguments must be a JSON array, are size-capped, and an unknown id returns 404
 without echoing what was asked for.
 
+**Every function is an endpoint.** The server answers for every function that an
+action file exports, whether or not a page imports it. `vura dev` prints the list
+of actions, and `dist/manifest.json` has it under `actions`. A default export and
+a function that the file passes on from another one answer as well, although the
+list does not name them. Keep what only the server calls outside `src/actions/`.
+
 None of this authenticates the *caller*. Same-origin and CSRF checks prevent
 cross-site calls; they do not establish an identity or permission to mutate data.
 Every protected action must authenticate its caller and check ownership of the
@@ -167,7 +217,9 @@ the request is available, rather than assuming a page guard covers the action.
 
 The two adapters support API routes and server-rendered pages, but the action
 endpoint is not implemented yet. The same is true of
-[middleware](/reference/middleware).
+[middleware](/reference/middleware). A build for one of them stops at a project
+that has either, and names the files of the actions. If only the server calls
+these functions, move the files out of `src/actions/`.
 
 ---
 

@@ -16,11 +16,11 @@
  * await addTodo('milk');                       // a fetch stub in the browser
  * ```
  *
- * The browser never receives the module. The build resolves any import that
- * lands in `src/actions/` to a generated stub *before esbuild reads the file*,
- * so a database URL or an API key in an action file cannot reach a client
- * bundle even by accident. `tests/self-host-audit/actions.test.ts` asserts that
- * against a real built application rather than trusting the claim.
+ * The browser never receives the module. In a browser bundle every file under
+ * `src/actions/` is a generated stub, *written from the names of its exports
+ * alone*, so a database URL or an API key in an action file stays out of it.
+ * `tests/self-host-audit/actions.test.ts` asserts that against a real built
+ * application rather than trusting the claim.
  *
  * ── Why a global registry ────────────────────────────────────────────────────
  *

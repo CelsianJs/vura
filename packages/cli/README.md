@@ -63,7 +63,7 @@ Every command takes `--help` for its usage and flags, and exits 1 on a flag or s
 ## Coding agents
 
 ```sh
-claude mcp add vura -- npx vura mcp
+claude mcp add vura -- npx @celsian/vura-cli mcp
 ```
 
 `vura mcp` serves the route manifest, route placement, the task list, `vura build` and every command's help to an MCP client over stdio. Every tool but `vura_build` only reads. The [CLI reference](https://vura.io/reference/cli/) lists the tools.

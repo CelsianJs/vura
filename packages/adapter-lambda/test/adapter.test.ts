@@ -570,6 +570,22 @@ describe('lambdaAdapter', () => {
     expect(adapter.name).toBe('adapter-lambda');
   });
 
+  it('stops at server actions and middleware, and names the files of the actions', async () => {
+    const manifest = makeManifest([makeRoute()]);
+    const build = () => lambdaAdapter().buildEnd(makeBuildContext(manifest));
+    manifest.actions = [
+      { filePath: 'src/actions/cart.ts', moduleId: 'cart', exports: ['add'] },
+      { filePath: 'src/actions/admin/users.ts', moduleId: 'admin/users', exports: ['ban'] },
+    ];
+    const actions = 'server actions (src/actions/cart.ts, src/actions/admin/users.ts); deploy this app to Node or Vura instead. ' +
+      'If no page calls these actions, move their files out of src/actions/.';
+    await expect(build()).rejects.toThrow(`[vura] lambda does not support ${actions}`);
+    manifest.middleware = 'src/middleware.ts';
+    await expect(build()).rejects.toThrow(`[vura] lambda does not support middleware and ${actions}`);
+    manifest.actions = [];
+    await expect(build()).rejects.toThrow(/does not support middleware; deploy this app to Node or Vura instead\.$/);
+  });
+
   it('emits a console.warn for hot routes that cannot run on lambda', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {

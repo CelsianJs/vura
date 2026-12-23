@@ -115,7 +115,7 @@ export async function createBuildCache(projectRoot: string, options: BuildCacheO
     return p;
   };
 
-  const coreSig = ['build.js', 'runtime-shim.js', 'precompress.js', 'static-render.js', 'build.ts']
+  const coreSig = ['build.js', 'actions-build.js', 'runtime-shim.js', 'precompress.js', 'static-render.js', 'build.ts']
     .map((n) => { try { const s = statSync(join(CORE_DIR, n)); return `${n}:${s.size}:${Math.trunc(s.mtimeMs)}`; } catch { return ''; } })
     .join('|');
   const [rootMeta, treeSig] = await Promise.all([

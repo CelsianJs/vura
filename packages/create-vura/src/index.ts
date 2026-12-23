@@ -344,10 +344,10 @@ The default starter uses free-tier routes:
 The Vura Platform adapter is included. Sign-up requires a beta access code.
 
 \`\`\`sh
-npx vura login
-npx vura projects create ${projectName}
+npx @celsian/vura-cli login
+npx @celsian/vura-cli projects create ${projectName}
 npm run build
-npx vura deploy
+npx @celsian/vura-cli deploy
 \`\`\`
 
 ## Hot routes (opt-in, approval and paid plan)

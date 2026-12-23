@@ -326,17 +326,17 @@ The first advisor pass is manifest-only:
 
 ## `vura mcp`
 
-Serves the project to a coding agent over the [Model Context Protocol](https://modelcontextprotocol.io), on stdin and stdout. Start it from the project root, or register it with your agent as a stdio server whose command is `npx vura mcp`:
+Serves the project to a coding agent over the [Model Context Protocol](https://modelcontextprotocol.io), on stdin and stdout. Start it from the project root, or register it with your agent as a stdio server whose command is `npx @celsian/vura-cli mcp`:
 
 ```json
 {
   "mcpServers": {
-    "vura": { "command": "npx", "args": ["vura", "mcp"] }
+    "vura": { "command": "npx", "args": ["@celsian/vura-cli", "mcp"] }
   }
 }
 ```
 
-That is the `.mcp.json` format Claude Code and Cursor read. With the Claude Code CLI: `claude mcp add vura -- npx vura mcp`.
+That is the `.mcp.json` format Claude Code and Cursor read. With the Claude Code CLI: `claude mcp add vura -- npx @celsian/vura-cli mcp`.
 
 | Tool | Runs | Returns |
 |---|---|---|

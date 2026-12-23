@@ -1,216 +1,125 @@
 /**
  * Build-side support for server actions.
  *
- * Three things live here, and they are shared by `vura build` and `vura dev` so
- * the two cannot drift: the id derivation, the browser stub source, and the
- * esbuild plugin that swaps one for the other.
+ * Two things live here, and they are shared by `vura build` and `vura dev` so
+ * the two cannot drift: the browser stub source, and the esbuild plugin that
+ * puts it in the place of an action file.
  *
- * The plugin is the security boundary. It answers `onResolve` for any import
- * that lands inside `src/actions/`, which means esbuild never reads the file
- * for a browser bundle — the module's imports are not followed, its constants
- * are not inlined, and a secret held in it cannot appear in client output
- * through any path. Filtering the file's *contents* after the fact would be a
- * weaker guarantee; not reading it is a total one.
+ * The plugin is the security boundary. It answers `onLoad` for every file under
+ * `src/actions/`, which means none of the file enters a browser bundle — the
+ * module's imports are not followed and its constants are not inlined. The stub
+ * is written from the names of its exports alone. Filtering the file's
+ * *contents* after the fact would be a weaker guarantee.
  *
- * Because that guarantee rests on the resolver recognising the import, the
- * plugin fails closed: a specifier aimed at `src/actions/` that it cannot place
- * stops the build instead of being handed back to esbuild's wider rules.
+ * It decides when a file is loaded rather than when an import is resolved,
+ * because only esbuild knows which file an import means. tsconfig `paths`,
+ * package.json `imports`, workspace packages, links and pattern imports each
+ * have rules of their own, and a copy of those rules here is one more thing to
+ * get wrong. At load they have all been applied, and what is left is a question
+ * about a file.
  */
 
-import type { PluginBuild, OnResolveArgs, OnLoadArgs } from 'esbuild';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-
-/** Directory holding a project's server actions. */
-export const ACTIONS_DIR = join('src', 'actions');
-
-const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.js', '.jsx', '.mjs'];
+import type { ActionModule } from '@celsian/vura-contract';
+import type { BuildFailure, Metafile, PartialMessage, PluginBuild } from 'esbuild';
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { ACTIONS_DIR } from './actions-scan.js';
+import { scanActions } from './manifest.js';
 
 /**
- * TypeScript's output-extension remap, in esbuild's own order.
+ * Where a file really is on disk, or the path unchanged when nothing is there.
  *
- * An import written `./x.js` is allowed to resolve to `x.ts`, and esbuild
- * applies that remap whatever the importer's extension. This is not an exotic
- * spelling: the scaffold's tsconfig sets `moduleResolution: "Node16"`, under
- * which tsc *requires* the `.js` extension on every relative import, and the
- * scaffold's own pages are written that way. Not modelling it here is what let
- * `import { fetchReport } from '../actions/leaky.js'` fall through to esbuild,
- * which found `leaky.ts` and inlined the real server module, secrets and all,
- * into a browser bundle.
+ * Paths are only comparable in this form, because one file answers to many. A
+ * symlink makes a second one: on macOS `/tmp` is a symlink to `/private/tmp`,
+ * and a pnpm workspace, a symlinked home directory or a Docker bind mount all
+ * do the same thing. So does another letter case on macOS and Windows, which
+ * `realpathSync` keeps as typed and `realpathSync.native` corrects.
  */
-const TS_EXTENSION_REMAP: ReadonlyArray<readonly [string, readonly string[]]> = [
-  ['.js', ['.ts', '.tsx']],
-  ['.jsx', ['.ts', '.tsx']],
-  ['.mjs', ['.mts']],
-  ['.cjs', ['.cts']],
-];
-
-/**
- * `src/actions/admin/users.ts` → `admin/users`.
- *
- * Always POSIX-separated: the id travels over the wire and appears in the
- * generated server entry, so it cannot carry a Windows backslash.
- */
-export function actionModuleId(filePath: string): string {
-  const normalized = filePath.split(sep).join('/');
-  const withoutDir = normalized.replace(/^src\/actions\//, '');
-  return withoutDir.replace(/\.(tsx?|jsx?|mts|mjs|cts|cjs)$/, '');
-}
-
-/**
- * Resolve symlinks, or return the path unchanged when it does not exist.
- *
- * Both sides of the containment check below must be in the same form or the
- * check silently fails open. esbuild reports the *resolved* path of an importer
- * — on macOS `/tmp` is a symlink to `/private/tmp`, and a pnpm workspace, a
- * symlinked home directory or a Docker bind mount all do the same thing — while
- * the project root arrives as whatever the caller typed. Comparing the two
- * directly makes `relative()` return a `../../..` climb, the action file looks
- * like it lives outside `src/actions/`, and the plugin waves it through into
- * the browser bundle. That is the security boundary failing open, so it is
- * normalised here rather than trusted to be already normal.
- */
-function realpathOrSelf(path: string): string {
+function realPath(path: string): string {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
-    return path; // does not exist (yet): compare it as written
+    return path;
   }
 }
 
 /**
- * Resolve an import specifier the way esbuild would, but only far enough to
- * answer one question: does it land in `src/actions/`?
- *
- * Returns the resolved absolute file path, or null. Bare specifiers are never
- * action modules — a package named the same as a project directory is not an
- * action, and treating it as one would shadow a real dependency.
+ * Every file under `src/actions/`, as a map from its real path to its path in
+ * the project. Links are followed, also those to a folder, which `scanActions`
+ * leaves out.
  */
-export function resolveActionImport(
-  specifier: string,
-  resolveDir: string,
-  actionsRoot: string,
-): string | null {
-  const base = specifierBasePath(specifier, resolveDir);
-  if (base === null) return null;
+export function actionFiles(projectRoot: string): Map<string, string> {
+  const files = new Map<string, string>();
+  const root = realPath(join(projectRoot, ACTIONS_DIR));
+  if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) return files;
 
-  // esbuild's order: the literal path, then the TypeScript remap, then the
-  // implicit extensions, then a directory's index.
-  const remapped: string[] = [];
-  for (const [jsExt, tsExts] of TS_EXTENSION_REMAP) {
-    if (!base.endsWith(jsExt)) continue;
-    const stripped = base.slice(0, -jsExt.length);
-    for (const ext of tsExts) remapped.push(`${stripped}${ext}`);
-    break;
-  }
+  // Directories not to enter again. Those above count from the start: a link
+  // that leads back up would make server code of the whole project.
+  const entered = new Set<string>();
+  for (let dir = dirname(root); !entered.has(dir); dir = dirname(dir)) entered.add(dir);
 
-  const candidates = [
-    base,
-    ...remapped,
-    ...SOURCE_EXTENSIONS.map(ext => `${base}${ext}`),
-    ...SOURCE_EXTENSIONS.map(ext => join(base, `index${ext}`)),
-  ];
-
-  const root = realpathOrSelf(actionsRoot);
-
-  for (const candidate of candidates) {
-    if (!existsSync(candidate)) continue;
-    if (statSync(candidate).isDirectory()) continue;
-    const real = realpathOrSelf(candidate);
-    const rel = relative(root, real);
-    // Inside the actions root, and not reached by climbing out of it.
-    if (rel.startsWith('..') || isAbsolute(rel)) continue;
-    return real;
-  }
-  return null;
-}
-
-/**
- * The absolute path a relative or absolute specifier names, before any
- * extension guessing. Null for a bare specifier, which is a package.
- */
-function specifierBasePath(specifier: string, resolveDir: string): string | null {
-  if (!specifier.startsWith('.') && !isAbsolute(specifier)) return null;
-  return isAbsolute(specifier) ? specifier : resolve(resolveDir, specifier);
-}
-
-/**
- * Real-path a path that may not exist, by real-pathing the deepest ancestor
- * that does and putting the missing tail back.
- *
- * A missing file cannot be real-pathed at all, so the naive version leaves the
- * whole path in the caller's form while the actions root is in its resolved
- * one, and the containment check below reads every path as outside. That is
- * the same fail-open the comment on realpathOrSelf describes.
- */
-function realpathOfDeepestExisting(path: string): string {
-  const tail: string[] = [];
-  let current = path;
-  while (!existsSync(current)) {
-    const parent = dirname(current);
-    if (parent === current) return path;
-    tail.unshift(basename(current));
-    current = parent;
-  }
-  return tail.length === 0 ? realpathOrSelf(current) : join(realpathOrSelf(current), ...tail);
-}
-
-/**
- * Does this specifier name a location inside `src/actions/`, whether or not a
- * file is actually there?
- *
- * This is the question `resolveActionImport` returning null cannot answer, and
- * the two answers need opposite handling. Outside the actions directory an
- * unresolvable specifier is somebody else's business and the plugin must stay
- * out of the way. Inside it, declining hands the import straight back to
- * esbuild, which resolves it with rules this file does not model and bundles
- * whatever it finds. Every future gap in the resolver above is therefore a
- * build error rather than a silent leak.
- */
-export function specifierTargetsActions(
-  specifier: string,
-  resolveDir: string,
-  actionsRoot: string,
-): boolean {
-  const base = specifierBasePath(specifier, resolveDir);
-  if (base === null) return false;
-  const rel = relative(realpathOrSelf(actionsRoot), realpathOfDeepestExisting(base));
-  // An empty rel is the actions directory itself, which is a directory import
-  // the candidate list already covers.
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
-}
-
-/**
- * Extract the exported function names of an action module.
- *
- * Deliberately a source scan rather than an import: the manifest is built
- * before anything is bundled, and importing project modules to inspect them
- * would run application code at build time. Same policy as the API-route and
- * page scanners.
- */
-export function extractActionExports(source: string): string[] {
-  const names: string[] = [];
-  const patterns = [
-    // export async function name(   |   export function name(
-    /export\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/g,
-    // export const name = async (   |   export const name = function
-    /export\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g,
-  ];
-  for (const pattern of patterns) {
-    for (const match of source.matchAll(pattern)) {
-      const name = match[1]!;
-      if (name !== 'default' && !names.includes(name)) names.push(name);
+  const walk = (dir: string, projectDir: string): void => {
+    if (entered.has(dir)) return;
+    entered.add(dir);
+    for (const name of readdirSync(dir)) {
+      if (name === 'node_modules') continue;
+      const path = join(dir, name);
+      const real = realPath(path);
+      // Still a link when it leads nowhere, or to itself.
+      const entry = lstatSync(real, { throwIfNoEntry: false });
+      if (entry?.isDirectory()) walk(real, join(projectDir, name));
+      // A file keeps its own name over a link to it.
+      else if (entry?.isFile() && (real === path || !files.has(real))) files.set(real, join(projectDir, name));
     }
+  };
+  walk(root, ACTIONS_DIR);
+  return files;
+}
+
+/**
+ * The registered actions by the real path of their file. A file that is also
+ * linked into the folder keeps its own name.
+ */
+async function registeredActions(projectRoot: string): Promise<Map<string, ActionModule>> {
+  const actions = new Map<string, ActionModule>();
+  for (const action of await scanActions(projectRoot)) {
+    const path = join(realPath(projectRoot), action.filePath);
+    const real = realPath(path);
+    if (real === path || !actions.has(real)) actions.set(real, action);
   }
-  return names;
+  return actions;
+}
+
+const OTHER_ACTIONS_DIR = /^(.*)[\\/]src[\\/]actions[\\/]/;
+
+/**
+ * The name of a file in an actions folder by its real path, or undefined for
+ * any other file.
+ *
+ * Every Vura app has such a folder. In a monorepo a page can reach that of
+ * another one, whose actions this one's server does not have.
+ */
+function actionsFolderPath(projectRoot: string, path: string): string | undefined {
+  const folder = realPath(join(projectRoot, ACTIONS_DIR));
+  if (path.startsWith(folder + sep)) return ACTIONS_DIR + path.slice(folder.length);
+  const root = OTHER_ACTIONS_DIR.exec(path)?.[1];
+  return root !== undefined && isVuraApp(root) ? relative(realPath(projectRoot), path) : undefined;
+}
+
+/** A package that has Vura only as a peer is made for an app, and is none itself. */
+function isVuraApp(packageRoot: string): boolean {
+  try {
+    const { dependencies, devDependencies } = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
+    return Object.keys({ ...dependencies, ...devDependencies }).some((name) => name.startsWith('@celsian/vura-'));
+  } catch {
+    return false;
+  }
 }
 
 // ─── The browser stub ───
 
 /** Virtual namespace holding the shared client transport. */
 export const ACTION_RUNTIME_NAMESPACE = 'vura-action-runtime';
-/** Virtual namespace holding one generated stub per action module. */
-export const ACTION_STUB_NAMESPACE = 'vura-action-stub';
 
 /** The endpoint both halves agree on. */
 export const ACTION_ENDPOINT = '/__vura/action';
@@ -298,6 +207,10 @@ export async function callAction(id, args) {
 `;
 }
 
+/** The names an export can have and a function in a module cannot. */
+const RESERVED =
+  /^(?:arguments|await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|eval|export|extends|false|finally|for|function|if|implements|import|in|instanceof|interface|let|new|null|package|private|protected|public|return|static|super|switch|this|throw|true|try|typeof|var|void|while|with|yield)$/;
+
 /**
  * One stub module: the same export names as the real action file, each a thin
  * wrapper that names its id.
@@ -308,11 +221,15 @@ export async function callAction(id, args) {
  * the importing file.
  */
 export function generateActionStub(moduleId: string, exportNames: string[]): string {
-  const lines = [`import { callAction } from '${ACTION_RUNTIME_NAMESPACE}:runtime';`, ''];
+  // Without any export, a name the stub does not have is only a warning to
+  // esbuild, and `undefined` on the page.
+  const lines = [`import { callAction } from '${ACTION_RUNTIME_NAMESPACE}:runtime';`, 'export {};', ''];
   for (const name of exportNames) {
     const id = `${moduleId}#${name}`;
+    // export { remove as delete }
+    const reserved = RESERVED.test(name);
     lines.push(
-      `export function ${name}(...args) {`,
+      reserved ? `export { _${name} as ${name} };\nfunction _${name}(...args) {` : `export function ${name}(...args) {`,
       `  return callAction(${JSON.stringify(id)}, args);`,
       `}`,
       '',
@@ -323,32 +240,46 @@ export function generateActionStub(moduleId: string, exportNames: string[]): str
 
 // ─── The plugin ───
 
+/**
+ * Namespace with a module for each export that stays on the server. A stub
+ * passes them on, and esbuild drops the ones no browser code uses.
+ */
+const SERVER_ONLY_NAMESPACE = 'vura-server-only';
+
 export interface ActionsStubPluginOptions {
   /** Project root. `src/actions` is resolved beneath it. */
   projectRoot: string;
-  /**
-   * Reads an action module's source. Injectable so the plugin stays pure and
-   * testable; defaults to reading the file.
-   */
-  readSource?: (absPath: string) => string;
 }
 
 /**
- * esbuild plugin: replace every `src/actions/` import in a browser bundle with
- * a generated fetch stub.
+ * esbuild plugin: give a browser bundle a generated fetch stub in place of
+ * every file under `src/actions/`.
  *
  * Install this on client and hybrid page bundles only. A server bundle must
  * import the real module — that is the whole point of the split.
  */
-export function vuraActionsStubPlugin(options: ActionsStubPluginOptions) {
-  const realRoot = realpathOrSelf(options.projectRoot);
-  const actionsRoot = join(realRoot, ACTIONS_DIR);
-  const readSource =
-    options.readSource ?? ((absPath: string) => readFileSync(absPath, 'utf8'));
-
+export function vuraActionsStubPlugin({ projectRoot }: ActionsStubPluginOptions) {
   return {
     name: 'vura-actions-stub',
     setup(build: PluginBuild) {
+      // Read again for each build: `vura dev` keeps the plugin across edits.
+      let actions = new Map<string, ActionModule>();
+      const read = new Map<string, Promise<ModuleExports | undefined>>();
+      build.onStart(async () => {
+        actions = await registeredActions(projectRoot);
+        read.clear();
+      });
+      const exportsOf = (path: string) => {
+        if (!read.has(path)) read.set(path, readExports(build, path));
+        return read.get(path)!;
+      };
+
+      /** The name of a file in an actions folder, or undefined for any other. */
+      const serverFile = (path: string): string | undefined => {
+        const real = realPath(path);
+        return actions.get(real)?.filePath ?? actionsFolderPath(projectRoot, real);
+      };
+
       // The shared transport, one copy per bundle.
       build.onResolve(
         { filter: new RegExp(`^${ACTION_RUNTIME_NAMESPACE}:runtime$`) },
@@ -359,45 +290,346 @@ export function vuraActionsStubPlugin(options: ActionsStubPluginOptions) {
         () => ({ contents: actionRuntimeSource(), loader: 'js' }),
       );
 
-      // Any import that lands in src/actions/ becomes a stub. Answering here
-      // means esbuild never opens the real file for this bundle.
-      build.onResolve({ filter: /.*/ }, (args: OnResolveArgs) => {
-        if (args.namespace === ACTION_STUB_NAMESPACE) return null;
-        if (!existsSync(actionsRoot)) return null;
-        const resolveDir = args.resolveDir ?? '';
-        const resolved = resolveActionImport(args.path, resolveDir, actionsRoot);
-        if (resolved) return { path: resolved, namespace: ACTION_STUB_NAMESPACE };
-
-        // Fail closed. An import aimed at the actions directory that this
-        // plugin cannot place is the one case where saying nothing is unsafe.
-        if (!specifierTargetsActions(args.path, resolveDir, actionsRoot)) return null;
+      build.onResolve(
+        { filter: new RegExp(`^${SERVER_ONLY_NAMESPACE}:`) },
+        ({ path }) => ({ path: path.slice(SERVER_ONLY_NAMESPACE.length + 1), namespace: SERVER_ONLY_NAMESPACE }),
+      );
+      build.onLoad({ filter: /.*/, namespace: SERVER_ONLY_NAMESPACE }, ({ path }) => {
+        const name = path.slice(path.lastIndexOf('#') + 1);
         return {
-          errors: [
-            {
-              text:
-                `[vura] "${args.path}" points inside ${ACTIONS_DIR}/ but no module was found there. ` +
-                'Server action modules are replaced with a fetch stub before a browser bundle can read ' +
-                'them, so an import this plugin cannot place is refused rather than left to resolve on ' +
-                'its own. Check the path and the extension.',
-            },
-          ],
+          // A CommonJS module has every name one asks it for.
+          contents: name ? `function stop() { throw Error(); }\nexport { stop as ${name} };` : 'module.exports = null;',
+          loader: 'js',
         };
       });
 
-      build.onLoad({ filter: /.*/, namespace: ACTION_STUB_NAMESPACE }, (args: OnLoadArgs) => {
-        // `args.path` is already real-path normalised by resolveActionImport,
-        // so the project root has to be too or the id comes out as a `../..`
-        // climb instead of `todos`.
-        const moduleId = actionModuleId(
-          relative(realRoot, args.path).split(sep).join('/'),
-        );
-        const exportNames = extractActionExports(readSource(args.path));
-        return {
-          contents: generateActionStub(moduleId, exportNames),
-          loader: 'js',
-          resolveDir: options.projectRoot,
-        };
+      // Answering here means that nothing of the real file is in this bundle.
+      build.onLoad({ filter: /.*/, namespace: 'file' }, async ({ path }) => {
+        const file = serverFile(path);
+        if (file === undefined) return null;
+        const action = actions.get(realPath(path));
+        const lines = [generateActionStub(action?.moduleId ?? '', action?.exports ?? [])];
+        const withheld = (name: string) => JSON.stringify(`${SERVER_ONLY_NAMESPACE}:${file}#${name}`);
+        let values: Map<string, Value> | undefined;
+        try {
+          values = await valuesOf(path, exportsOf);
+        } catch (error) {
+          // What esbuild cannot read, it reports with the line. Without an
+          // error in the answer, it would go on and load the real file.
+          if (!(error as BuildFailure).errors?.length) throw error;
+          return { errors: (error as BuildFailure).errors };
+        }
+        if (!values) lines.push(`export * from ${withheld('')};`);
+        for (const [name, { file: source, name: original }] of values ?? []) {
+          if (action?.exports.includes(name)) continue;
+          if (source === path || serverFile(source) === undefined) {
+            lines.push(`export { ${name} } from ${withheld(name)};`);
+            continue;
+          }
+          // Another file of these folders passes for itself: it is a stub as well. An action goes by its
+          // name in the folder, because a file that is linked there is server code by that name alone.
+          const other = actions.get(realPath(source));
+          const from = JSON.stringify(other ? join(projectRoot, other.filePath) : source);
+          lines.push(original === '*' ? `export * as ${name} from ${from};` : `export { ${original} as ${name} } from ${from};`);
+        }
+        return { contents: lines.join('\n'), loader: 'js', resolveDir: dirname(path) };
+      });
+
+      // esbuild lists every file it read, and what each output holds of it.
+      build.initialOptions.metafile = true;
+      // It takes the folder it was loaded in for this, which need not be the current one.
+      build.initialOptions.absWorkingDir ??= process.cwd();
+      build.onEnd(async ({ metafile }) => {
+        if (!metafile) return;
+        const errors = [...serverOnlyUses(metafile), ...(await bundledActions(build, metafile, projectRoot, actions))];
+        // The build cache and `vura dev` go by these lists. An ordinary file
+        // that an action file passes names on from is read for its stub only.
+        for (const path of read.keys()) {
+          const input = relative(build.initialOptions.absWorkingDir!, path).split(sep).join('/');
+          if (metafile.inputs[input]) continue;
+          metafile.inputs[input] = { bytes: 0, imports: [] };
+          for (const { inputs } of Object.values(metafile.outputs)) inputs[input] = { bytesInOutput: 0 };
+        }
+        return { errors };
       });
     },
   };
+}
+
+// ─── What a module exports ───
+
+/** The file that makes a value, and its name there: `*` for all that the file exports. */
+interface Value {
+  file: string;
+  name: string;
+}
+
+interface ModuleExports {
+  /** Every name in the module's own code, with its source when the module only passes it on. */
+  names: Map<string, Value | undefined>;
+  /** The files passed on whole. */
+  files: string[];
+}
+
+/**
+ * Every value a module exports, by name, wherever it is made. Undefined when
+ * that is not known before the module runs.
+ *
+ * A name that its source does not have is left out. It is a type, which a file
+ * can pass on without saying so, or a mistake, and then esbuild stops at the
+ * import that uses it.
+ */
+async function valuesOf(
+  path: string,
+  exportsOf: (path: string) => Promise<ModuleExports | undefined>,
+  known = new Map<string, Map<string, Value>>(),
+): Promise<Map<string, Value> | undefined> {
+  if (known.has(path)) return known.get(path);
+  const exports = await exportsOf(path);
+  if (!exports) return undefined;
+  const values = new Map<string, Value>();
+  // Known before its sources are read, because two files can pass on each other.
+  known.set(path, values);
+  for (const [name, source] of exports.names) if (!source) values.set(name, { file: path, name });
+  // A package or a Node built-in that stays an import has no path.
+  const read = async (file: string) => (isAbsolute(file) ? valuesOf(file, exportsOf, known).catch(() => undefined) : undefined);
+  for (const [name, source] of exports.names) {
+    if (!source) continue;
+    const made = source.name === '*' ? undefined : await read(source.file);
+    const value = made ? made.get(source.name) : source;
+    if (value) values.set(name, value);
+  }
+  for (const file of exports.files) {
+    for (const [name, value] of (await read(file)) ?? []) if (name !== 'default' && !values.has(name)) values.set(name, value);
+  }
+  return values;
+}
+
+/** A name in a list of imports or exports, with its other name after `as`. */
+const LISTED_NAME = /("[^"]*"|[^\s{},]+)(?: as ("[^"]*"|[^\s{},]+))?/g;
+
+/**
+ * The exports of one module as esbuild reads them. Undefined for CommonJS, and
+ * for a module that only does something.
+ *
+ * With every import external, esbuild has one form for all of this: imports on
+ * top, `export * from` lines, and one list of names at the end. Types are gone.
+ */
+async function readExports(build: PluginBuild, path: string): Promise<ModuleExports | undefined> {
+  const { outputFiles } = await build.esbuild.build({
+    entryPoints: [path],
+    bundle: true,
+    external: ['*'],
+    format: 'esm',
+    charset: 'utf8',
+    legalComments: 'none',
+    loader: build.initialOptions.loader,
+    absWorkingDir: build.initialOptions.absWorkingDir,
+    outdir: dirname(path),
+    write: false,
+    logLevel: 'silent',
+  });
+  const code = outputFiles[0]!.text;
+  const fileOf = async (specifier: string) => {
+    const options = { kind: 'import-statement', importer: path, resolveDir: dirname(path) } as const;
+    const { path: file, namespace } = await build.resolve(JSON.parse(specifier), options);
+    return namespace === 'file' ? file : '';
+  };
+
+  const imports = new Map<string, { name: string; from: string }>();
+  for (const [, clause, from] of code.matchAll(/^import ([^;]*?) from (".*?")/gm)) {
+    const names = clause!.replace(/^[^{*,]+/, 'default as $&');
+    for (const [, name, local = name] of names.matchAll(LISTED_NAME)) imports.set(local!, { name: name!, from: from! });
+  }
+  const names = new Map<string, Value | undefined>();
+  const list = [...code.matchAll(/^export (\{[^}]*\})/gm)].at(-1)?.[1] ?? '';
+  for (const [, local, name = local] of list.matchAll(LISTED_NAME)) {
+    const source = imports.get(local!);
+    names.set(name!, source && { file: await fileOf(source.from), name: source.name });
+  }
+  const files: string[] = [];
+  for (const [, from] of code.matchAll(/^export \* from (".*?")/gm)) files.push(await fileOf(from!));
+
+  // An import, a comment, a hashbang and a directive do nothing of their own.
+  if (names.size === 0 && files.length === 0 && code.replace(/^(?:import |\/\/|#!|"use ).*$/gm, '').trim() !== '') return undefined;
+  return { names, files };
+}
+
+// ─── The checks after bundling ───
+
+/** Each page of a build: its output, its entry, and its file. What another output loads is part of that one's page. */
+function pagesOf({ inputs, outputs }: Metafile) {
+  const loaded = new Set(Object.values(outputs).flatMap(({ imports }) => imports.map(({ path }) => path)));
+  return Object.entries(outputs).flatMap(([output, { entryPoint: entry }]) => {
+    if (!entry || loaded.has(output)) return [];
+    // A generated entry (generateClientPageEntry) imports its page first.
+    return { output, entry, page: entry.includes('__vura-client-entry__.js') ? inputs[entry]!.imports[0]!.path : entry };
+  });
+}
+
+/** `start` and all that its imports lead to. */
+function reachedFrom(start: string, modules: Metafile['inputs'] | Metafile['outputs']): Set<string> {
+  const reached = new Set([start]);
+  for (const path of reached) for (const imported of modules[path]?.imports ?? []) reached.add(imported.path);
+  return reached;
+}
+
+const SERVER_ONLY_INPUT = new RegExp(`^${SERVER_ONLY_NAMESPACE}:(.*)#(.*)$`);
+
+/**
+ * An error for each page that uses what stays on the server.
+ *
+ * It goes by the outputs, which list a module only when browser code uses it.
+ * What a page needs in its `loader` alone is no error.
+ */
+function serverOnlyUses(metafile: Metafile): PartialMessage[] {
+  return pagesOf(metafile).flatMap(({ output, page }) => {
+    const uses = new Map<string, string[]>();
+    for (const path of reachedFrom(output, metafile.outputs)) {
+      for (const input of Object.keys(metafile.outputs[path]?.inputs ?? {})) {
+        const [, file, name] = input.match(SERVER_ONLY_INPUT) ?? [];
+        if (file !== undefined) uses.set(file, [...(uses.get(file) ?? []), name!]);
+      }
+    }
+    return [...uses].map(([file, names]) => serverOnly(page, names[0] ? `${names.join(', ')} from ${file}` : file));
+  });
+}
+
+function serverOnly(page: string, what: string): PartialMessage {
+  return {
+    text:
+      `[vura] The browser code of ${page} uses ${what}. Files in src/actions/ stay on the server, and a page gets only ` +
+      'the server actions of its own app. Move anything else that the browser needs to a file outside src/actions/ and import ' +
+      'it from there. An action is a function, async or not, written as "export function name() {}" or "export const name = () => {}", ' +
+      'or written so without "export" and listed in "export { name }". Its name has only ASCII letters, digits, "_" and "$". ' +
+      'Its file ends in .ts, .tsx, .js or .mjs and is in no folder that is a link or starts with "_". ' +
+      'An import(), a require() and a namespace passed around use every export of a file.',
+  };
+}
+
+/**
+ * What tells one file from another under any name. The plugin goes by real
+ * path, and a hard link has one of its own. So has a workspace package under
+ * Yarn Plug'n'Play, where a virtual path stays virtual.
+ */
+function fileId(path: string): string {
+  // As a bigint, because a Windows file number does not fit a double.
+  const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+  // Not every network drive numbers its files.
+  return stat?.ino ? `${stat.dev}:${stat.ino}` : realPath(path);
+}
+
+interface Import {
+  importer: string;
+  specifier: string;
+}
+
+/**
+ * The imports esbuild recorded for `input`. There are none for a pattern
+ * import, which it lists by its pattern and not by the files it matched.
+ */
+function importsOf({ inputs }: Metafile, input: string): Import[] {
+  return Object.entries(inputs).flatMap(([importer, { imports }]) =>
+    imports.filter(({ path }) => path === input).map(({ original }) => ({ importer, specifier: original ?? input })));
+}
+
+/** The page whose bundle holds an import. */
+function pageWith(metafile: Metafile, { importer }: Import): string {
+  return pagesOf(metafile).find(({ entry }) => reachedFrom(entry, metafile.inputs).has(importer))?.page ?? importer;
+}
+
+/**
+ * Whether an import names its file by a path through `folder`. esbuild has
+ * followed every link by now, so it resolves the import once more without.
+ */
+async function goesThrough({ esbuild, initialOptions }: PluginBuild, folder: string, use: Import): Promise<boolean> {
+  let path = '';
+  await esbuild.build({
+    ...initialOptions,
+    entryPoints: undefined,
+    stdin: {
+      contents: `import ${JSON.stringify(use.specifier)};`,
+      resolveDir: dirname(resolve(initialOptions.absWorkingDir!, use.importer)),
+    },
+    preserveSymlinks: true,
+    plugins: [{
+      name: 'vura-import-path',
+      setup({ onLoad }) {
+        onLoad({ filter: /.*/ }, (args) => {
+          path = args.path;
+          return { contents: '' };
+        });
+      },
+    }],
+    write: false,
+    logLevel: 'silent',
+  });
+  for (let dir = dirname(path); dir !== dirname(dir); dir = dirname(dir)) {
+    if (realPath(dir) === folder) return true;
+  }
+  return false;
+}
+
+/**
+ * An error for each action file that was bundled as itself and not as a stub.
+ *
+ * Every input counts, not only those an output lists: the values of an enum are
+ * copied into the module that uses them, and the output then names that module
+ * alone.
+ */
+async function bundledActions(
+  build: PluginBuild,
+  metafile: Metafile,
+  projectRoot: string,
+  actions: ReadonlyMap<string, ActionModule>,
+): Promise<PartialMessage[]> {
+  const folder = realPath(join(projectRoot, ACTIONS_DIR));
+  const files = actionFiles(projectRoot);
+  const ids = new Map([...files].map(([path, name]) => [fileId(path), name]));
+  // npm, Yarn and Bun can install a `file:` dependency as a copy, and nothing
+  // but its contents tells that it came from src/actions/.
+  const sources = [...actions].map(([path, { filePath }]) => ({ name: filePath, source: readFileSync(path) }));
+  const fileAt = (input: string) => {
+    const path = resolve(build.initialOptions.absWorkingDir!, input);
+    const size = statSync(path, { throwIfNoEntry: false })?.size;
+    const name =
+      ids.get(fileId(path)) ??
+      sources.find(({ source }) => source.length === size && source.equals(readFileSync(path)))?.name;
+    return name === undefined ? undefined : { name, path: realPath(path) };
+  };
+
+  const errors: PartialMessage[] = [];
+  for (const [input, { imports }] of Object.entries(metafile.inputs)) {
+    // A `?query` or `#hash` on the import stays on the name esbuild lists.
+    const file = fileAt(input) ?? (/[?#]/.test(input) ? fileAt(input.replace(/[?#].*$/, '')) : undefined);
+    if (file === undefined) continue;
+    const isStub = imports.some(({ path }) => path === `${ACTION_RUNTIME_NAMESPACE}:runtime`);
+    const uses = importsOf(metafile, input);
+
+    if (files.has(file.path) && !file.path.startsWith(folder + sep)) {
+      // A link gives a file a second name. By its name in the folder it is
+      // server code, by the other one an ordinary file, and esbuild has one
+      // module for both.
+      const through = await Promise.all(uses.map((use) => goesThrough(build, folder, use)));
+      const wrong = uses.find((_use, index) => through[index] !== isStub);
+      if (wrong && isStub) {
+        errors.push({
+          text:
+            `[vura] ${wrong.importer} imports ${input} as ${JSON.stringify(wrong.specifier)}, but ${file.name} is a link to it, ` +
+            'which makes it server code. Import the action from src/actions/, so the page gets a fetch stub in its place, or remove the link.',
+        });
+      } else if (wrong || (uses.length === 0 && !isStub)) {
+        errors.push(serverOnly(wrong ? pageWith(metafile, wrong) : 'a page', file.name));
+      }
+    } else if (!isStub) {
+      const [use] = uses;
+      errors.push({
+        text:
+          `[vura] ${file.name} is server code, but its source is in the browser bundle` +
+          (use ? ` of ${pageWith(metafile, use)}: ${use.importer} imports it as ${JSON.stringify(use.specifier)}` : '') +
+          '. Import the action by its relative path, so the page gets a fetch stub in its place.',
+      });
+    }
+  }
+  return errors;
 }

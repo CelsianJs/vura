@@ -693,6 +693,55 @@ export default function TodosNode16Page() {
 }
 `;
 
+/** src/pages/todos-alias.tsx: the same import once more, through tsconfig `paths`. */
+const ACTIONS_PAGE_ALIAS = `import { addTodo } from '@/actions/todos.js';
+
+export const page = { mode: 'hybrid', title: 'Todos (tsconfig paths)' };
+
+export default function TodosAliasPage() {
+  return (
+    <div>
+      <h1 id="todos-alias">Todos</h1>
+      <button id="add-alias" onClick={() => addTodo('eggs')}>Add</button>
+    </div>
+  );
+}
+`;
+
+/** src/actions/shop.ts: a typed const and a list, two more ways to export an action. */
+const SHOP_ACTIONS = `type Price = (item: string) => Promise<string>;
+
+export const price: Price = async (item) => item + ' costs 2';
+
+async function remove(item: string) {
+  return item + ' is gone';
+}
+
+export { remove as delete };
+`;
+
+/** src/actions/index.ts: actions passed on from the files that declare them. */
+const ACTIONS_INDEX = `export { addTodo } from './todos.js';
+export * from './shop.js';
+`;
+
+/** src/pages/todos-index.tsx: actions imported from the index file of the folder. */
+const ACTIONS_PAGE_INDEX = `import * as actions from '@/actions/index.js';
+
+export const page = { mode: 'hybrid', title: 'Todos (index file)' };
+
+export default function TodosIndexPage() {
+  return (
+    <div>
+      <h1 id="todos-index">Todos</h1>
+      <button id="add-index" onClick={() => actions.addTodo('tea')}>Add</button>
+      <button id="price" onClick={() => actions.price('tea')}>Price</button>
+      <button id="delete" onClick={() => actions.delete('tea')}>Delete</button>
+    </div>
+  );
+}
+`;
+
 /**
  * src/api/boom.ts — an API route that throws a Vura HttpError.
  *
@@ -861,6 +910,7 @@ async function _scaffoldAndBuild(extraDependencies: Record<string, string> = {})
       jsx: 'react-jsx', jsxImportSource: 'what-framework',
       strict: true, esModuleInterop: true, skipLibCheck: true,
       outDir: 'dist', rootDir: 'src',
+      paths: { '@/*': ['./src/*'] },
     },
     include: ['src'],
   };
@@ -919,6 +969,10 @@ async function _scaffoldAndBuild(extraDependencies: Record<string, string> = {})
   await writeFile(join(dir, 'src', 'actions', 'todos.ts'), TODOS_ACTIONS);
   await writeFile(join(dir, 'src', 'pages', 'todos.tsx'), ACTIONS_PAGE);
   await writeFile(join(dir, 'src', 'pages', 'todos-node16.tsx'), ACTIONS_PAGE_NODE16);
+  await writeFile(join(dir, 'src', 'pages', 'todos-alias.tsx'), ACTIONS_PAGE_ALIAS);
+  await writeFile(join(dir, 'src', 'actions', 'shop.ts'), SHOP_ACTIONS);
+  await writeFile(join(dir, 'src', 'actions', 'index.ts'), ACTIONS_INDEX);
+  await writeFile(join(dir, 'src', 'pages', 'todos-index.tsx'), ACTIONS_PAGE_INDEX);
   await writeFile(join(dir, 'src', 'api', 'boom.ts'), BOOM_API);
 
   // The conventional global hooks file, and the routes that exercise it from a

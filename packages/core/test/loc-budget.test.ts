@@ -437,7 +437,17 @@ describe('A1.4 success metric', () => {
     //   stays and the warning says the Worker functions throw. build() awaits
     //   the functions-stage cache save before pruning skipped folders.
     //   Measured: 14251. Ceiling 14275 (24 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14275);
+    // One list of server actions, and nothing else of src/actions/ for a page
+    //   (2026-12-23): +361, 52 of them for the scan, which now reads typed
+    //   constants, export lists and plain literals (actions-scan.ts). A page
+    //   used to get a stub for every file of the folder, also for one whose
+    //   names no endpoint answers, and `undefined` for what an index file
+    //   passes on. actions-build.ts now writes stubs for what scanActions
+    //   lists, passes on the actions of other files (readExports, valuesOf),
+    //   and stops the build at anything else a page uses (serverOnlyUses), at a
+    //   copy, and at a link that gives one file two roles (goesThrough).
+    //   Measured: 14579. Ceiling 14603 (24 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14603);
 
   });
 });
