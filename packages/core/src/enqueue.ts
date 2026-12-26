@@ -6,8 +6,8 @@
  *
  *   1. Platform mode — when both VURA_TASK_ENQUEUE_URL and VURA_TASK_ENQUEUE_TOKEN
  *      are set (the platform injects these into deployed apps). POSTs the job to
- *      the platform's durable enqueue broker and returns its `{ runId, status }`
- *      response verbatim (unknown fields tolerated).
+ *      the platform's durable enqueue broker and exposes `{ runId, status }`
+ *      from either a flat receipt or a data envelope.
  *
  *   2. Local fallback - no platform env. POSTs directly to the app's own
  *      `/__tasks/<name>` run endpoint over HTTP, authorised with VURA_TASK_SECRET
@@ -16,8 +16,7 @@
  *      best-effort setTimeout and is logged once as a reminder that durable
  *      scheduling requires the platform.
  *
- * Errors are never swallowed: a non-2xx response or a network failure throws an
- * HttpError so the caller can react.
+ * Non-2xx responses, invalid receipts and network failures throw an HttpError.
  */
 
 import { HttpError, ErrorCode } from './errors.js';
@@ -111,7 +110,7 @@ async function enqueueViaPlatform(
     );
   }
 
-  return parseEnqueueResponse(res, taskName);
+  return parseEnqueueResponse(res, taskName, 'platform');
 }
 
 // ─── Local (no-platform) fallback path ───
@@ -169,7 +168,7 @@ async function dispatchLocal(taskName: string, payload: unknown): Promise<Enqueu
     );
   }
 
-  return parseEnqueueResponse(res, taskName);
+  return parseEnqueueResponse(res, taskName, 'local');
 }
 
 /** Resolve the base URL of the local app for the enqueue fallback. */
@@ -182,7 +181,11 @@ function localTaskBaseUrl(): string {
 
 // ─── Shared response handling ───
 
-async function parseEnqueueResponse(res: Response, taskName: string): Promise<EnqueueResult> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+async function parseEnqueueResponse(res: Response, taskName: string, source: 'platform' | 'local'): Promise<EnqueueResult> {
   const text = await res.text();
   let parsed: unknown = undefined;
   if (text) {
@@ -194,11 +197,12 @@ async function parseEnqueueResponse(res: Response, taskName: string): Promise<En
     }
   }
 
+  const body = isRecord(parsed) ? parsed : {};
   if (!res.ok) {
-    const detail =
-      parsed && typeof parsed === 'object' && 'error' in (parsed as Record<string, unknown>)
-        ? String((parsed as Record<string, unknown>).error)
-        : text || res.statusText;
+    const error = body.error;
+    const detail = isRecord(error) && typeof error.message === 'string'
+      ? error.message
+      : typeof error === 'string' ? error : text || res.statusText;
     throw new HttpError(
       res.status,
       ErrorCode.BAD_GATEWAY,
@@ -207,13 +211,20 @@ async function parseEnqueueResponse(res: Response, taskName: string): Promise<En
     );
   }
 
-  if (parsed && typeof parsed === 'object') {
-    // Normalise the local endpoint's { id } to { runId } while preserving all fields.
-    const obj = parsed as Record<string, unknown>;
-    if (obj.runId === undefined && typeof obj.id === 'string') {
-      return { ...obj, runId: obj.id } as EnqueueResult;
-    }
-    return obj as EnqueueResult;
+  // vura dev and VURA_TASK_SYNC execute inline, with no polling id. Dev also
+  // returns failed runs as HTTP 200; keep the envelope's ok/error semantics.
+  if (source === 'local' && res.status === 200 && typeof body.ok === 'boolean' &&
+      body.taskName === taskName && Array.isArray(body.attempts)) {
+    return body;
   }
-  return {};
+
+  // A managed envelope may have its own request id. Only local jobs use id as the run id.
+  const receipt = source === 'platform' && body.runId === undefined && isRecord(body.data) ? body.data : body;
+  const runId = source === 'local' && receipt.runId === undefined ? receipt.id : receipt.runId;
+  const status = receipt.status;
+  if (typeof runId !== 'string' || !runId.trim() ||
+      (status !== undefined && (typeof status !== 'string' || !status.trim()))) {
+    throw new HttpError(502, ErrorCode.BAD_GATEWAY, `enqueue(${taskName}) received an invalid task receipt`);
+  }
+  return receipt === body ? { ...body, runId } : { ...body, runId, status };
 }
