@@ -16,6 +16,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { enqueue } from '../src/enqueue.js';
+import { buildTaskEnvelope, runTaskOnce, type TaskHandlerContext } from '../src/runtime/task-runner.js';
 import { HttpError } from '../src/errors.js';
 
 const PLATFORM_URL = 'https://platform.vura.test/enqueue';
@@ -89,6 +90,55 @@ describe('enqueue — platform path', () => {
     });
   });
 
+  it('returns the managed receipt for fresh and deduplicated enqueues', async () => {
+    stubFetch(() => jsonResponse({
+      data: { runId: 'same', status: captured.length === 1 ? 'queued' : 'completed' },
+      trace: 'abc',
+    }, { status: 202 }));
+    for (const status of ['queued', 'completed']) {
+      const result = await enqueue('tasks.x', {}, { idempotencyKey: 'once' });
+      expect(result).toMatchObject({ runId: 'same', status, trace: 'abc' });
+    }
+    expect(captured.map(({ init }) => JSON.parse(init.body as string).idempotencyKey)).toEqual(['once', 'once']);
+  });
+
+  it('replays the recorded managed runId without a second request', async () => {
+    stubFetch(() => jsonResponse({ data: { runId: 'child', status: 'queued' } }, { status: 202 }));
+    const handler = ({ step }: TaskHandlerContext) => step.enqueue('send', 'tasks.x');
+    const task = { name: 'parent', config: {}, handler };
+    const first = await runTaskOnce(task, { input: null, hasPlatform: true });
+    expect(first.steps).toEqual({ send: { status: 'completed', output: { runId: 'child' } } });
+    const replay = await runTaskOnce(task, { input: null, hasPlatform: true, steps: first.steps });
+    expect(replay.result).toEqual({ runId: 'child' });
+    expect(captured).toHaveLength(1);
+  });
+
+  it('does not memoize a malformed success as a completed step', async () => {
+    stubFetch(() => jsonResponse({ data: { status: 'queued' } }, { status: 202 }));
+    const handler = ({ step }: TaskHandlerContext) => step.enqueue('send', 'tasks.x');
+    const run = await runTaskOnce({ name: 'parent', config: {}, handler }, { input: null, hasPlatform: true });
+    expect(run.status).toBe('failed');
+    expect(run.steps?.send).toBeUndefined();
+  });
+
+  it.each(['', 'not JSON', 'null', '[]', '{}', '{"id":"request"}', '{"data":{"runId":" "}}', '{"runId":42}', '{"runId":"r","status":false}'])(
+    'rejects malformed 202 receipts: %s', async (body) => {
+      stubFetch(() => new Response(body, { status: 202 }));
+      await expect(enqueue('tasks.x')).rejects.toMatchObject({ name: 'HttpError', statusCode: 502 });
+    },
+  );
+
+  it('does not accept a synchronous task envelope as a managed receipt', async () => {
+    const run = await runTaskOnce({ name: 'tasks.x', config: {}, handler: () => 42 }, { input: null });
+    stubFetch(() => jsonResponse(buildTaskEnvelope('tasks.x', run)));
+    await expect(enqueue('tasks.x')).rejects.toMatchObject({ statusCode: 502 });
+  });
+
+  it('preserves the managed error status and message', async () => {
+    stubFetch(() => jsonResponse({ error: { message: 'Unknown task', code: 'TASK_NOT_FOUND' } }, { status: 404 }));
+    await expect(enqueue('tasks.x')).rejects.toMatchObject({ statusCode: 404, message: expect.stringContaining('Unknown task') });
+  });
+
   it('omits delaySeconds/idempotencyKey when not provided', async () => {
     stubFetch(() => jsonResponse({ runId: 'r', status: 'queued' }));
     await enqueue('tasks.ping');
@@ -125,6 +175,18 @@ describe('enqueue — platform path', () => {
 // ─── Local fallback path ─────────────────────────────────────────────────────
 
 describe('enqueue — local fallback', () => {
+  it.each(['sync', 'dev', 'dev failure'])('preserves the local %s envelope without a runId', async (mode) => {
+    const handler = () => {
+      if (mode === 'dev failure') throw new Error('task failed');
+      return 42;
+    };
+    const run = await runTaskOnce({ name: 'tasks.x', config: {}, handler }, { input: null });
+    const envelope = buildTaskEnvelope('tasks.x', run);
+    const body = mode === 'sync' ? envelope : { ...envelope, status: run.status };
+    stubFetch(() => jsonResponse(body, { status: 200 }));
+    expect(await enqueue('tasks.x')).toStrictEqual(body);
+  });
+
   it('POSTs the raw payload to the local /__tasks/<name> endpoint with the secret', async () => {
     process.env.THEN_TASK_SECRET = 'dev-secret';
     process.env.PORT = '4321';
@@ -163,7 +225,7 @@ describe('enqueue — local fallback', () => {
   it('honours VURA_LOCAL_TASK_URL as the base', async () => {
     process.env.VURA_LOCAL_TASK_URL = 'http://localhost:9999/';
     stubFetch(() => jsonResponse({ id: 'j' }));
-    await enqueue('tasks.x');
+    expect(await enqueue('tasks.x')).toStrictEqual({ id: 'j', runId: 'j' });
     expect(captured[0].url).toBe('http://localhost:9999/__tasks/tasks.x');
   });
 
