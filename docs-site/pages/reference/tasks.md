@@ -102,7 +102,7 @@ enqueue(taskName: string, payload?: unknown, opts?: EnqueueOptions): Promise<Enq
 | `delaySeconds` | `number` | Delay before the task runs. Durable **only** on the platform. |
 | `idempotencyKey` | `string` | Key the platform uses to de-duplicate enqueues. |
 
-`enqueue()` returns the run record (`{ runId, status }`; extra fields preserved) and **throws** on a network or non-2xx failure — it never swallows errors.
+`enqueue()` returns the run record (`{ runId, status }`; extra fields preserved) and **throws** on a network failure, a non-2xx reply or a success reply without a run ID. It never swallows errors.
 
 - **On the platform.** `VURA_TASK_ENQUEUE_URL` and `VURA_TASK_ENQUEUE_TOKEN` are injected automatically; `enqueue()` posts to the durable broker (at-least-once delivery, durable `delaySeconds`).
 - **Self-hosted / local.** Without those vars, `enqueue()` posts to your app's own `/__tasks/<name>` endpoint (passing `THEN_TASK_SECRET` as a bearer token when set, or plain localhost in dev; the server accepts `VURA_TASK_SECRET` with `THEN_TASK_SECRET` as a legacy fallback). No durable queue: `delaySeconds` is a best-effort in-process timer that a restart loses. Set `VURA_LOCAL_TASK_URL` to override the target base URL.

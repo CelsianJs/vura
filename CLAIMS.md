@@ -102,6 +102,15 @@ support. Reader adoption and registry publication are separate release gates.
 
 ## Sign-off
 
+### 0.13.1 candidate · scoped factual review, 2026-12-27
+
+Agent review of the release changes, not a human visual acceptance. The run
+ID claim was checked against `packages/core/src/enqueue.ts`, its tests and the
+platform's enqueue route, where every successful reply has `data.runId`.
+
+Limits: this candidate was not deployed to the Vura Platform. No registry
+publication or production release is inferred from this candidate review.
+
 ### 0.13.0 candidate · scoped factual review, 2026-12-23
 
 Agent review of the release changes, not a human visual acceptance. Rows 28

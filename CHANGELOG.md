@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.1 - 2026-12-27
+
+Upgrade all nine published Vura JavaScript packages together. Dependencies are unchanged from 0.13.0.
+
+- **`enqueue()` returns the run ID on the Vura Platform** (#244). The platform puts `{ runId, status }` inside `data`, and 0.13.0 and earlier returned that reply without a top-level `runId`. The task ran either way. `step.enqueue()` records the run ID too.
+- **`enqueue()` throws an `HttpError` with status 502 when a successful reply has no usable run ID** (#244). It returned an empty or partial result before. If `VURA_TASK_ENQUEUE_URL` points at your own service, reply with `runId`, at the top level or inside `data`. A top-level `id` alone is no longer accepted there.
+- When the platform refuses a task, the error message has the reason instead of `[object Object]` (#244).
+- The [tasks guide](./docs-site/pages/reference/tasks.md#run-a-generated-task-on-your-own-queue) shows how to run a generated task on your own queue (#245).
+
+See [the upgrade notes](./docs/releases/v0.13.1.md).
+
 ## 0.13.0 - 2026-12-23
 
 Upgrade all nine published Vura JavaScript packages together. Dependencies are unchanged from 0.12.2.
