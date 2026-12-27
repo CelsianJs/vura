@@ -214,13 +214,43 @@ Every execution produces an envelope carrying the full retry history:
     durationMs: number; // wall-clock duration
     error?: string;     // message-only error when the attempt failed
   }>;
-  result?: unknown;     // present when ok is true
+  result?: unknown;     // completed tasks only, not suspended runs
   suspended?: { stepKey: string; waitpoint: Waitpoint }; // present when a step suspended the run
   steps?: Record<string, { status: 'completed' | 'timed_out'; output?: unknown }>;
 }
 ```
 
 `error` is always the message only — never a stack trace.
+
+## Run a generated task on your own queue
+
+The [portable runner](https://github.com/CelsianJs/vura/blob/main/packages/core/test/portable-task-backend.ts)
+and its [conformance test](https://github.com/CelsianJs/vura/blob/main/packages/core/test/portable-task-backend.test.ts)
+build a small approval task and invoke its generated `dist/functions/task_api_estimate/index.js`.
+From a Vura source checkout with dependencies installed, run:
+
+```sh
+pnpm build
+pnpm exec vitest run packages/core/test/portable-task-backend.test.ts
+```
+
+The generated entry is **not an authenticated public endpoint**. The host
+checks the scheduler bearer first, then constructs a fresh in-process request.
+It supplies the run ID, recorded steps and `X-Vura-Task-Id`; only `input` comes
+from the caller. Never forward a caller's `X-Vura-Cron` header: it skips input
+validation. Calling the route's `POST` directly would also bypass Vura's runner.
+
+Let Vura own application retries. A single delivery can return several
+attempts, or reject invalid input before any attempt. A `200` with
+`suspended` means **waiting**. Save the new steps and waitpoint together
+before acknowledging the delivery. When the approval arrives, merge its
+output into those steps and dispatch the same run to the same build.
+Treat an unexpected reply as unconfirmed, not completed.
+
+The test simulates that handoff in memory. A production queue must persist
+it, isolate each tenant's runs and artifacts, deduplicate deliveries and
+make side effects idempotent. This example does not add durable storage to
+the standalone Node server.
 
 ---
 
