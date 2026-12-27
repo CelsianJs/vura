@@ -86,6 +86,43 @@ it('reports exhausted application retries as failure', async () => {
   });
 });
 
+const job = run();
+const success = { index: 1, startedAt: '2026-01-01T00:00:00Z', durationMs: 10 };
+const second = { ...success, index: 2 };
+const result = { runId: job.runId, cost: 30, accepted: true };
+const valid = { taskName: 'estimate', ok: true, attempts: [success], result };
+const parked = { taskName: 'estimate', ok: true, attempts: [],
+  suspended: { stepKey: 'approval', waitpoint: { kind: 'TOKEN' } } };
+const quote = { status: 'completed' as const, output: 30 };
+const approval = { status: 'completed' as const, output: { payload: true } };
+it.each([
+  ['malformed quote', 200, { ...parked, steps: { quote: { ...quote, status: 'unknown' } } }, {}],
+  ['missing quote', 200, parked, {}],
+  ['inconsistent quote', 200, { ...parked, steps: { quote: { ...quote, output: -1 } } }, {}],
+  ['unrecognized waitpoint fields', 200, { ...parked, steps: { quote }, suspended: {
+    stepKey: 'approval', waitpoint: { kind: 'TOKEN', timeoutSeconds: -1 },
+  } }, {}],
+  ['successful attempt before suspension', 200, { ...parked, attempts: [success], steps: { quote } }, {}],
+  ['two successful attempts', 200, { ...valid, attempts: [success, second] }, { quote, approval }],
+  ['incomplete result', 200, { ...valid, result: { runId: job.runId } }, { quote, approval }],
+  ['wrong approval', 200, { ...valid, result: { ...result, accepted: false } }, { quote, approval }],
+  ['wrong run ID', 200, { ...valid, result: { ...result, runId: 'other' } }, { quote, approval }],
+  ['overwritten quote', 200, { ...valid, steps: { quote } }, { quote, approval }],
+  ['success in failure envelope', 500, { ...valid, ok: false, error: 'failed' }, { quote, approval }],
+  ['result on failure', 500, { ...valid, ok: false, error: 'failed', attempts: [{ ...success, error: 'failed' }] }, { quote, approval }],
+  ['success in validation rejection', 400, { ...valid, code: 'VALIDATION_FAILED', error: 'invalid', details: [] }, {}],
+] as const)('rejects %s', async (_label, status, body, steps) => {
+  const fetch = async () => Response.json(body, { status });
+  await expect(deliver({ fetch }, secret, bearer, { ...job, steps })).rejects.toThrow('Unexpected');
+});
+
+it('rejects a malformed saved quote before calling the worker', async () => {
+  const fetch = vi.fn();
+  const steps = { quote: { ...quote, output: 'unverified' }, approval };
+  await expect(deliver({ fetch }, secret, bearer, { ...job, steps })).rejects.toThrow('Unexpected');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it.each([
   { ok: true },
   { ok: true, taskName: 'estimate', attempts: [{}] },
