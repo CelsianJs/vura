@@ -469,6 +469,8 @@ describe('A1.4 success metric', () => {
     //   +15. The stand-in keeps the file's sideEffects, and pages, actions and
     //   middleware are judged by what their bundle holds. Measured: 14688.
     //   Ceiling unchanged (9 lines headroom).
+    // No .env of another folder for Prisma's client (2026-12-28): +1, a line of
+    //   JSDoc. Measured: 14689. Ceiling unchanged (8 lines headroom).
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14697);
 
   });

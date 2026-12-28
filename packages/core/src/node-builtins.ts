@@ -61,7 +61,8 @@ const MISSING_FROM_ESBUILD = ['inspector/promises', 'readline/promises'];
  *
  * The client also reads the project's `.env`, by a path from its own folder.
  * From the bundle's folder that path ends above the project, at no file or at
- * another app's. So load `.env` of the working directory first: it wins.
+ * another app's. So its reader gets the one of the working directory instead.
+ * Both paths are then renamed: a runtime written another way finds neither.
  */
 export function nodeBuiltinsPlugin() {
   const filter = new RegExp(`^(?:${MISSING_FROM_ESBUILD.map(escape).join('|')})$`);
@@ -70,7 +71,7 @@ export function nodeBuiltinsPlugin() {
     setup(build: PluginBuild) {
       build.onResolve({ filter }, args => ({ path: args.path, external: true }));
       build.onLoad({ filter: /[\\/]runtime[\\/](?:library|binary|client)\.js$/ }, args => existsSync(join(dirname(args.path), 'library.d.ts'))
-        ? { contents: `globalThis.__dirname ??= __vuraDirname; globalThis.__filename ??= __vuraFilename; try { process.loadEnvFile(); } catch {} ${readFileSync(args.path, 'utf8')}` }
+        ? { contents: `globalThis.__dirname ??= __vuraDirname; globalThis.__filename ??= __vuraFilename; try { process.loadEnvFile(); } catch {} ${readFileSync(args.path, 'utf8').replace(/\(\{rootEnvPath:([\w$]+)/, '({env:$1=".env"').replace(/(root|schema)EnvPath/g, 'no$1')}` }
         : undefined);
     },
   };

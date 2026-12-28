@@ -286,10 +286,8 @@ Worker, now runs on dedicated compute: import from `@prisma/client/edge` to keep
 it in a Worker.
 
 As that client loads, the server reads `.env` from the folder it was started in,
-and keeps every variable that is already set. This needs Node 20.12. A
-`${OTHER}` inside a value is not filled in, so write each value out. In
-production, set `DATABASE_URL` itself: when it is neither set nor in that file,
-the client also looks for a `.env` one folder above the project.
+and keeps every variable that is already set. It reads no other `.env`. In
+production, set `DATABASE_URL` itself.
 
 The build also puts Prisma's query engines beside the bundle, with the
 `schema.prisma` of the generated client, so `dist` has what the client needs.

@@ -52,8 +52,9 @@ export default function Still() { return <main>MODEL:{Prisma.ModelName.Visitor}<
 };
 
 function scaffold(prisma: string, files: Record<string, string>): { dir: string; cliBin: string; env: Record<string, string>; built: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'vura-prisma-'));
-  roots.push(dir);
+  const root = mkdtempSync(join(tmpdir(), 'vura-prisma-'));
+  roots.push(root);
+  const dir = join(root, 'app');
   const env = { DATABASE_URL: `file:${join(dir, 'test.db')}` };
   const run = (command: string, args: string[]) => {
     const result = spawnSync(command, args, { cwd: dir, encoding: 'utf8', env: { ...process.env, ...env, NODE_ENV: 'development' } });
@@ -61,7 +62,7 @@ function scaffold(prisma: string, files: Record<string, string>): { dir: string;
     return result.stdout + result.stderr;
   };
   const dependencies = { '@celsian/vura-core': '*', '@celsian/vura-cli': '*', ws: '^8.23.1', '@prisma/client': prisma, prisma };
-  for (const [file, content] of Object.entries({ 'package.json': JSON.stringify({ name: 'app', private: true, type: 'module', dependencies }), ...files })) {
+  for (const [file, content] of Object.entries({ 'package.json': JSON.stringify({ name: 'app', private: true, type: 'module', dependencies }), '.env': `DATABASE_URL="${env.DATABASE_URL}"\n`, '../.env': `DATABASE_URL="file:${join(root, 'other.db')}"\n`, ...files })) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), content);
   }
@@ -94,12 +95,17 @@ describe.each(['5.22.0', '6.19.3'])('an app with Prisma %s', (prisma) => {
       }
     }
     // Without the variable set, the project's own .env counts, as it does for a client that is not bundled.
-    writeFileSync(join(app.dir, '.env'), `DATABASE_URL="${app.env.DATABASE_URL}"\n`);
-    const server = await bootServer({}, app.dir);
-    try {
-      expect(await (await fetch(`${server.url}/api/visitors`)).text(), server.stdout()).toBe('{"model":"Visitor","found":true}');
-    } finally {
-      await server.kill();
+    // The one in the folder above, of another app, never does.
+    for (const found of [true, false]) {
+      if (!found) rmSync(join(app.dir, '.env'));
+      const server = await bootServer({}, app.dir);
+      try {
+        const api = await fetch(`${server.url}/api/visitors`);
+        expect(api.status, server.stdout()).toBe(found ? 200 : 500);
+        if (!found) expect(server.stdout()).toContain('Environment variable not found: DATABASE_URL');
+      } finally {
+        await server.kill();
+      }
     }
   }, 240_000);
 });
