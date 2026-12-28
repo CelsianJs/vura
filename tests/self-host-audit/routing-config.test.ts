@@ -63,8 +63,8 @@ function writeConfig(defaultKind: string, defaultMode = 'hybrid') {
   })};`);
 }
 
-/** The scanned routes: the build adds only a timestamp and its `functions` table. */
-function routes({ timestamp: _timestamp, functions: _functions, ...manifest }: RouteManifest) { return manifest; }
+/** The scanned routes: the build adds only a timestamp, the Vura version and its `functions` table. */
+function routes({ timestamp: _timestamp, vuraVersion: _version, functions: _functions, ...manifest }: RouteManifest) { return manifest; }
 
 it('uses configured directories and defaults in the packed CLI and generated server', async () => {
   writeConfig('hot');
