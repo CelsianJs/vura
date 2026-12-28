@@ -6,7 +6,7 @@
  */
 import type { PluginBuild } from 'esbuild';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 
 const escape = (name: string) => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&');
 
@@ -58,6 +58,10 @@ const MISSING_FROM_ESBUILD = ['inspector/promises', 'readline/promises'];
  * On `globalThis`, as the generated client is another file, and an esbuild
  * `define` misses the `eval('__dirname')` of Prisma 5. Prisma 7 reads neither
  * name, and its runtime has no library.d.ts beside it.
+ *
+ * The client also reads the project's `.env`, by a path from its own folder.
+ * From the bundle's folder that path ends above the project, at no file or at
+ * another app's. So load `.env` of the working directory first: it wins.
  */
 export function nodeBuiltinsPlugin() {
   const filter = new RegExp(`^(?:${MISSING_FROM_ESBUILD.map(escape).join('|')})$`);
@@ -66,7 +70,7 @@ export function nodeBuiltinsPlugin() {
     setup(build: PluginBuild) {
       build.onResolve({ filter }, args => ({ path: args.path, external: true }));
       build.onLoad({ filter: /[\\/]runtime[\\/](?:library|binary|client)\.js$/ }, args => existsSync(join(dirname(args.path), 'library.d.ts'))
-        ? { contents: `globalThis.__dirname ??= __vuraDirname; globalThis.__filename ??= __vuraFilename; ${readFileSync(args.path, 'utf8')}` }
+        ? { contents: `globalThis.__dirname ??= __vuraDirname; globalThis.__filename ??= __vuraFilename; try { process.loadEnvFile(); } catch {} ${readFileSync(args.path, 'utf8')}` }
         : undefined);
     },
   };
@@ -156,12 +160,23 @@ export function workerNodeBuiltinsPlugin(options: { onUnavailable?: (specifier: 
   return {
     name: 'vura-worker-node-builtins',
     setup(build: PluginBuild) {
-      const unavailable = (path: string, importer: string, why: string) => {
+      // Files esbuild drops when nothing uses them, as it drops Prisma's: judged
+      // once the bundle is done, by what it holds.
+      const droppable = new Map<string, string>();
+      const unavailable = (path: string, importer: string, why: string, sideEffects?: boolean) => {
         const text = `${path} is not available in a Worker function: ${why}`;
-        if (!options.onUnavailable) return { errors: [{ text }] };
-        options.onUnavailable(path, importer);
-        return { path, namespace: UNAVAILABLE, pluginData: text };
+        if (!options.onUnavailable && sideEffects !== false) return { errors: [{ text }] };
+        droppable.set(`${UNAVAILABLE}:${path}`, `${text} (${relative(build.initialOptions.absWorkingDir ?? '', importer).split(sep).join('/')})`);
+        options.onUnavailable?.(path, importer);
+        return { path, namespace: UNAVAILABLE, pluginData: text, sideEffects };
       };
+      if (!options.onUnavailable) {
+        build.initialOptions.metafile = true;
+        build.onEnd(({ metafile }) => {
+          const held = new Set(Object.values(metafile?.outputs ?? {}).flatMap(output => Object.keys(output.inputs)));
+          return { errors: [...droppable].filter(([input]) => held.has(input)).map(([, text]) => ({ text })) };
+        });
+      }
       build.onResolve({ filter }, args => {
         const runtime = args.path.startsWith('cloudflare:');
         const name = args.path.replace(/^node:/, '');
@@ -173,8 +188,8 @@ export function workerNodeBuiltinsPlugin(options: { onUnavailable?: (specifier: 
       });
       build.onResolve({ filter: MAY_NEED_NODE }, async ({ path, pluginData, ...from }) => {
         if (pluginData === MAY_NEED_NODE) return undefined;
-        const file = (await build.resolve(path, { ...from, pluginData: MAY_NEED_NODE })).path;
-        return needsNode(file, from.importer) ? unavailable(path, from.importer, 'it needs Node') : undefined;
+        const { path: file, sideEffects } = await build.resolve(path, { ...from, pluginData: MAY_NEED_NODE });
+        return needsNode(file, from.importer) ? unavailable(path, from.importer, 'it needs Node', sideEffects) : undefined;
       });
       build.onLoad({ filter: /.*/, namespace: PROVIDED_REQUIRE }, args => ({
         loader: 'js',

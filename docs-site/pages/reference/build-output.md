@@ -90,7 +90,8 @@ on the hot server, and one warning names it:
   `node:sqlite`. Only that one is left out.
 - A page, API route or task whose Prisma client needs Node.
   `@prisma/client/edge` stays in a Worker, and so does a Prisma 6 client
-  generated with `--no-engine` for Accelerate. Types never move a route.
+  generated with `--no-engine` for Accelerate. Types never move a route, nor
+  does an import nothing uses.
   The generator `prisma-client-js` of Prisma 7 with an `output` of its own
   stays in a Worker too, where its enums work and its queries fail. Give a
   route that queries with it `compute: { class: 'dedicated' }`.
@@ -278,7 +279,12 @@ function isAppError(e: unknown): e is AppError {
 A server bundle is an ES module, which has no `__dirname` and no `__filename`.
 The client of Prisma 4.10 to 6 needs both, so the build gives it the folder and
 file of the bundle. Do not use either in your own code: use `process.cwd()` for
-a file in the project.
+a file in the project. A route that sets them itself, to load Prisma 5 in a
+Worker, now runs on dedicated compute: import from `@prisma/client/edge` to keep
+it in a Worker.
+
+As that client loads, the server reads `.env` from the folder it was started in,
+and keeps every variable that is already set.
 
 The build also puts Prisma's query engines beside the bundle, with the
 `schema.prisma` of the generated client, so `dist` has what the client needs.

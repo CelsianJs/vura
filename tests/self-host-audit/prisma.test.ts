@@ -93,5 +93,13 @@ describe.each(['5.22.0', '6.19.3'])('an app with Prisma %s', (prisma) => {
         await server.kill();
       }
     }
+    // Without the variable set, the project's own .env counts, as it does for a client that is not bundled.
+    writeFileSync(join(app.dir, '.env'), `DATABASE_URL="${app.env.DATABASE_URL}"\n`);
+    const server = await bootServer({}, app.dir);
+    try {
+      expect(await (await fetch(`${server.url}/api/visitors`)).text(), server.stdout()).toBe('{"model":"Visitor","found":true}');
+    } finally {
+      await server.kill();
+    }
   }, 240_000);
 });

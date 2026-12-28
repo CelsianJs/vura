@@ -1188,6 +1188,47 @@ export default function Dual() { return <main>GREETING:{useLoaderData().greeting
     expect(answers[6]!.body).toContain('PAGE:library in');
   }, 90_000);
 
+  it("keeps in a Worker what imports Prisma's client and uses nothing of it: esbuild drops it from the bundle", async () => {
+    const page = (from: string, use: string) => `import { ${use} } from '${from}';\nexport const page = { mode: 'server' };\nexport default function P() { return <main>GOT:{${use}(1)}</main>; }\n`;
+    const files = {
+      // Every client of Prisma 4 to 7 says sideEffects: false, and so does the one it generates.
+      'node_modules/@prisma/client/package.json': JSON.stringify({ name: '@prisma/client', main: 'index.js', sideEffects: false }),
+      'node_modules/@prisma/client/index.js': "exports.Role = require('./runtime/library.js').Decimal;\n",
+      'node_modules/@prisma/client/runtime/library.js': 'exports.Decimal = class { folder = __dirname; };\n',
+      'node_modules/@prisma/client/runtime/library.d.ts': '',
+      'node_modules/@prisma/client/runtime/index-browser.js': '',
+      'src/lib/money.ts': "import { Decimal } from '@prisma/client/runtime/library';\nexport const isDecimal = (n: unknown) => String(n instanceof Decimal);\nexport const format = (n: number) => n.toFixed(2);\n",
+      'src/lib/index.ts': "export { Role } from '@prisma/client';\nexport { Decimal } from '@prisma/client/runtime/library';\nexport { format } from './money';\n",
+      'src/api/helper.ts': "import { format } from '../lib/money';\nexport async function GET() { return { got: format(1) }; }\n",
+      'src/api/index-file.ts': "import { format } from '../lib';\nexport async function GET() { return { got: format(1) }; }\n",
+      'src/pages/helper.tsx': page('../lib/money', 'format'),
+      'src/pages/index-file.tsx': page('../lib', 'format'),
+      'src/actions/save.ts': "import { format } from '../lib';\nexport async function save() { return format(1); }\n",
+      'src/middleware.ts': "import { format } from './lib';\nexport default function middleware() { format(1); }\n",
+    };
+    const app = await buildApp(files);
+    expect(app.warnings.join('\n')).not.toContain('it needs Node');
+    expect(readManifest(app.dist).functions?.map(fn => fn.kind).sort()).toEqual(['actions', 'middleware', 'pages']);
+    for (const name of ['helper', 'index-file']) {
+      await withFunction(`api_${name}`, async (mf) => {
+        expect(await (await mf.dispatchFetch(`https://app.example/api/${name}`)).json()).toEqual({ got: '1.00' });
+      }, app.dist);
+    }
+    await withFunction('vura_pages', async (mf) => {
+      for (const name of ['helper', 'index-file']) expect(await (await mf.dispatchFetch(`https://app.example/${name}`)).text()).toContain('GOT:1.00');
+    }, app.dist);
+
+    // The same files, used: only what holds the client leaves, and the pages beside it stay.
+    writeFileSync(join(app.root, 'src/api/helper.ts'), files['src/api/helper.ts'].replaceAll('format', 'isDecimal'));
+    writeFileSync(join(app.root, 'src/pages/helper.tsx'), page('../lib/money', 'isDecimal'));
+    const used = await buildIn(app.root);
+    expect(used.warnings.join('\n')).toContain('/api/helper needs @prisma/client/runtime/library (src/lib/money.ts)');
+    expect(used.warnings.join('\n')).toContain('src/pages/helper.tsx stays on the hot server: @prisma/client/runtime/library is not available in a Worker function: it needs Node (src/lib/money.ts)');
+    const manifest = readManifest(used.dist);
+    expect(Object.fromEntries(manifest.api.map(route => [route.urlPattern, route.kind]))).toEqual({ '/api/helper': 'hot', '/api/index-file': 'serverless' });
+    expect(manifest.functions?.find(fn => fn.kind === 'pages')?.routes.map(route => route.pattern)).toEqual(['/index-file']);
+  }, 90_000);
+
   it('places on dedicated compute an API route or task needing a built-in workerd lacks, and warns again from the cache', async () => {
     const app = await buildApp({
       'node_modules/agent-like/package.json': JSON.stringify({ name: 'agent-like', main: 'index.js' }),

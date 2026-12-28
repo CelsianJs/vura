@@ -465,6 +465,10 @@ describe('A1.4 success metric', () => {
     // What needs Node, by the file an import ends at (2026-12-28): +10, so a
     //   route that works in a Worker stays there, whatever its import is called.
     //   Measured: 14673. Ceiling 14697 (24 lines headroom).
+    // What nothing uses of Prisma stays in a Worker, and its .env (2026-12-28):
+    //   +15. The stand-in keeps the file's sideEffects, and pages, actions and
+    //   middleware are judged by what their bundle holds. Measured: 14688.
+    //   Ceiling unchanged (9 lines headroom).
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14697);
 
   });
