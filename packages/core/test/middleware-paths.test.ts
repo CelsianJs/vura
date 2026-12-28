@@ -66,6 +66,9 @@ describe('the middleware runs before whatever an address leads to', () => {
     ['the same, escaped', ['/%C3%BCber', '/%c3%bcber/live'], NAMES],
     ['the same, in another Unicode form', ['/u\u0308ber', '/u%CC%88ber/live'], NAMES],
     ['a name with a sign', '/c++', ['/c++', '/c%2B%2B', '/c%2b+/']],
+    ['a line break, for each kind of pattern', ['/files/private/:path*', '/live/private/*', '/api/files/private/*', '/docs/:slug'], ['%0A', '%0D', '%E2%80%A8', '%E2%80%A9'].flatMap((sign) => [
+      `/files/%70rivate/a${sign}`, `/files/private%2Fa${sign}`, `/files/%70rivate/${sign}/b`, `/live/private%2Fa${sign}`, `/api/files/%70rivate/a${sign}/b`, `/docs/a${sign}`,
+    ])],
     ['everything', undefined, [...FILES, ...PLAN, ...PRIVATE, ...API, ...NAMES, '/__tasks%2f..%2fadmin', '/__tasks%2f..%2fsecret/plan.txt', '/__vura/%2e%2e%2fsecret/plan.txt', '/__vura/..%2f..%2fsecret%2Fplan.txt', '/__tasks-x']],
     ['an address nobody can decode', '/other', ['/live/%FF', '/docs/%FF', '/api/users/%FF', '/admin%FF', '/100%']],
   ])('%s', async (_title, matcher, addresses) => {

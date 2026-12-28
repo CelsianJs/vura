@@ -446,6 +446,13 @@ describe('function table', () => {
     expect(same.filter((path) => !runs(path))).toEqual([]);
     const other = ['/%2561dmin', '/admin%20', '/admin.html', '/index.html', '/team/%38', '/team%2F7%2F8', '/uber', '/ete', '/__vura/%61ction', '/__tasks', '/__tasks/admin'];
     expect(other.filter(runs)).toEqual([]);
+    // "*", ":param" and ":rest*" cover a line break too, wherever it stands.
+    const kinds = { ...manifest, functions: [{ ...manifest.functions[0]!, matcher: ['/größe/*', '/über/:id', '/files/:rest*'] }] };
+    for (const sign of ['%0A', '%0D', '%0D%0A', '%C2%85', '%E2%80%A8', '%E2%80%A9', '\n', '\u2028']) {
+      for (const path of [`/gr%C3%B6%C3%9Fe/7${sign}`, `/gr%C3%B6%C3%9Fe/${sign}7/8`, `/%C3%BCber/7${sign}`, `/%66iles/a${sign}/b`, `/files%2Fa${sign}`, `/files/${sign}`]) {
+        expect([path, middlewareMayRun(kinds, path)]).toEqual([path, true]);
+      }
+    }
     // Only the framework's own endpoints are left out, not what begins like one.
     const every = { ...manifest, functions: [] };
     expect(['/__tasks', '/__tasks/run', '/__vura/x'].some((path) => middlewareMayRun(every, path))).toBe(false);

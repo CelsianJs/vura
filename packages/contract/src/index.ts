@@ -487,7 +487,8 @@ export interface CompiledMatcher {
 export function compileMatcher(pattern: string): CompiledMatcher {
   // On these two a disk does not tell "/ADMIN" from "/admin".
   const platform = (globalThis as { process?: { platform?: string } }).process?.platform;
-  const flags = platform === 'darwin' || platform === 'win32' ? 'i' : '';
+  // "s": a line break is part of a name, and the "*" of a pattern covers it.
+  const flags = platform === 'darwin' || platform === 'win32' ? 'is' : 's';
   const { source, names } = matcherSource(pattern);
   return { regex: new RegExp(source), names, text: new RegExp(matcherSource(pathText(pattern) ?? pattern.normalize('NFC')).source, flags) };
 }
