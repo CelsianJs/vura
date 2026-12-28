@@ -92,6 +92,8 @@ on the hot server, and one warning names it:
   `@prisma/client/edge` stays in a Worker, and so does a Prisma 6 client
   generated with `--no-engine` for Accelerate. Types never move a route, nor
   does an import nothing uses.
+  With Prisma 4 or 5, a route that loads the client only in one branch, with
+  `await import()` or in a `try`, moves as well.
   The generator `prisma-client-js` of Prisma 7 with an `output` of its own
   stays in a Worker too, where its enums work and its queries fail. Give a
   route that queries with it `compute: { class: 'dedicated' }`.
@@ -284,7 +286,10 @@ Worker, now runs on dedicated compute: import from `@prisma/client/edge` to keep
 it in a Worker.
 
 As that client loads, the server reads `.env` from the folder it was started in,
-and keeps every variable that is already set.
+and keeps every variable that is already set. This needs Node 20.12. A
+`${OTHER}` inside a value is not filled in, so write each value out. In
+production, set `DATABASE_URL` itself: when it is neither set nor in that file,
+the client also looks for a `.env` one folder above the project.
 
 The build also puts Prisma's query engines beside the bundle, with the
 `schema.prisma` of the generated client, so `dist` has what the client needs.
