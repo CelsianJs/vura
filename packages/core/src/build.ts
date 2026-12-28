@@ -9,9 +9,9 @@
  */
 
 import type { PluginBuild } from 'esbuild';
-import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { copyFile, writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
-import { join, dirname, extname, relative, resolve, sep } from 'node:path';
+import { basename, join, dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMissingDir, type RouteManifest, type ApiRoute, type PageRoute } from './manifest.js';
 import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, type VuraConfig, type AdapterBuildContext } from './config.js';
@@ -670,15 +670,22 @@ export async function build(
     ? hashKey([cache.envKey, 'server-modules', ...serverModuleJobs.map(j => `${j.filePath}->${relative(serverDir, j.outfile)}`)])
     : '';
   const serverModHit = cache && serverModuleJobs.length > 0
-    ? await cache.tryRestoreStage('server-modules', serverModKey, serverDir, outDir)
+    ? await cache.tryRestoreStage<string[] | undefined>('server-modules', serverModKey, serverDir, outDir)
     : null;
+  let clients = serverModHit?.meta ?? [];
   if (!serverModHit) {
-    const inputs = await bundleRouteModules(serverModuleJobs, projectRoot, 'node', true, Boolean(cache));
+    const inputs = await bundleRouteModules(serverModuleJobs, projectRoot, 'node', true, true);
+    clients = prismaClients(inputs, projectRoot);
     if (cache && serverModuleJobs.length > 0) {
-      void cache.saveStage('server-modules', serverModKey, inputs, serverDir, outDir, serverModRels);
+      void cache.saveStage('server-modules', serverModKey, inputs, serverDir, outDir, serverModRels, clients);
     }
   }
   for (const job of serverModuleJobs) serverWritten.add(job.outfile);
+  for (const file of await prismaEngines(clients.map(dir => join(projectRoot, dir)))) {
+    const beside = join(serverDir, basename(file));
+    await copyFile(file, beside);
+    serverWritten.add(beside);
+  }
 
   // Generated route/page artifacts use ESM .js output. Make the dist/server
   // subtree self-describing so Node treats those files as modules even when
@@ -904,6 +911,26 @@ export async function build(
 // bundles like any package, as it does in the pages function. As an external
 // there it failed the Worker with "Module not found: file:///bundle/ws".
 const NODE_EXTERNALS = ['ws', 'node:*'];
+
+/** The folders of the Prisma clients in a bundle, relative to the project. */
+function prismaClients(inputs: string[], projectRoot: string): string[] {
+  const dirs = new Set(inputs.filter(input => input.endsWith('/index.js')).map(input => dirname(input)));
+  return [...dirs].filter(dir => existsSync(join(projectRoot, dir, 'schema.prisma')));
+}
+
+/**
+ * The query engines, native files, that Prisma 4 to 6 generate beside a
+ * client, with the schema the client knows its folder by. Bundled, it looks
+ * beside the bundle, then in the folder it was generated into, seen from where
+ * the server starts. dist alone has no such folder, nor has an upload that
+ * lays node_modules out in another way than pnpm.
+ */
+async function prismaEngines(clients: string[]): Promise<string[]> {
+  return (await Promise.all(clients.map(async dir => {
+    const engines = (await readdir(dir)).filter(name => /^(?:lib)?query[-_]engine-/.test(name));
+    return engines.length > 0 ? ['schema.prisma', ...engines].map(name => join(dir, name)) : [];
+  }))).flat();
+}
 
 /** A built-in workerd lacks, and the file importing it, relative to the project root. */
 interface UnavailableBuiltin {

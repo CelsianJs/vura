@@ -4,7 +4,7 @@
  * and looks for its query engine on the disk. Only a real install has all that.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,7 +73,11 @@ describe.each(['5.22.0', '6.19.3'])('an app with Prisma %s', (prisma) => {
     // Neither names a compute class: a Worker cannot run Prisma's client, so both go to the hot server.
     expect(app.built).toContain('/api/visitors needs @prisma/client');
     expect(app.built).toContain('src/pages/visitors.tsx stays on the hot server');
-    for (const boot of [() => bootServer(app.env, app.dir), () => bootDevServer(app.env, app)]) {
+    // An image made from dist has no generated client, so the server has to find its engine in dist.
+    const client = join(app.dir, 'node_modules/.prisma');
+    const away = join(app.dir, 'away');
+    for (const [from, to, boot] of [[client, away, () => bootServer(app.env, app.dir)], [away, client, () => bootDevServer(app.env, app)]] as const) {
+      renameSync(from, to);
       const server = await boot();
       try {
         const api = await fetch(`${server.url}/api/visitors`);

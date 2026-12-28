@@ -273,9 +273,19 @@ In a Node server bundle, `__dirname` and `__filename` are the folder and file of
 the bundle, not of the package that reads them. A package that loads a file
 from beside its own code does not find it there.
 
-Prisma looks in `node_modules/.prisma/client` as well, from the folder you
-start the server in. Start it in the project's folder. Prisma 7 has no engine
-file and starts from anywhere.
+The build does put the query engines of Prisma 4 to 6 there, with the
+`schema.prisma` of the generated client, so `dist` has what the client needs.
+Name every system the server runs on before you build:
+
+```prisma
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+```
+
+Prisma 7 has no engine file. With two Prisma clients in one app, use Prisma 5
+or later: version 4 reads `schema.prisma`, and only one fits there.
 
 ---
 

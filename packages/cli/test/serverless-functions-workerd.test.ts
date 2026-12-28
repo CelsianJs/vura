@@ -14,7 +14,7 @@
  * in its directory, with `nodejs_compat`. Nothing here inspects the generator.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
@@ -948,6 +948,47 @@ export async function GET() { return { own: __dirname }; }
     const [all, own] = await nodeFetch(app.dist, ['/api/names', '/api/own']);
     expect(all).toEqual({ status: 200, body: JSON.stringify({ names }) });
     expect(own).toEqual({ status: 200, body: JSON.stringify({ own: `${server}#own` }) });
+  }, 90_000);
+
+  it("puts the query engine of Prisma's client beside the server bundle, also from the build cache", async () => {
+    const route = (from: string) => `import client from '${from}';
+export const route = { compute: { class: 'dedicated' } };
+export async function GET() { return { engine: client.engine }; }
+`;
+    const app = await buildApp({
+      'src/generated/six/index.js': `const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+exports.engine = readFileSync(join(__dirname, 'schema.prisma'), 'utf8') + readFileSync(join(__dirname, 'libquery_engine-linux.so.node'), 'utf8');
+`,
+      'src/generated/six/package.json': JSON.stringify({ type: 'commonjs' }),
+      'src/generated/six/schema.prisma': 'schema and ',
+      'src/generated/six/libquery_engine-linux.so.node': 'engine',
+      'src/generated/six/query-engine-linux': 'binary',
+      'src/generated/six/query_engine_bg.wasm': 'for Workers',
+      // Prisma 7 has no engine file. Nothing of it is needed.
+      'src/generated/seven/index.js': "exports.engine = 'none';\n",
+      'src/generated/seven/package.json': JSON.stringify({ type: 'commonjs' }),
+      'src/generated/seven/schema.prisma': 'of seven',
+      'src/api/six.ts': route('../generated/six/index.js'),
+      'src/api/seven.ts': route('../generated/seven/index.js'),
+    });
+    const server = join(app.dist, 'server');
+    const engines = () => readdirSync(server).filter(name => /prisma|query|package|six|seven/.test(name)).sort();
+    const beside = ['libquery_engine-linux.so.node', 'package.json', 'query-engine-linux', 'schema.prisma'];
+    expect(engines()).toEqual(beside);
+    // As in an image made from dist: the project's folder is not there.
+    renameSync(join(app.root, 'src/generated'), join(app.root, 'away'));
+    expect((await nodeFetch(app.dist, ['/api/six', '/api/seven'])).map(({ body }) => body)).toEqual(['{"engine":"schema and engine"}', '{"engine":"none"}']);
+    renameSync(join(app.root, 'away'), join(app.root, 'src/generated'));
+    rmSync(app.dist, { recursive: true });
+    // A stage is saved again only when it was not taken from the cache.
+    const saved = () => statSync(join(app.root, '.vura/cache/build/server-modules.json')).mtimeMs;
+    const before = saved();
+    await buildIn(app.root);
+    expect([saved(), engines()]).toEqual([before, beside]);
+    rmSync(join(app.root, 'src/api/six.ts'));
+    await buildIn(app.root);
+    expect(engines()).toEqual(['package.json']);
   }, 90_000);
 
   it('bundles the npm packages imported as punycode/, string_decoder/ and process/, for Workers and the Node server', async () => {
