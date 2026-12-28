@@ -4,7 +4,7 @@
  * and looks for its query engine on the disk. Only a real install has all that.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +44,11 @@ export const page = { mode: 'server' };
 export async function loader() { return visitors(); }
 export default function Visitors() { return <main>{useLoaderData().found ? 'FOUND' : 'LOST'}</main>; }
 `,
+  // Rendered while `vura build` runs, from a bundle of its own. vitest gives that one __dirname, so only this test sees it.
+  'src/pages/still.tsx': `import { Prisma } from '@prisma/client';
+export const page = { mode: 'static' };
+export default function Still() { return <main>MODEL:{Prisma.ModelName.Visitor}</main>; }
+`,
 };
 
 function scaffold(prisma: string, files: Record<string, string>): { dir: string; cliBin: string; env: Record<string, string>; built: string } {
@@ -73,6 +78,7 @@ describe.each(['5.22.0', '6.19.3'])('an app with Prisma %s', (prisma) => {
     // Neither names a compute class: a Worker cannot run Prisma's client, so both go to the hot server.
     expect(app.built).toMatch(/\/api\/visitors needs (?:@prisma\/client\/runtime\/library\.js|\.\/query_engine_bg\.wasm) /);
     expect(app.built).toContain('src/pages/visitors.tsx stays on the hot server');
+    expect(readFileSync(join(app.dir, 'dist/static/still/index.html'), 'utf8')).toContain('MODEL:Visitor');
     // An image made from dist has no generated client, so the server has to find its engine in dist.
     const client = join(app.dir, 'node_modules/.prisma');
     const away = join(app.dir, 'away');

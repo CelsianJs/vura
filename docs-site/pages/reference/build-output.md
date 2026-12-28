@@ -269,14 +269,14 @@ function isAppError(e: unknown): e is AppError {
 }
 ```
 
-### `__dirname` in a bundle
+### Prisma's client in a bundle
 
-In a Node server bundle, `__dirname` and `__filename` are the folder and file of
-the bundle, not of the package that reads them. A package that loads a file
-from beside its own code does not find it there. In your own code too,
-`typeof __dirname` is `'string'`: use `process.cwd()` for a file in the project.
+A server bundle is an ES module, which has no `__dirname` and no `__filename`.
+The client of Prisma 4.10 to 6 needs both, so the build gives it the folder and
+file of the bundle. Do not use either in your own code: use `process.cwd()` for
+a file in the project.
 
-The build does put the query engines of Prisma 4 to 6 there, with the
+The build also puts Prisma's query engines beside the bundle, with the
 `schema.prisma` of the generated client, so `dist` has what the client needs.
 Name every system the server runs on before you build:
 

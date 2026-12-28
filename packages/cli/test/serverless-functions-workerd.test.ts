@@ -22,6 +22,8 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { buildCommand } from '../src/commands/build.js';
+import { createDevBundler } from '../src/commands/dev-bundles.js';
+import { importBundle, importRouteModule } from '../src/commands/shared.js';
 import { WORKER_NODE_BUILTINS } from '../../core/src/node-builtins.js';
 import {
   middlewareMayRun, parseManifest, resolveMiddlewarePlacement, resolvePagePlacement, type RouteManifest,
@@ -925,30 +927,56 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
     }, app.dist);
   }, 90_000);
 
-  it('gives a CommonJS package __dirname and __filename on the Node server, as Prisma needs when it loads', async () => {
+  it("gives Prisma's client __dirname and __filename in a Node bundle, and other code neither", async () => {
+    const dedicated = "export const route = { compute: { class: 'dedicated' } };\n";
+    const runtime = "module.exports = [__dirname, eval('__dirname'), __filename, eval('__filename')];\n";
     const app = await buildApp({
-      'node_modules/reads-dirname/package.json': JSON.stringify({ name: 'reads-dirname', main: 'index.js' }),
-      // The generated client of Prisma reads the name. The runtime of Prisma 4 and 5 does so in an eval.
-      'node_modules/reads-dirname/index.js': "module.exports = [__dirname, eval('__dirname'), __filename, eval('__filename')];\n",
-      'src/api/names.ts': `import names from 'reads-dirname';
-export const route = { compute: { class: 'dedicated' } };
-export async function GET() { return { names }; }
-`,
+      // As Prisma 4 to 6 generate it: the client reads the names, and before it its runtime, in version 5 in an eval.
+      'node_modules/prisma-six/package.json': JSON.stringify({ name: 'prisma-six', main: 'index.js' }),
+      'node_modules/prisma-six/index.js': "const runtime = require('./runtime/library.js');\nmodule.exports = [...runtime, __dirname];\n",
+      'node_modules/prisma-six/runtime/library.js': runtime,
+      'node_modules/prisma-six/runtime/library.d.ts': '',
+      'src/api/names.ts': `import names from 'prisma-six';\n${dedicated}export async function GET() { return { names }; }\n`,
       // A module that declares the names itself keeps its own.
       'src/api/own.ts': `import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename) + '#own';
-export const route = { compute: { class: 'dedicated' } };
-export async function GET() { return { own: __dirname }; }
+${dedicated}export async function GET() { return { own: __dirname }; }
 `,
     });
     const server = join(realpathSync(app.dist), 'server');
-    const names = [server, server, join(server, 'entry.js'), join(server, 'entry.js')];
     const [all, own] = await nodeFetch(app.dist, ['/api/names', '/api/own']);
-    expect(all).toEqual({ status: 200, body: JSON.stringify({ names }) });
+    expect(all).toEqual({ status: 200, body: JSON.stringify({ names: [server, server, join(server, 'entry.js'), join(server, 'entry.js'), server] }) });
     expect(own).toEqual({ status: 200, body: JSON.stringify({ own: `${server}#own` }) });
-  }, 90_000);
+
+    // Code that takes a missing __dirname as a sign of an ES module works without the names. Prisma 7 needs neither.
+    const other = await buildApp({
+      'node_modules/prisma-seven/package.json': JSON.stringify({ name: 'prisma-seven', main: 'runtime/client.js' }),
+      'node_modules/prisma-seven/runtime/client.js': "module.exports = 'seven';\n",
+      'node_modules/prisma-seven/runtime/client.d.ts': '',
+      'src/api/root.ts': `import seven from 'prisma-seven';
+const loading = typeof __dirname;
+${dedicated}export async function GET() { return { seven, names: [loading, typeof __dirname, typeof __filename] }; }
+`,
+    });
+    const none = { seven: 'seven', names: ['undefined', 'undefined', 'undefined'] };
+    expect(await nodeFetch(other.dist, ['/api/root'])).toEqual([{ status: 200, body: JSON.stringify(none) }]);
+
+    // `vura dev`, then `vura tasks run`, which load their bundles into this process.
+    const inDev = async (root: string, file: string) => importBundle(root, file, (await createDevBundler(realpathSync(root)).server([file])).get(file)!.text);
+    const answer = async (module: Record<string, unknown>) => (module.GET as () => Promise<unknown>)();
+    const forget = () => { for (const name of ['__dirname', '__filename']) Reflect.deleteProperty(globalThis, name); };
+    try {
+      for (const load of [inDev, importRouteModule]) {
+        expect(await answer(await load(other.root, 'src/api/root.ts'))).toEqual(none);
+        expect(await answer(await load(app.root, 'src/api/names.ts'))).toEqual({ names: expect.arrayContaining([expect.stringContaining(realpathSync(app.root))]) });
+        forget();
+      }
+    } finally {
+      forget();
+    }
+  }, 120_000);
 
   it("puts the query engine of Prisma's client beside the server bundle, also from the build cache", async () => {
     const route = (from: string) => `import client from '${from}';
@@ -958,9 +986,12 @@ export async function GET() { return { engine: client.engine }; }
     const app = await buildApp({
       'src/generated/six/index.js': `const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+require('./runtime/library.js');
 exports.engine = readFileSync(join(__dirname, 'schema.prisma'), 'utf8') + readFileSync(join(__dirname, 'libquery_engine-linux.so.node'), 'utf8');
 `,
       'src/generated/six/package.json': JSON.stringify({ type: 'commonjs' }),
+      'src/generated/six/runtime/library.js': 'exports.folder = __dirname;\n',
+      'src/generated/six/runtime/library.d.ts': '',
       'src/generated/six/schema.prisma': 'schema and ',
       'src/generated/six/libquery_engine-linux.so.node': 'engine',
       'src/generated/six/query-engine-linux': 'binary',
@@ -1078,17 +1109,18 @@ export default function Dual() { return <main>GREETING:{useLoaderData().greeting
 
   it("places on dedicated compute a Prisma client that needs Node, and keeps in a Worker one that does not", async () => {
     const get = (from: string) => `import { name } from '${from}';\nexport async function GET() { return { name }; }\n`;
-    const client = (name: string, worker: string) => ({
+    const client = (name: string, worker: string, node = '') => ({
       [`node_modules/${name}/package.json`]: JSON.stringify({ name, exports: { '.': { workerd: './wasm.js', default: './index.js' }, './edge': './edge.js', './runtime/*': './runtime/*' } }),
       [`node_modules/${name}/wasm.js`]: worker,
-      [`node_modules/${name}/index.js`]: "exports.name = 'client in ' + typeof __dirname;\n",
+      [`node_modules/${name}/index.js`]: `${node}exports.name = 'client in ' + typeof __dirname;\n`,
     });
     const app = await buildApp({
       // Prisma 6 and 7 take wasm.js for workerd. esbuild has no loader for the engine in it, and the whole build failed.
-      ...client('@prisma/client', "module.exports = { name: import('./query_engine_bg.wasm') };\n"),
+      ...client('@prisma/client', "module.exports = { name: import('./query_engine_bg.wasm') };\n", "require('./runtime/library.js');\n"),
       'node_modules/@prisma/client/query_engine_bg.wasm': '',
       'node_modules/@prisma/client/edge.js': "exports.name = 'edge';\n",
       'node_modules/@prisma/client/runtime/library.js': "exports.name = 'library in ' + __dirname.length;\n",
+      'node_modules/@prisma/client/runtime/library.d.ts': '',
       'node_modules/@prisma/client/runtime/client.js': "exports.name = 'client';\n",
       // Generated with --no-engine, for Accelerate: the same package, and nothing in it needs Node.
       ...client('accelerate-client', "exports.name = 'no engine';\n"),
@@ -1098,6 +1130,7 @@ export default function Dual() { return <main>GREETING:{useLoaderData().greeting
       'src/output/package.json': JSON.stringify({ type: 'commonjs' }),
       'src/output/schema.prisma': '',
       'src/output/runtime/library.js': "exports.name = 'own library in ' + typeof __dirname.length;\n",
+      'src/output/runtime/library.d.ts': '',
       'src/lib/runtime/client.ts': "export const name = 'mine';\n",
       'src/lib/mine.ts': "export { name } from './runtime/client';\n",
       'src/api/mine.ts': get('../lib/mine'),

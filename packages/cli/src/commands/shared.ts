@@ -7,7 +7,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { NODE_REQUIRE_BANNER } from '@celsian/vura-core/build';
+import { NODE_REQUIRE_BANNER, nodeBuiltinsPlugin } from '@celsian/vura-core/build';
 
 /**
  * Where dev bundles are written, relative to the project root: inside the
@@ -75,6 +75,7 @@ export async function importRouteModule(
     write: false,
     outfile: 'handler.mjs',
     external: SERVER_EXTERNALS,
+    plugins: [nodeBuiltinsPlugin()],
     banner: { js: NODE_REQUIRE_BANNER },
     ...(isPage ? { jsx: 'automatic', jsxImportSource } : {}),
   });

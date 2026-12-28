@@ -5,7 +5,7 @@
  * gives the same output on every Node version it runs on.
  */
 import type { PluginBuild } from 'esbuild';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const escape = (name: string) => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&');
@@ -51,6 +51,13 @@ const MISSING_FROM_ESBUILD = ['inspector/promises', 'readline/promises'];
  * package tr46 imports as `require('punycode/')`, which then crashed the Node
  * server with "Cannot find module 'punycode/'". So did `string_decoder/` and
  * `process/` (readable-stream).
+ *
+ * And gives Prisma's client `__dirname` and `__filename`, which version 4 to 6
+ * reads as it loads and an ES module has none of. As its runtime loads, and no
+ * sooner: other code can take a missing `__dirname` as a sign of an ES module.
+ * On `globalThis`, as the generated client is another file, and an esbuild
+ * `define` misses the `eval('__dirname')` of Prisma 5. Prisma 7 reads neither
+ * name, and its runtime has no library.d.ts beside it.
  */
 export function nodeBuiltinsPlugin() {
   const filter = new RegExp(`^(?:${MISSING_FROM_ESBUILD.map(escape).join('|')})$`);
@@ -58,6 +65,9 @@ export function nodeBuiltinsPlugin() {
     name: 'vura-node-builtins',
     setup(build: PluginBuild) {
       build.onResolve({ filter }, args => ({ path: args.path, external: true }));
+      build.onLoad({ filter: /[\\/]runtime[\\/](?:library|binary|client)\.js$/ }, args => existsSync(join(dirname(args.path), 'library.d.ts'))
+        ? { contents: `globalThis.__dirname ??= __vuraDirname; globalThis.__filename ??= __vuraFilename; ${readFileSync(args.path, 'utf8')}` }
+        : undefined);
     },
   };
 }
@@ -87,18 +97,12 @@ export const WORKER_MAIN_FIELDS: readonly string[] = ['main', 'module'];
  * turns a `require()` of an external, a built-in among them, into a call to
  * `require`, which an ES module has none of: a dependency's require('dns')
  * stopped the Node server at boot with "Dynamic require of "dns" is not
- * supported".
- *
- * And `__dirname` and `__filename`, which the client Prisma generates reads as
- * it loads. On `globalThis`: a `const` here clashed with the one a module
- * declares itself, and esbuild's `define` misses Prisma 5's
- * `eval('__dirname')`. It is the folder of the bundle, not of the package.
+ * supported". And the folder and file of the bundle, for nodeBuiltinsPlugin.
  */
 export const NODE_REQUIRE_BANNER = [
   'import { createRequire as __vuraCreateRequire } from "node:module";',
   'const require = __vuraCreateRequire(import.meta.url);',
-  'globalThis.__dirname ??= import.meta.dirname;',
-  'globalThis.__filename ??= import.meta.filename;',
+  'const __vuraDirname = import.meta.dirname, __vuraFilename = import.meta.filename;',
 ].join('\n');
 
 /**

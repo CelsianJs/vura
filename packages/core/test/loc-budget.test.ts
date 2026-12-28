@@ -460,6 +460,8 @@ describe('A1.4 success metric', () => {
     //   client for Accelerate stays in a Worker, one with an output folder of its
     //   own leaves it, and prisma-client gets its engine. Measured: 14659.
     //   Ceiling unchanged (11 lines headroom).
+    // __dirname only as Prisma's runtime loads (2026-12-28): +4, so other code
+    //   keeps a missing __dirname. Measured: 14663. Ceiling unchanged (7 lines headroom).
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14670);
 
   });

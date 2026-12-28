@@ -1,4 +1,4 @@
-import { buildManifest, build, buildWorkerPages, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, actionFiles, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER, NOT_FOUND_HTML } from '@celsian/vura-core/build';
+import { buildManifest, build, buildWorkerPages, createBuildCache, hashKey, renderStaticPages, layoutExportsLoader, generateClientPageEntry, vuraBrowserResolvePlugin, actionFiles, vuraActionsStubPlugin, precompressStaticAssets, NODE_REQUIRE_BANNER, NOT_FOUND_HTML, nodeBuiltinsPlugin } from '@celsian/vura-core/build';
 import type { Plugin } from 'esbuild';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
@@ -578,7 +578,7 @@ async function buildInto(
           jsx: 'automatic',
           jsxImportSource,
           absWorkingDir: root,
-          plugins: [serverEsmResolvePlugin],
+          plugins: [serverEsmResolvePlugin, nodeBuiltinsPlugin()],
           external: sharedRuntimeExternals,
           // A dependency's require() of a built-in needs a real `require`.
           banner: { js: NODE_REQUIRE_BANNER },

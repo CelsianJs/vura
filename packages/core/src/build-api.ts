@@ -11,7 +11,7 @@ export { buildManifest, routingOptions } from './manifest.js';
 export { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl } from './config.js';
 export { checkSecurityConfig } from './security-headers.js';
 export { build, buildWorkerPages, pruneStaleOutputs } from './build.js';
-export { NODE_REQUIRE_BANNER } from './node-builtins.js';
+export { NODE_REQUIRE_BANNER, nodeBuiltinsPlugin } from './node-builtins.js';
 export { NOT_FOUND_HTML } from './not-found-html.js';
 export { createBuildCache, hashKey } from './build-cache.js';
 export { precompressStaticAssets } from './precompress.js';
