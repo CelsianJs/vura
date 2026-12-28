@@ -286,8 +286,9 @@ Worker, now runs on dedicated compute: import from `@prisma/client/edge` to keep
 it in a Worker.
 
 As that client loads, the server reads `.env` from the folder it was started in,
-and keeps every variable that is already set. It reads no other `.env`. In
-production, set `DATABASE_URL` itself.
+and keeps every variable that is already set. It reads no other `.env`. The
+generator `prisma-client` of Prisma 6 does not read it by itself, bundled or
+not: set the variable. In production, set `DATABASE_URL` itself in any case.
 
 The build also puts Prisma's query engines beside the bundle, with the
 `schema.prisma` of the generated client, so `dist` has what the client needs.
@@ -306,8 +307,11 @@ which `node:22-slim` lacks: the `dist/Dockerfile` the build writes then installs
 it, and a Dockerfile of your own needs this line as well:
 
 ```dockerfile
-RUN apt-get update && apt-get install -y --no-install-recommends openssl
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl
 ```
+
+`ca-certificates` is for a database whose certificate Prisma has to check
+(`sslaccept=strict`): the engine asks the system's list, which is empty there.
 
 Prisma 7 has no engine file. With two Prisma clients in one app, use Prisma 5
 or later: version 4 reads `schema.prisma`, and only one fits there.

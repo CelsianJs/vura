@@ -1011,8 +1011,8 @@ exports.engine = readFileSync(join(__dirname, 'schema.prisma'), 'utf8') + readFi
     const engines = () => readdirSync(server).filter(name => /prisma|query|package|six|seven/.test(name)).sort();
     const beside = ['libquery_engine-linux.so.node', 'libquery_engine-new.so.node', 'package.json', 'query-engine-linux', 'schema.prisma'];
     expect(engines()).toEqual(beside);
-    // node:22-slim has no OpenSSL, which an engine needs.
-    expect(readFileSync(join(app.dist, 'Dockerfile'), 'utf8')).toMatch(/^FROM node:22-slim\nRUN .*install .*openssl\nWORKDIR/m);
+    // node:22-slim has no OpenSSL and no CA list, which an engine needs.
+    expect(readFileSync(join(app.dist, 'Dockerfile'), 'utf8')).toMatch(/^FROM node:22-slim\nRUN .*install .*ca-certificates openssl\nWORKDIR/m);
     // As in an image made from dist: the project's folder is not there.
     renameSync(join(app.root, 'src/generated'), join(app.root, 'away'));
     expect((await nodeFetch(app.dist, ['/api/six', '/api/seven'])).map(({ body }) => body)).toEqual(['{"engine":"schema and engine"}', '{"engine":"none"}']);
