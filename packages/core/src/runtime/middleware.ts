@@ -30,7 +30,7 @@
  * response and got null.
  */
 
-import { compileMatcher, matchMiddleware, MIDDLEWARE_SKIPPED } from '@celsian/vura-contract';
+import { compileMatcher, matchMiddleware, MIDDLEWARE_SKIPPED, plainPath } from '@celsian/vura-contract';
 import { parseCookieHeader } from '../cookie-header.js';
 import { queryFromUrl } from '../match.js';
 
@@ -49,7 +49,7 @@ export interface MiddlewareContext {
   url: URL;
   /** `url.pathname` without needless escapes, because it is what most middleware branches on: `/%61dmin` is `/admin`. */
   pathname: string;
-  /** Named segments captured by the matcher that let this request through. */
+  /** Named segments captured by the matcher that let this request through, without needless escapes, as in `pathname`. */
   params: Record<string, string>;
   /** Parsed query string. Repeated keys become arrays, as in loaders. */
   query: Record<string, string | string[]>;
@@ -103,17 +103,6 @@ export interface MiddlewareResult {
 // ─── Matcher ───
 
 export { compileMatcher, MIDDLEWARE_SKIPPED as INTERNAL_PREFIXES };
-
-/**
- * The path without the escapes `encodeURIComponent` never writes, the others in
- * capitals: `/%61dmin` is `/admin`, `/%c3%bc` is `/%C3%BC`, `/c%2B%2B` stays.
- */
-function plainPath(pathname: string): string {
-  return pathname.replace(/%[\da-f]{2}/gi, (escape) => {
-    const sign = String.fromCharCode(parseInt(escape.slice(1), 16));
-    return /[\w.~!'()*-]/.test(sign) ? sign : escape.toUpperCase();
-  });
-}
 
 // ─── Context ───
 

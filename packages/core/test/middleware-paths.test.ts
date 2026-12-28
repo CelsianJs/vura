@@ -52,7 +52,7 @@ afterAll(async () => {
 
 const FILES = ['/admin', '/admin/', '/%61dmin', '/%61dmin/', '/%2Fadmin', '/.%2Fadmin', '/x%2F..%2Fadmin', '/x/%2e%2e%2fadmin', '/admin%2f', '/admin/index.html', '/admin/index.html/', '/admin%2Findex.html', '/admin/index.html.br', '/admin//', '/%61dmin//index%2Ehtml'];
 const PLAN = ['/secret/plan.txt', '/%73ecret/plan.txt', '/secret//plan.txt', '/secret%2Fplan.txt', '/secret/plan%2Etxt', '/secret/plan.txt/', '/x%5C..%5Csecret%5Cplan.txt'];
-const PRIVATE = ['/docs/private', '/docs/%70rivate', '/docs/private/', '/live/%70rivate', '/files/private/a', '/files/%70rivate/a', '/files/private%2Fa', '/files//private/a', '/files/x%2F..%2Fprivate%2fa', '/files/private%2F'];
+const PRIVATE = ['/docs/private', '/docs/%70rivate', '/docs/private/', '/live/%70rivate', '/files/private/a', '/files/%70rivate/a', '/files/private%2Fa', '/files//private/a', '/files/x%2F..%2Fprivate%2fa', '/files/private%2F', '/files//private/a%252F..%252F..'];
 const API = ['/api/users/admin', '/api/users/%61dmin', '/api/files/private/a', '/api/files/private%2fa', '/api/files/%70rivate/a'];
 const NAMES = ['/%C3%BCber', '/%c3%bcber', '/u%CC%88ber', '/%C3%BCber/', '/%C3%BCber/live', '/%c3%bcber/live', '/%C3%BCber/%6Cive'];
 
@@ -89,7 +89,7 @@ describe('the middleware runs before whatever an address leads to', () => {
 
   it('changes no address of an app without middleware', async () => {
     const get = await serve();
-    for (const path of ['/secret%2Fplan.txt', '/secret//plan.txt', '/%61dmin', '/x%2F..%2Fadmin', '/back%5Cslash.txt']) expect([path, (await get(path)).status]).toEqual([path, 200]);
+    for (const path of ['/secret%2Fplan.txt', '/secret//plan.txt', '/%61dmin', '/x%2F..%2Fadmin', '/back%5Cslash.txt', '/..%2Fpublic/secret/plan.txt', '/..%2Fstatic/admin']) expect([path, (await get(path)).status]).toEqual([path, 200]);
   });
 
   it('runs in front of a Worker function the same way', async () => {
@@ -103,8 +103,8 @@ describe('the middleware runs before whatever an address leads to', () => {
     const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
     Object.defineProperty(process, 'platform', { ...real, value: platform });
     try {
-      const runner = createMiddlewareRunner(guard(['/admin', '/office/:path*', '/straße/plan.txt', '/desk/:id']));
-      for (const path of ['/ADMIN', '/o%EF%AC%83ce/a%0A', '/stra%C3%9Fe/%70lan.txt', '/STRASSE/plan.txt', '/stra%E1%BA%9Ee//plan.txt', '/de%C5%BFk/1', '/x%2F..%2Fde%C5%BFk%2F1']) {
+      const runner = createMiddlewareRunner(guard(['/admin', '/office/:path*', '/straße/plan.txt', '/desk/:id', '/\u0390/:id']));
+      for (const path of ['/ADMIN', '/o%EF%AC%83ce/a%0A', '/stra%C3%9Fe/%70lan.txt', '/STRASSE/plan.txt', '/stra%E1%BA%9Ee//plan.txt', '/de%C5%BFk/1', '/x%2F..%2Fde%C5%BFk%2F1', '/%CE%AA%CC%81/1']) {
         expect([path, (await runner.run(new Request(`https://app.test${path}`))).response !== undefined]).toEqual([path, same || path === '/stra%C3%9Fe/%70lan.txt']);
       }
       expect((await runner.run(new Request('https://app.test/desks/1'))).response).toBeUndefined();
@@ -161,6 +161,11 @@ describe('a middleware that decides by itself', () => {
     };
     expect(await params('/über/:id', '/%C3%BCber/caf%C3%A9')).toEqual({ id: 'café' });
     expect(await params('/über/:id', '/%C3%BCber/a%2Fb')).toEqual({ id: 'a%2Fb' });
+    expect(await params('/über/:path*', '/%C3%BCber/%2561%0Ab')).toEqual({ path: '%61\nb' });
+    // A check such as `ctx.params.slug === 'private'` holds for each spelling, as one on `ctx.pathname` does.
+    expect(await params('/docs/:slug', '/docs/%70rivate')).toEqual({ slug: 'private' });
+    expect(await params('/files/:path*', '/files/%70rivate/%7ea%2fb')).toEqual({ path: 'private/~a%2Fb' });
+    expect(await params('/docs/:slug', '/docs/%2570rivate')).toEqual({ slug: '%2570rivate' });
     // As before for a pattern that matches the address as it was sent.
     expect(await params('/team/:id', '/team/caf%C3%A9')).toEqual({ id: 'caf%C3%A9' });
     expect(await params('/docs/:path*', '/docs')).toStrictEqual({});

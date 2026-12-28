@@ -466,12 +466,28 @@ function pathText(path: string): string | null {
   return decodePath(path.replace(/%(2f|5c)/gi, (_, code: string) => `%25${code.toUpperCase()}`))?.normalize('NFC') ?? null;
 }
 
-/** The file or page a text leads to: no "." or "..", no empty segment, no final "/", and the folder for its index.html. */
-function pathTarget(text: string): string {
+/**
+ * The path without the escapes `encodeURIComponent` never writes, the others in
+ * capitals: `/%61dmin` is `/admin`, `/%c3%bc` is `/%C3%BC`, `/c%2B%2B` stays.
+ */
+export function plainPath(pathname: string): string {
+  return pathname.replace(/%[\da-f]{2}/gi, (escape) => {
+    const sign = String.fromCharCode(parseInt(escape.slice(1), 16));
+    return /[\w.~!'()*-]/.test(sign) ? sign : escape.toUpperCase();
+  });
+}
+
+/**
+ * The file or page a decoded path leads to: no "." or "..", no empty segment,
+ * no final "/", and the folder for its index.html. Null when it climbs above
+ * the root: where that ends depends on the folder's own name.
+ */
+function pathTarget(decoded: string): string | null {
   const segments: string[] = [];
-  for (const segment of text.replace(/%2F|%5C/g, '/').split(/[/\\]/)) {
-    if (segment === '..') segments.pop();
-    else if (segment !== '' && segment !== '.') segments.push(segment);
+  for (const segment of decoded.split(/[/\\]/)) {
+    if (segment === '..') {
+      if (segments.pop() === undefined) return null;
+    } else if (segment !== '' && segment !== '.') segments.push(segment);
   }
   return `/${segments.join('/')}`.replace(/\/index\.html(?:\.br|\.gz)?$/, '') || '/';
 }
@@ -487,7 +503,7 @@ export interface CompiledMatcher {
 
 /** One spelling for all names a disk takes for the same: "/ADMIN" is "/admin", and on macOS "/straße" is also "/STRASSE". */
 function nameOnDisk(text: string): string {
-  return text.toLowerCase().toUpperCase();
+  return text.toLowerCase().toUpperCase().normalize('NFC');
 }
 
 /** Compile one `config.matcher` pattern: `/admin` exact, `/team/:id` one segment, `/docs/:path*` and `/assets/*` the rest of the path, a final slash allowed. */
@@ -526,23 +542,27 @@ function matcherSource(pattern: string): { source: string; names: string[] } {
  *
  * A file and a parameter are looked up by the decoded path, so a pattern is
  * compared with the path as it was sent and with what it leads to. A path
- * nobody can decode may be any page: the middleware runs.
+ * nobody can decode, or one that climbs above the root, may be any page: the
+ * middleware runs.
  */
 export function matchMiddleware(matchers: readonly CompiledMatcher[], pathname: string): Record<string, string> | null {
   const text = pathText(pathname);
-  const target = text === null ? pathname : pathTarget(text);
+  const decoded = decodePath(pathname);
+  const target = decoded === null ? null : pathTarget(decoded.normalize('NFC'));
   const skipped = (path: string) => path === '/__tasks' || MIDDLEWARE_SKIPPED.some(prefix => path.startsWith(prefix));
-  if (skipped(pathname) && skipped(`${target}/`)) return null;
+  if (skipped(pathname) && skipped(`${text === null ? pathname : target}/`)) return null;
   if (matchers.length === 0) return {};
   const tries: Array<['regex' | 'text' | 'onDisk', string]> = [['regex', pathname]];
-  if (text !== null) tries.push(['text', text], ['text', target], ['onDisk', nameOnDisk(target)]);
+  if (text !== null) tries.push(['text', text]);
+  if (target !== null) tries.push(['text', target], ['onDisk', nameOnDisk(target)]);
   for (const [kind, path] of tries) {
     for (const matcher of matchers) {
       const hit = matcher[kind]?.exec(path);
-      if (hit) return Object.fromEntries(matcher.names.flatMap((name, i) => hit[i + 1] === undefined ? [] : [[name, hit[i + 1]!]]));
+      // A value of the path as it was sent is written as `ctx.pathname` writes it.
+      if (hit) return Object.fromEntries(matcher.names.flatMap((name, i) => hit[i + 1] === undefined ? [] : [[name, kind === 'regex' ? plainPath(hit[i + 1]!) : hit[i + 1]!]]));
     }
   }
-  return text === null ? {} : null;
+  return target === null ? {} : null;
 }
 
 export function parseManifest(input: unknown, options: ParseManifestOptions = {}): ParsedManifest {
