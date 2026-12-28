@@ -326,6 +326,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 Prisma 7 has no engine file. With two Prisma clients in one app, use Prisma 5
 or later: version 4 reads `schema.prisma`, and only one fits there.
 
+Prisma 8 has no `prisma generate` and generates no client. It was not tested
+with Vura.
+
 ---
 
 ## What reaches the browser
