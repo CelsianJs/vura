@@ -88,10 +88,14 @@ on the hot server, and one warning names it:
 
 - A page, API route or task that imports something a Worker lacks, such as
   `node:sqlite`. Only that one is left out.
-- A page, API route or task whose Prisma client needs Node. On the Vura
-  Platform that means a hot server, which costs more than a Worker.
+- A page, API route or task whose Prisma client needs Node.
   `@prisma/client/edge` stays in a Worker, and so does a Prisma 6 client
   generated with `--no-engine` for Accelerate. Types never move a route.
+  The generator `prisma-client-js` of Prisma 7 with an `output` of its own
+  stays in a Worker too, where its enums work and its queries fail. Give a
+  route that queries with it `compute: { class: 'dedicated' }`.
+- A page, API route or task with a package whose Workers build imports a
+  `.wasm` file. The bundle of a Worker cannot hold one.
 - A page whose code generates code where a request can run it. workerd
   allows `eval`, the `Function` constructor and WebAssembly compiled from
   bytes while a module loads, and refuses them inside a request with a 500.

@@ -105,15 +105,22 @@ export const NODE_REQUIRE_BANNER = [
   'const __vuraDirname = import.meta.dirname, __vuraFilename = import.meta.filename;',
 ].join('\n');
 
+/** An import that can end at a file {@link needsNode} is about. */
+const MAY_NEED_NODE = /\.wasm(?:\?module)?$|\/runtime\/(?:library|binary|client)(?:\.m?js)?$/;
+
 /**
- * What only a Node build of a package has: the runtimes of Prisma's client
- * that read `__dirname` or compile WebAssembly from bytes, and a `.wasm` file,
- * which esbuild has no loader for, so it failed the whole `vura build`. By
- * what the client imports, not by the name `@prisma/client`: `/edge`, and a
- * client generated with `--no-engine` for Accelerate, run in a Worker. A client
- * with an `output` of its own has its runtime there too, as `./runtime/`.
+ * Whether no Worker bundle can hold `file`. esbuild has no loader for `.wasm`,
+ * and it failed the whole `vura build`. The other runtimes of Prisma's client
+ * throw as the Worker starts: library and binary, and every .mjs, read their own
+ * folder. client.js does not, but the client Prisma 6 generates for it does.
+ * By file, not by package name: `@prisma/client/edge`, and a client generated
+ * with `--no-engine` for Accelerate, run in a Worker.
  */
-const NEEDS_NODE = /^(?:@prisma\/client|\.)\/runtime\/(?:library|binary|client)(?:\.m?js)?$|\.wasm(?:\?module)?$/;
+function needsNode(file: string, importer: string): boolean {
+  const [, name, type] = /[\\/]runtime[\\/](library|binary|client)\.(m?js)$/.exec(file) ?? [];
+  if (!name || !existsSync(join(dirname(file), 'index-browser.js'))) return file.endsWith('.wasm');
+  return name !== 'client' || type === 'mjs' || readFileSync(importer, 'utf8').includes('config.dirname = __dirname');
+}
 
 /** Where a `require()` of something workerd provides goes. */
 const PROVIDED_REQUIRE = 'vura-worker-require';
@@ -136,7 +143,7 @@ export const UNAVAILABLE = 'vura-worker-unavailable';
  * Node's `require()` gives: the default export, or the namespace when there
  * is none. pg needs this for require('dns') and require('events').
  *
- * A built-in workerd lacks, or NEEDS_NODE, fails the bundle with a clear
+ * A built-in workerd lacks, or a file that needs Node, fails the bundle with a clear
  * message, for a caller that keeps what cannot bundle on the hot server. With
  * `onUnavailable`, the bundle builds instead and throws that message when the
  * Worker starts, for a caller that cannot leave one module out: build() then
@@ -164,8 +171,11 @@ export function workerNodeBuiltinsPlugin(options: { onUnavailable?: (specifier: 
         }
         return unavailable(path, args.importer, 'workerd does not provide it under nodejs_compat');
       });
-      build.onResolve({ filter: NEEDS_NODE }, args =>
-        args.path.startsWith('./runtime/') && !existsSync(join(dirname(args.importer), 'schema.prisma')) ? undefined : unavailable(args.path, args.importer, 'it needs Node'));
+      build.onResolve({ filter: MAY_NEED_NODE }, async ({ path, pluginData, ...from }) => {
+        if (pluginData === MAY_NEED_NODE) return undefined;
+        const file = (await build.resolve(path, { ...from, pluginData: MAY_NEED_NODE })).path;
+        return needsNode(file, from.importer) ? unavailable(path, from.importer, 'it needs Node') : undefined;
+      });
       build.onLoad({ filter: /.*/, namespace: PROVIDED_REQUIRE }, args => ({
         loader: 'js',
         contents: `import * as builtin from ${JSON.stringify(args.path)};\nmodule.exports = 'default' in builtin ? builtin.default : builtin;\n`,
