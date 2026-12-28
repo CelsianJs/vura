@@ -53,7 +53,7 @@ export default function middleware(ctx: MiddlewareContext) {
 interface MiddlewareContext {
   request: Request;                            // the incoming request
   url: URL;                                    // parsed
-  pathname: string;                            // url.pathname
+  pathname: string;                            // url.pathname without needless escapes
   params: Record<string, string>;              // captured by the matcher
   query: Record<string, string | string[]>;    // parsed query string
   cookies: MiddlewareCookies;                  // get(name) / has(name)
@@ -96,6 +96,10 @@ export const config = {
 A single string works where you have one pattern: `matcher: '/admin'`.
 
 **Two paths are never matched, whatever you write:** `/__vura/*` (the ISR revalidation webhook) and `/__tasks` (the task admin API). These are the framework's own control surfaces, and an auth guard that 401s your own cache purges is a long afternoon.
+
+A pattern names a path, not a spelling. `/über` and `/%C3%BCber` are the same, and the middleware also runs when an address writes a letter as an escape or has a doubled slash. If an address cannot be decoded, or climbs above the root, the middleware runs, whatever the matcher says, and `ctx.params` is empty.
+
+Name private paths in the matcher. If you decide inside the middleware, use `ctx.pathname` or `ctx.params`, and `startsWith` rather than `===`: `/admin`, `/admin/` and `/admin/index.html` show the same page. `ctx.url` and `ctx.request` have the escapes that were sent.
 
 ---
 

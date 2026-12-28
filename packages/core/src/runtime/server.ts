@@ -38,6 +38,7 @@ import { buildWhatRoutes, createPagesHandler, type RuntimePage } from './pages.j
 import { createVuraCache, type VuraCacheConfig } from './cache.js';
 import { createWsUpgradeHandler, createNoServerWebSocketServer, type WsRegistryLike } from './ws-upgrade.js';
 import type { RawWsSocket } from './hot.js';
+import { decodePath } from '@celsian/vura-contract';
 import { compileRoutes, parseIncomingUrl, type CompiledRoute } from '../match.js';
 export { parseIncomingUrl };
 import {
@@ -144,12 +145,8 @@ function tryResolveStaticFile(
   pathname: string,
   allowIndexFallback: boolean,
 ): { path: string; stats: Stats } | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(pathname);
-  } catch (_) {
-    return null;
-  }
+  const decoded = decodePath(pathname);
+  if (decoded === null) return null;
 
   const candidates: string[] = [normalize(resolve(baseDir, '.' + decoded))];
   if (allowIndexFallback) {
@@ -808,6 +805,13 @@ export async function startVuraServer(opts: VuraServerOptions): Promise<VuraServ
       //   3. Remaining staticDirs (dist/static SSG output) — after API so
       //      framework-generated assets don't shadow application handlers.
       //   4. SSR pages (what-fw pagesHandler).
+
+      // A disk reads "%2F" and "//" as one "/". Where that leads to a file,
+      // the request is one for the file's own address, and middleware sees it.
+      if (middleware.enabled && /%(?:2f|5c)|\/\//i.test(url.pathname) &&
+        staticRoots.some(root => tryResolveStaticFile(root.dir, root.realDir, url.pathname, root.index > 0))) {
+        url.pathname = url.pathname.replace(sep === '\\' ? /%(?:2f|5c)/gi : /%2f/gi, '/').replace(/\/{2,}/g, '/');
+      }
 
       // Authorize before serving even prerendered and static files.
       const webReq = nodeToWebRequest(nodeReq, url);

@@ -189,7 +189,8 @@ describe('the matcher an edge reads from the manifest', () => {
   it('agrees with the runtime on every pattern shape', async () => {
     const patterns = [['/admin'], ['/team/:id'], ['/docs/:path*'], ['/assets/*'], ['/a/*/b'], ['/x.y', '/(z)']];
     const paths = ['/', '/admin', '/admin/', '/administer', '/team', '/team/7', '/team/7/x', '/docs', '/docs/a/b',
-      '/assets', '/assets/app.css', '/a/q/b', '/a/b', '/x.y', '/xzy', '/(z)', '/__vura/action', '/__tasks/run'];
+      '/assets', '/assets/app.css', '/a/q/b', '/a/b', '/x.y', '/xzy', '/(z)', '/__vura/action', '/__tasks', '/__tasks/run',
+      '/__tasks-list', '/%61dmin', '/team%2F7', '/docs//a', '/admin/index.html', '/__tasks%2f..%2fadmin', '/%FF'];
     for (const matcher of patterns) {
       const runner = createMiddlewareRunner({ config: { matcher }, default: () => {} });
       const manifest = {

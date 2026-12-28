@@ -30,6 +30,7 @@
  * response and got null.
  */
 
+import { compileMatcher, matchMiddleware, MIDDLEWARE_SKIPPED, plainPath } from '@celsian/vura-contract';
 import { parseCookieHeader } from '../cookie-header.js';
 import { queryFromUrl } from '../match.js';
 
@@ -46,9 +47,9 @@ export interface MiddlewareContext {
   request: Request;
   /** Parsed URL of the request. */
   url: URL;
-  /** `url.pathname`, hoisted because it is what most middleware branches on. */
+  /** `url.pathname` without needless escapes, because it is what most middleware branches on: `/%61dmin` is `/admin`. */
   pathname: string;
-  /** Named segments captured by the matcher that let this request through. */
+  /** Named segments captured by the matcher that let this request through, without needless escapes, as in `pathname`. */
   params: Record<string, string>;
   /** Parsed query string. Repeated keys become arrays, as in loaders. */
   query: Record<string, string | string[]>;
@@ -74,7 +75,8 @@ export interface MiddlewareConfig {
   /**
    * Paths this middleware runs for. Omit to run for every request.
    *
-   * Supported shapes, matched against the pathname:
+   * Supported shapes. A pattern names a path however an address spells it:
+   * '/über' and '/%C3%BCber' are the same.
    *   '/admin'            exact
    *   '/team/:id'         one named segment
    *   '/dashboard/:path*' a named catch-all, `params.path` is the rest
@@ -100,81 +102,7 @@ export interface MiddlewareResult {
 
 // ─── Matcher ───
 
-/**
- * Paths middleware never sees. These are the framework's own control surfaces:
- * the ISR revalidation webhook and the task admin API. Letting a project's auth
- * guard 401 its own cache purges would be a debugging nightmare, and neither
- * path is part of the application's routing.
- */
-export const INTERNAL_PREFIXES = ['/__vura/', '/__tasks'];
-
-interface CompiledMatcher {
-  regex: RegExp;
-  names: string[];
-}
-
-/**
- * Compile one matcher pattern to a regex plus the names it captures.
- *
- * Written here rather than reusing the page router because middleware matches
- * a raw pathname before any route is resolved: there may be no route at all.
- */
-export function compileMatcher(pattern: string): CompiledMatcher {
-  const names: string[] = [];
-  let source = '^';
-
-  for (const rawSegment of pattern.split('/')) {
-    if (rawSegment === '') continue;
-    source += '/';
-
-    if (rawSegment === '*') {
-      // anonymous catch-all: the rest of the path, if any
-      source += '.*';
-      continue;
-    }
-
-    const catchAll = /^:([A-Za-z0-9_]+)\*$/.exec(rawSegment);
-    if (catchAll) {
-      names.push(catchAll[1]!);
-      source += '(.*)';
-      continue;
-    }
-
-    const param = /^:([A-Za-z0-9_]+)$/.exec(rawSegment);
-    if (param) {
-      names.push(param[1]!);
-      source += '([^/]+)';
-      continue;
-    }
-
-    source += rawSegment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  // A pattern ending in a catch-all also matches the bare prefix:
-  // '/dashboard/:path*' matches '/dashboard' as well as '/dashboard/a/b'.
-  if (source.endsWith('(.*)')) source = `${source.slice(0, -'/(.*)'.length)}(?:/(.*))?`;
-  else if (source.endsWith('.*')) source = `${source.slice(0, -'/.*'.length)}(?:/.*)?`;
-
-  return { regex: new RegExp(`${source}/?$`), names };
-}
-
-function matchAny(
-  matchers: CompiledMatcher[],
-  pathname: string,
-): { matched: boolean; params: Record<string, string> } {
-  if (matchers.length === 0) return { matched: true, params: {} };
-  for (const m of matchers) {
-    const hit = m.regex.exec(pathname);
-    if (!hit) continue;
-    const params: Record<string, string> = {};
-    m.names.forEach((name, i) => {
-      const value = hit[i + 1];
-      if (value !== undefined) params[name] = value;
-    });
-    return { matched: true, params };
-  }
-  return { matched: false, params: {} };
-}
+export { compileMatcher, MIDDLEWARE_SKIPPED as INTERNAL_PREFIXES };
 
 // ─── Context ───
 
@@ -225,18 +153,14 @@ export function createMiddlewareRunner(mod: MiddlewareModule | null | undefined)
     enabled: true,
     async run(request: Request, url?: URL): Promise<MiddlewareResult> {
       const parsed = url ?? new URL(request.url);
-      const pathname = parsed.pathname;
-
-      if (INTERNAL_PREFIXES.some((prefix) => pathname.startsWith(prefix))) return {};
-
-      const { matched, params } = matchAny(matchers, pathname);
-      if (!matched) return {};
+      const params = matchMiddleware(matchers, parsed.pathname);
+      if (!params) return {};
 
       const headers = new Headers();
       const ctx: MiddlewareContext = {
         request,
         url: parsed,
-        pathname,
+        pathname: plainPath(parsed.pathname),
         params,
         query: queryFromUrl(parsed),
         cookies: parseCookies(request.headers.get('cookie')),

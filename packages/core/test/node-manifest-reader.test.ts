@@ -127,7 +127,7 @@ describe('Node manifest reader admission', () => {
     expect(result.manifest).toBe(input);
     expect(buildEnd.mock.calls[0][0].manifest).toBe(input);
     expect(JSON.stringify(input)).toBe(before);
-    expect(JSON.parse(readFileSync(join(root, 'dist/manifest.json'), 'utf8'))).toEqual(input);
+    expect(JSON.parse(readFileSync(join(root, 'dist/manifest.json'), 'utf8'))).toEqual({ ...input, vuraVersion: expect.any(String) });
     expect(readFileSync(result.serverEntry, 'utf8')).toContain('startVuraServer');
     const child = fork(result.serverEntry, [], {
       cwd: root, stdio: 'pipe', env: { ...process.env, PORT: '0', NODE_ENV: 'test' },
