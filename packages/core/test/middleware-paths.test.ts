@@ -103,8 +103,11 @@ describe('the middleware runs before whatever an address leads to', () => {
     const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
     Object.defineProperty(process, 'platform', { ...real, value: platform });
     try {
-      const outcome = await createMiddlewareRunner(guard('/admin')).run(new Request('https://app.test/ADMIN'));
-      expect(outcome.response !== undefined).toBe(same);
+      const runner = createMiddlewareRunner(guard(['/admin', '/office/:path*', '/straße/plan.txt', '/desk/:id']));
+      for (const path of ['/ADMIN', '/o%EF%AC%83ce/a%0A', '/stra%C3%9Fe/%70lan.txt', '/STRASSE/plan.txt', '/stra%E1%BA%9Ee//plan.txt', '/de%C5%BFk/1', '/x%2F..%2Fde%C5%BFk%2F1']) {
+        expect([path, (await runner.run(new Request(`https://app.test${path}`))).response !== undefined]).toEqual([path, same || path === '/stra%C3%9Fe/%70lan.txt']);
+      }
+      expect((await runner.run(new Request('https://app.test/desks/1'))).response).toBeUndefined();
     } finally {
       Object.defineProperty(process, 'platform', real);
     }

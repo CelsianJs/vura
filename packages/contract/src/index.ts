@@ -481,16 +481,25 @@ export interface CompiledMatcher {
   names: string[];
   /** `regex` for the pattern's text: '/über' and '/%C3%BCber' name one page. */
   text: RegExp;
+  /** On macOS and Windows: `text` for the name in `nameOnDisk`. */
+  onDisk?: RegExp;
+}
+
+/** One spelling for all names a disk takes for the same: "/ADMIN" is "/admin", and on macOS "/straße" is also "/STRASSE". */
+function nameOnDisk(text: string): string {
+  return text.toLowerCase().toUpperCase();
 }
 
 /** Compile one `config.matcher` pattern: `/admin` exact, `/team/:id` one segment, `/docs/:path*` and `/assets/*` the rest of the path, a final slash allowed. */
 export function compileMatcher(pattern: string): CompiledMatcher {
-  // On these two a disk does not tell "/ADMIN" from "/admin".
   const platform = (globalThis as { process?: { platform?: string } }).process?.platform;
-  // "s": a line break is part of a name, and the "*" of a pattern covers it.
-  const flags = platform === 'darwin' || platform === 'win32' ? 'is' : 's';
+  const caseless = platform === 'darwin' || platform === 'win32';
   const { source, names } = matcherSource(pattern);
-  return { regex: new RegExp(source), names, text: new RegExp(matcherSource(pathText(pattern) ?? pattern.normalize('NFC')).source, flags) };
+  const text = pathText(pattern) ?? pattern.normalize('NFC');
+  // "s": a line break is part of a name, and the "*" of a pattern covers it.
+  const compiled: CompiledMatcher = { regex: new RegExp(source), names, text: new RegExp(matcherSource(text).source, caseless ? 'is' : 's') };
+  if (caseless) compiled.onDisk = new RegExp(matcherSource(nameOnDisk(text)).source, 's');
+  return compiled;
 }
 
 function matcherSource(pattern: string): { source: string; names: string[] } {
@@ -525,11 +534,11 @@ export function matchMiddleware(matchers: readonly CompiledMatcher[], pathname: 
   const skipped = (path: string) => path === '/__tasks' || MIDDLEWARE_SKIPPED.some(prefix => path.startsWith(prefix));
   if (skipped(pathname) && skipped(`${target}/`)) return null;
   if (matchers.length === 0) return {};
-  const tries: Array<['regex' | 'text', string]> = [['regex', pathname]];
-  if (text !== null) tries.push(['text', text], ['text', target]);
+  const tries: Array<['regex' | 'text' | 'onDisk', string]> = [['regex', pathname]];
+  if (text !== null) tries.push(['text', text], ['text', target], ['onDisk', nameOnDisk(target)]);
   for (const [kind, path] of tries) {
     for (const matcher of matchers) {
-      const hit = matcher[kind].exec(path);
+      const hit = matcher[kind]?.exec(path);
       if (hit) return Object.fromEntries(matcher.names.flatMap((name, i) => hit[i + 1] === undefined ? [] : [[name, hit[i + 1]!]]));
     }
   }
