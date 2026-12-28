@@ -14,7 +14,7 @@
  * in its directory, with `nodejs_compat`. Nothing here inspects the generator.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
@@ -923,6 +923,31 @@ export default function Db() { return <main>DB:{JSON.stringify(useLoaderData())}
       for (const name of WORKER_NODE_BUILTINS) expect([name, types[name]]).toEqual([name, expect.stringMatching(/^(object|function)$/)]);
       expect(types.events).toBe('function');
     }, app.dist);
+  }, 90_000);
+
+  it('gives a CommonJS package __dirname and __filename on the Node server, as Prisma needs when it loads', async () => {
+    const app = await buildApp({
+      'node_modules/reads-dirname/package.json': JSON.stringify({ name: 'reads-dirname', main: 'index.js' }),
+      // The generated client of Prisma reads the name. The runtime of Prisma 4 and 5 does so in an eval.
+      'node_modules/reads-dirname/index.js': "module.exports = [__dirname, eval('__dirname'), __filename, eval('__filename')];\n",
+      'src/api/names.ts': `import names from 'reads-dirname';
+export const route = { compute: { class: 'dedicated' } };
+export async function GET() { return { names }; }
+`,
+      // A module that declares the names itself keeps its own.
+      'src/api/own.ts': `import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename) + '#own';
+export const route = { compute: { class: 'dedicated' } };
+export async function GET() { return { own: __dirname }; }
+`,
+    });
+    const server = join(realpathSync(app.dist), 'server');
+    const names = [server, server, join(server, 'entry.js'), join(server, 'entry.js')];
+    const [all, own] = await nodeFetch(app.dist, ['/api/names', '/api/own']);
+    expect(all).toEqual({ status: 200, body: JSON.stringify({ names }) });
+    expect(own).toEqual({ status: 200, body: JSON.stringify({ own: `${server}#own` }) });
   }, 90_000);
 
   it('bundles the npm packages imported as punycode/, string_decoder/ and process/, for Workers and the Node server', async () => {

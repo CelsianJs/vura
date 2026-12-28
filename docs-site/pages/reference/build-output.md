@@ -265,6 +265,16 @@ function isAppError(e: unknown): e is AppError {
 }
 ```
 
+### `__dirname` in a bundle
+
+In a Node server bundle, `__dirname` and `__filename` are the folder and file of
+the bundle, not of the package that reads them. A package that loads a file
+from beside its own code does not find it there.
+
+Prisma looks in `node_modules/.prisma/client` as well, from the folder you
+start the server in. Start it in the project's folder. Prisma 7 has no engine
+file and starts from anywhere.
+
 ---
 
 ## What reaches the browser

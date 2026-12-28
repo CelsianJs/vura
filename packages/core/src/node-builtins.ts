@@ -86,9 +86,18 @@ export const WORKER_MAIN_FIELDS: readonly string[] = ['main', 'module'];
  * `require`, which an ES module has none of: a dependency's require('dns')
  * stopped the Node server at boot with "Dynamic require of "dns" is not
  * supported".
+ *
+ * And `__dirname` and `__filename`, which the client Prisma generates reads as
+ * it loads. On `globalThis`: a `const` here clashed with the one a module
+ * declares itself, and esbuild's `define` misses Prisma 5's
+ * `eval('__dirname')`. It is the folder of the bundle, not of the package.
  */
-export const NODE_REQUIRE_BANNER =
-  'import { createRequire as __vuraCreateRequire } from "node:module";\nconst require = __vuraCreateRequire(import.meta.url);';
+export const NODE_REQUIRE_BANNER = [
+  'import { createRequire as __vuraCreateRequire } from "node:module";',
+  'const require = __vuraCreateRequire(import.meta.url);',
+  'globalThis.__dirname ??= import.meta.dirname;',
+  'globalThis.__filename ??= import.meta.filename;',
+].join('\n');
 
 /** Where a `require()` of something workerd provides goes. */
 const PROVIDED_REQUIRE = 'vura-worker-require';

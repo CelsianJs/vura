@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **An app that imports `@prisma/client` starts, after `vura build` and in `vura dev`.** Prisma's client reads `__dirname` as it loads, and a Node server bundle had none: the server ended with "Cannot determine intended module format", and `vura dev` with "__dirname is not defined in ES module scope". Both names are now set on `globalThis` to the bundle's folder and file, unless they are there already. That covers any CommonJS dependency that reads them. Needs Node 20.11 or later. Start the server from the project's folder: Prisma 4 to 6 look for their query engine from there.
+
 ## 0.13.2 - 2026-12-28
 
 A fix for apps with a `src/middleware.ts`. Upgrade all nine published Vura JavaScript packages together, then build and deploy again. `npm update` changes nothing in an app made by `create-vura`: [the upgrade notes](./docs/releases/v0.13.2.md#how-to-update) have the command. Dependencies are unchanged from 0.13.1.

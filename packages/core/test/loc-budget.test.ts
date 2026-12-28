@@ -447,7 +447,10 @@ describe('A1.4 success metric', () => {
     //   and stops the build at anything else a page uses (serverOnlyUses), at a
     //   copy, and at a link that gives one file two roles (goesThrough).
     //   Measured: 14579. Ceiling 14603 (24 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14603);
+    // __dirname and __filename in Node bundles (2026-12-28): +10, the two
+    //   lines NODE_REQUIRE_BANNER gained for Prisma's client and why they are
+    //   on globalThis. Measured: 14607. Ceiling 14631 (24 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14631);
 
   });
 });

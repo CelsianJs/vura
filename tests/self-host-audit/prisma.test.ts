@@ -1,0 +1,85 @@
+/**
+ * A real Prisma app: installed, generated, built and started. Prisma's client
+ * is CommonJS that reads `__dirname` as it loads, in version 5 through `eval`,
+ * and looks for its query engine on the disk. Only a real install has all that.
+ */
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { bootDevServer, bootServer } from './helpers.js';
+
+const LINK_LOCAL = resolve(dirname(fileURLToPath(import.meta.url)), '../../scripts/link-local-packages.mjs');
+const roots: string[] = [];
+afterAll(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
+
+const USE = `import { Prisma, PrismaClient } from '@prisma/client';
+const db = new PrismaClient();
+export async function visitors() {
+  const { id } = await db.visitor.create({ data: {} });
+  return { model: Prisma.ModelName.Visitor, found: (await db.visitor.findUnique({ where: { id } }))?.id === id };
+}
+`;
+const FILES: Record<string, string> = {
+  'prisma/schema.prisma': `generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+model Visitor {
+  id Int @id @default(autoincrement())
+}
+`,
+  'src/lib/db.ts': USE,
+  'src/api/visitors.ts': `import { visitors } from '../lib/db';
+export const route = { compute: { class: 'dedicated' } };
+export async function GET(_req, reply) { return reply.json(await visitors()); }
+`,
+  'src/pages/visitors.tsx': `import { useLoaderData } from '@celsian/vura-core';
+import { visitors } from '../lib/db';
+export const page = { mode: 'server', compute: { class: 'dedicated' } };
+export async function loader() { return visitors(); }
+export default function Visitors() { return <main>{useLoaderData().found ? 'FOUND' : 'LOST'}</main>; }
+`,
+};
+
+function scaffold(prisma: string, files: Record<string, string>): { dir: string; cliBin: string; env: Record<string, string>; built: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'vura-prisma-'));
+  roots.push(dir);
+  const env = { DATABASE_URL: `file:${join(dir, 'test.db')}` };
+  const run = (command: string, args: string[]) => {
+    const result = spawnSync(command, args, { cwd: dir, encoding: 'utf8', env: { ...process.env, ...env, NODE_ENV: 'development' } });
+    expect(result.status, `${command} ${args.join(' ')}\n${result.stdout}\n${result.stderr}`).toBe(0);
+    return result.stdout + result.stderr;
+  };
+  const dependencies = { '@celsian/vura-core': '*', '@celsian/vura-cli': '*', ws: '^8.23.1', '@prisma/client': prisma, prisma };
+  for (const [file, content] of Object.entries({ 'package.json': JSON.stringify({ name: 'app', private: true, type: 'module', dependencies }), ...files })) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), content);
+  }
+  run(process.execPath, [LINK_LOCAL, dir]);
+  run('npm', ['install', '--prefer-offline', '--no-audit', '--no-fund']);
+  run(join(dir, 'node_modules/.bin/prisma'), ['db', 'push']);
+  const cliBin = join(dir, 'node_modules/.bin/vura');
+  return { dir, cliBin, env, built: run(process.execPath, [cliBin, 'build']) };
+}
+
+describe.each(['5.22.0', '6.19.3'])('an app with Prisma %s', (prisma) => {
+  it('answers from the database after vura build, and in vura dev', async () => {
+    const app = scaffold(prisma, FILES);
+    for (const boot of [() => bootServer(app.env, app.dir), () => bootDevServer(app.env, app)]) {
+      const server = await boot();
+      try {
+        const api = await fetch(`${server.url}/api/visitors`);
+        expect([api.status, await api.text()], server.stdout()).toEqual([200, '{"model":"Visitor","found":true}']);
+        expect(await (await fetch(`${server.url}/visitors`)).text()).toContain('FOUND');
+      } finally {
+        await server.kill();
+      }
+    }
+  }, 240_000);
+});
