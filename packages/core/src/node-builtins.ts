@@ -5,6 +5,8 @@
  * gives the same output on every Node version it runs on.
  */
 import type { PluginBuild } from 'esbuild';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 const escape = (name: string) => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&');
 
@@ -100,12 +102,14 @@ export const NODE_REQUIRE_BANNER = [
 ].join('\n');
 
 /**
- * Prisma's client, and those of its runtimes that need Node, which a client
- * generated into the project imports. A Worker bundle took the client's
- * Workers build, whose `.wasm` import failed `vura build`, or its Node build,
- * which throws as the Worker starts. `@prisma/client/edge` is another module.
+ * What only a Node build of a package has: the runtimes of Prisma's client
+ * that read `__dirname` or compile WebAssembly from bytes, and a `.wasm` file,
+ * which esbuild has no loader for, so it failed the whole `vura build`. By
+ * what the client imports, not by the name `@prisma/client`: `/edge`, and a
+ * client generated with `--no-engine` for Accelerate, run in a Worker. A client
+ * with an `output` of its own has its runtime there too, as `./runtime/`.
  */
-const PRISMA_FOR_NODE = /^@prisma\/client(?:\/runtime\/(?:library|binary|client)(?:\.m?js)?)?$/;
+const NEEDS_NODE = /^(?:@prisma\/client|\.)\/runtime\/(?:library|binary|client)(?:\.m?js)?$|\.wasm(?:\?module)?$/;
 
 /** Where a `require()` of something workerd provides goes. */
 const PROVIDED_REQUIRE = 'vura-worker-require';
@@ -128,7 +132,7 @@ export const UNAVAILABLE = 'vura-worker-unavailable';
  * Node's `require()` gives: the default export, or the namespace when there
  * is none. pg needs this for require('dns') and require('events').
  *
- * A built-in workerd lacks, or Prisma's client, fails the bundle with a clear
+ * A built-in workerd lacks, or NEEDS_NODE, fails the bundle with a clear
  * message, for a caller that keeps what cannot bundle on the hot server. With
  * `onUnavailable`, the bundle builds instead and throws that message when the
  * Worker starts, for a caller that cannot leave one module out: build() then
@@ -156,7 +160,8 @@ export function workerNodeBuiltinsPlugin(options: { onUnavailable?: (specifier: 
         }
         return unavailable(path, args.importer, 'workerd does not provide it under nodejs_compat');
       });
-      build.onResolve({ filter: PRISMA_FOR_NODE }, args => unavailable(args.path, args.importer, 'it needs Node'));
+      build.onResolve({ filter: NEEDS_NODE }, args =>
+        args.path.startsWith('./runtime/') && !existsSync(join(dirname(args.importer), 'schema.prisma')) ? undefined : unavailable(args.path, args.importer, 'it needs Node'));
       build.onLoad({ filter: /.*/, namespace: PROVIDED_REQUIRE }, args => ({
         loader: 'js',
         contents: `import * as builtin from ${JSON.stringify(args.path)};\nmodule.exports = 'default' in builtin ? builtin.default : builtin;\n`,

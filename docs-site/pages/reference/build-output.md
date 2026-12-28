@@ -88,8 +88,10 @@ on the hot server, and one warning names it:
 
 - A page, API route or task that imports something a Worker lacks, such as
   `node:sqlite`. Only that one is left out.
-- A page, API route or task that imports `@prisma/client`, or a generated
-  client that uses its Node runtime. `@prisma/client/edge` stays in a Worker.
+- A page, API route or task whose Prisma client needs Node. On the Vura
+  Platform that means a hot server, which costs more than a Worker.
+  `@prisma/client/edge` stays in a Worker, and so does a Prisma 6 client
+  generated with `--no-engine` for Accelerate. Types never move a route.
 - A page whose code generates code where a request can run it. workerd
   allows `eval`, the `Function` constructor and WebAssembly compiled from
   bytes while a module loads, and refuses them inside a request with a 500.
@@ -271,7 +273,8 @@ function isAppError(e: unknown): e is AppError {
 
 In a Node server bundle, `__dirname` and `__filename` are the folder and file of
 the bundle, not of the package that reads them. A package that loads a file
-from beside its own code does not find it there.
+from beside its own code does not find it there. In your own code too,
+`typeof __dirname` is `'string'`: use `process.cwd()` for a file in the project.
 
 The build does put the query engines of Prisma 4 to 6 there, with the
 `schema.prisma` of the generated client, so `dist` has what the client needs.
@@ -280,8 +283,17 @@ Name every system the server runs on before you build:
 ```prisma
 generator client {
   provider      = "prisma-client-js"
-  binaryTargets = ["native", "debian-openssl-3.0.x"]
+  binaryTargets = ["native", "debian-openssl-3.0.x", "linux-arm64-openssl-3.0.x"]
 }
+```
+
+The second is Linux on x64, the third on arm64, such as Docker on a Mac with
+Apple silicon. Each adds 14 to 20 MB to `dist/server`. The engine needs OpenSSL,
+which `node:22-slim` lacks: the `dist/Dockerfile` the build writes then installs
+it, and a Dockerfile of your own needs this line as well:
+
+```dockerfile
+RUN apt-get update && apt-get install -y --no-install-recommends openssl
 ```
 
 Prisma 7 has no engine file. With two Prisma clients in one app, use Prisma 5

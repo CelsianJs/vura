@@ -965,17 +965,23 @@ exports.engine = readFileSync(join(__dirname, 'schema.prisma'), 'utf8') + readFi
       'src/generated/six/libquery_engine-linux.so.node': 'engine',
       'src/generated/six/query-engine-linux': 'binary',
       'src/generated/six/query_engine_bg.wasm': 'for Workers',
+      // The generator prisma-client of Prisma 6 writes TypeScript, and no schema.
+      'src/generated/new/client.ts': "export default { engine: 'new' };\n",
+      'src/generated/new/libquery_engine-new.so.node': 'engine',
       // Prisma 7 has no engine file. Nothing of it is needed.
       'src/generated/seven/index.js': "exports.engine = 'none';\n",
       'src/generated/seven/package.json': JSON.stringify({ type: 'commonjs' }),
       'src/generated/seven/schema.prisma': 'of seven',
       'src/api/six.ts': route('../generated/six/index.js'),
       'src/api/seven.ts': route('../generated/seven/index.js'),
+      'src/api/new.ts': route('../generated/new/client'),
     });
     const server = join(app.dist, 'server');
     const engines = () => readdirSync(server).filter(name => /prisma|query|package|six|seven/.test(name)).sort();
-    const beside = ['libquery_engine-linux.so.node', 'package.json', 'query-engine-linux', 'schema.prisma'];
+    const beside = ['libquery_engine-linux.so.node', 'libquery_engine-new.so.node', 'package.json', 'query-engine-linux', 'schema.prisma'];
     expect(engines()).toEqual(beside);
+    // node:22-slim has no OpenSSL, which an engine needs.
+    expect(readFileSync(join(app.dist, 'Dockerfile'), 'utf8')).toMatch(/^FROM node:22-slim\nRUN .*install .*openssl\nWORKDIR/m);
     // As in an image made from dist: the project's folder is not there.
     renameSync(join(app.root, 'src/generated'), join(app.root, 'away'));
     expect((await nodeFetch(app.dist, ['/api/six', '/api/seven'])).map(({ body }) => body)).toEqual(['{"engine":"schema and engine"}', '{"engine":"none"}']);
@@ -987,8 +993,10 @@ exports.engine = readFileSync(join(__dirname, 'schema.prisma'), 'utf8') + readFi
     await buildIn(app.root);
     expect([saved(), engines()]).toEqual([before, beside]);
     rmSync(join(app.root, 'src/api/six.ts'));
+    rmSync(join(app.root, 'src/api/new.ts'));
     await buildIn(app.root);
     expect(engines()).toEqual(['package.json']);
+    expect(readFileSync(join(app.dist, 'Dockerfile'), 'utf8')).not.toContain('openssl');
   }, 90_000);
 
   it('bundles the npm packages imported as punycode/, string_decoder/ and process/, for Workers and the Node server', async () => {
@@ -1068,38 +1076,52 @@ export default function Dual() { return <main>GREETING:{useLoaderData().greeting
     }, app.dist);
   }, 90_000);
 
-  it("places on dedicated compute what loads Prisma's client, and keeps @prisma/client/edge in a Worker", async () => {
+  it("places on dedicated compute a Prisma client that needs Node, and keeps in a Worker one that does not", async () => {
     const get = (from: string) => `import { name } from '${from}';\nexport async function GET() { return { name }; }\n`;
+    const client = (name: string, worker: string) => ({
+      [`node_modules/${name}/package.json`]: JSON.stringify({ name, exports: { '.': { workerd: './wasm.js', default: './index.js' }, './edge': './edge.js', './runtime/*': './runtime/*' } }),
+      [`node_modules/${name}/wasm.js`]: worker,
+      [`node_modules/${name}/index.js`]: "exports.name = 'client in ' + typeof __dirname;\n",
+    });
     const app = await buildApp({
-      'node_modules/@prisma/client/package.json': JSON.stringify({
-        name: '@prisma/client',
-        exports: { '.': { workerd: './wasm.js', default: './default.js' }, './edge': './edge.js', './runtime/*': './runtime/*.js' },
-      }),
-      // Prisma 6 and 7 take this one for workerd. esbuild has no loader for it, and the whole build failed.
-      'node_modules/@prisma/client/wasm.js': "module.exports = { name: import('./query_engine_bg.wasm') };\n",
+      // Prisma 6 and 7 take wasm.js for workerd. esbuild has no loader for the engine in it, and the whole build failed.
+      ...client('@prisma/client', "module.exports = { name: import('./query_engine_bg.wasm') };\n"),
       'node_modules/@prisma/client/query_engine_bg.wasm': '',
-      'node_modules/@prisma/client/default.js': "exports.name = 'client in ' + typeof __dirname;\n",
       'node_modules/@prisma/client/edge.js': "exports.name = 'edge';\n",
-      'node_modules/@prisma/client/runtime/library.js': "exports.name = 'library';\n",
+      'node_modules/@prisma/client/runtime/library.js': "exports.name = 'library in ' + __dirname.length;\n",
       'node_modules/@prisma/client/runtime/client.js': "exports.name = 'client';\n",
-      'src/generated/client.ts': "export { name } from '@prisma/client/runtime/library';\n",
+      // Generated with --no-engine, for Accelerate: the same package, and nothing in it needs Node.
+      ...client('accelerate-client', "exports.name = 'no engine';\n"),
+      'src/generated/client.ts': "export { name } from '@prisma/client/runtime/library.js';\n",
+      // With an output folder of its own, prisma-client-js copies its runtime there. An app's own ./runtime/ is no such thing.
+      'src/output/index.js': "exports.name = require('./runtime/library.js').name;\n",
+      'src/output/package.json': JSON.stringify({ type: 'commonjs' }),
+      'src/output/schema.prisma': '',
+      'src/output/runtime/library.js': "exports.name = 'own library in ' + typeof __dirname.length;\n",
+      'src/lib/runtime/client.ts': "export const name = 'mine';\n",
+      'src/lib/mine.ts': "export { name } from './runtime/client';\n",
+      'src/api/mine.ts': get('../lib/mine'),
+      'src/api/output.ts': get('../output/index.js'),
       'src/api/db.ts': get('@prisma/client'),
       'src/api/generated.ts': get('../generated/client'),
-      'src/api/seven.ts': get('@prisma/client/runtime/client'),
+      'src/api/seven.ts': get('@prisma/client/runtime/client.js'),
       'src/api/edge.ts': get('@prisma/client/edge'),
-      'src/pages/db.tsx': "import { name } from '@prisma/client';\nexport const page = { mode: 'server' };\nexport default function Db() { return <main>PAGE:{name}</main>; }\n",
+      'src/api/accelerate.ts': get('accelerate-client'),
+      'src/pages/db.tsx': "import { name } from '../generated/client';\nexport const page = { mode: 'server' };\nexport default function Db() { return <main>PAGE:{name}</main>; }\n",
     });
     expect(Object.fromEntries(readManifest(app.dist).api.map(route => [route.urlPattern, route.kind])))
-      .toEqual({ '/api/db': 'hot', '/api/generated': 'hot', '/api/seven': 'hot', '/api/edge': 'serverless' });
+      .toEqual({ '/api/db': 'hot', '/api/generated': 'hot', '/api/seven': 'hot', '/api/output': 'hot', '/api/edge': 'serverless', '/api/accelerate': 'serverless', '/api/mine': 'serverless' });
     const warnings = app.warnings.join('\n');
-    expect(warnings).toContain('/api/db needs @prisma/client (src/api/db.ts); /api/generated needs @prisma/client/runtime/library (src/generated/client.ts); ' +
-      '/api/seven needs @prisma/client/runtime/client (src/api/seven.ts). The Node server serves them.');
-    expect(warnings).toContain('src/pages/db.tsx stays on the hot server: @prisma/client is not available in a Worker function: it needs Node');
-    await withFunction('api_edge', async (mf) => {
-      expect(await (await mf.dispatchFetch('https://app.example/api/edge')).json()).toEqual({ name: 'edge' });
-    }, app.dist);
-    const answers = await nodeFetch(app.dist, ['/api/db', '/api/generated', '/api/seven', '/db']);
-    expect(answers.slice(0, 3).map(({ body }) => body)).toEqual(['client in string', 'library', 'client'].map(name => JSON.stringify({ name })));
+    expect(warnings).toContain('/api/db needs ./query_engine_bg.wasm (node_modules/@prisma/client/wasm.js); /api/generated needs @prisma/client/runtime/library.js (src/generated/client.ts); ' +
+      '/api/output needs ./runtime/library.js (src/output/index.js); /api/seven needs @prisma/client/runtime/client.js (src/api/seven.ts). The Node server serves them.');
+    expect(warnings).toContain('src/pages/db.tsx stays on the hot server: @prisma/client/runtime/library.js is not available in a Worker function: it needs Node');
+    for (const [name, body] of [['edge', 'edge'], ['accelerate', 'no engine'], ['mine', 'mine']]) {
+      await withFunction(`api_${name}`, async (mf) => {
+        expect(await (await mf.dispatchFetch(`https://app.example/api/${name}`)).json()).toEqual({ name: body });
+      }, app.dist);
+    }
+    const answers = await nodeFetch(app.dist, ['/api/db', '/api/seven', '/api/output', '/db']);
+    expect(answers.slice(0, 3).map(({ body }) => body)).toEqual(['client in string', 'client', 'own library in number'].map(name => JSON.stringify({ name })));
     expect(answers[3]!.body).toContain('PAGE:');
   }, 90_000);
 

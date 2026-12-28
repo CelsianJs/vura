@@ -10,7 +10,7 @@
 
 import type { PluginBuild } from 'esbuild';
 import { copyFile, writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join, dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMissingDir, type RouteManifest, type ApiRoute, type PageRoute } from './manifest.js';
@@ -912,24 +912,32 @@ export async function build(
 // there it failed the Worker with "Module not found: file:///bundle/ws".
 const NODE_EXTERNALS = ['ws', 'node:*'];
 
-/** The folders of the Prisma clients in a bundle, relative to the project. */
+/** A query engine of Prisma 4 to 6: a native file beside the client it is for. */
+const PRISMA_ENGINE = /^(?:lib)?query[-_]engine-/;
+
+/**
+ * The folders of the Prisma clients in a bundle that have an engine, relative
+ * to the project: `index.js` is the generator prisma-client-js, `client.ts` is
+ * prisma-client.
+ */
 function prismaClients(inputs: string[], projectRoot: string): string[] {
-  const dirs = new Set(inputs.filter(input => input.endsWith('/index.js')).map(input => dirname(input)));
-  return [...dirs].filter(dir => existsSync(join(projectRoot, dir, 'schema.prisma')));
+  const dirs = new Set(inputs.filter(input => /\/(?:index\.js|client\.[cm]?ts)$/.test(input)).map(input => dirname(input)));
+  return [...dirs].filter(dir => {
+    const full = join(projectRoot, dir);
+    return existsSync(full) && readdirSync(full).some(name => PRISMA_ENGINE.test(name));
+  });
 }
 
 /**
- * The query engines, native files, that Prisma 4 to 6 generate beside a
- * client, with the schema the client knows its folder by. Bundled, it looks
- * beside the bundle, then in the folder it was generated into, seen from where
- * the server starts. dist alone has no such folder, nor has an upload that
- * lays node_modules out in another way than pnpm.
+ * The engines of those clients, with the schema prisma-client-js knows its
+ * folder by. Bundled, a client looks beside the bundle, then in the folder it
+ * was generated into, seen from where the server starts. dist alone has no
+ * such folder, nor has an upload that lays node_modules out in another way
+ * than pnpm.
  */
 async function prismaEngines(clients: string[]): Promise<string[]> {
-  return (await Promise.all(clients.map(async dir => {
-    const engines = (await readdir(dir)).filter(name => /^(?:lib)?query[-_]engine-/.test(name));
-    return engines.length > 0 ? ['schema.prisma', ...engines].map(name => join(dir, name)) : [];
-  }))).flat();
+  return (await Promise.all(clients.map(async dir => (await readdir(dir))
+    .filter(name => name === 'schema.prisma' || PRISMA_ENGINE.test(name)).map(name => join(dir, name))))).flat();
 }
 
 /** A built-in workerd lacks, and the file importing it, relative to the project root. */

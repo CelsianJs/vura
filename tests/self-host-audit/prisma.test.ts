@@ -71,7 +71,7 @@ describe.each(['5.22.0', '6.19.3'])('an app with Prisma %s', (prisma) => {
   it('answers from the database after vura build, and in vura dev', async () => {
     const app = scaffold(prisma, FILES);
     // Neither names a compute class: a Worker cannot run Prisma's client, so both go to the hot server.
-    expect(app.built).toContain('/api/visitors needs @prisma/client');
+    expect(app.built).toMatch(/\/api\/visitors needs (?:@prisma\/client\/runtime\/library\.js|\.\/query_engine_bg\.wasm) /);
     expect(app.built).toContain('src/pages/visitors.tsx stays on the hot server');
     // An image made from dist has no generated client, so the server has to find its engine in dist.
     const client = join(app.dir, 'node_modules/.prisma');

@@ -456,6 +456,10 @@ describe('A1.4 success metric', () => {
     // Prisma's query engine beside the server bundle (2026-12-28): +27, find
     //   the generated client among the bundle's inputs, copy its engine.
     //   Measured: 14646. Ceiling 14670 (24 lines headroom).
+    // Prisma by what a client imports, not by its name (2026-12-28): +13, so a
+    //   client for Accelerate stays in a Worker, one with an output folder of its
+    //   own leaves it, and prisma-client gets its engine. Measured: 14659.
+    //   Ceiling unchanged (11 lines headroom).
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14670);
 
   });
