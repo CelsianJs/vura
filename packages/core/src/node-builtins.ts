@@ -5,7 +5,7 @@
  * gives the same output on every Node version it runs on.
  */
 import type { PluginBuild } from 'esbuild';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 
 const escape = (name: string) => name.replace(/[.*+?^$()|[\]\\/{}]/g, '\\$&');
@@ -45,6 +45,21 @@ export const NODE_BUILTINS: readonly string[] = [
 const MISSING_FROM_ESBUILD = ['inspector/promises', 'readline/promises'];
 
 /**
+ * The schema's folder at runtime, by its path from the client's folder, as
+ * Prisma has it, and the client's from the project. The project is where the
+ * bundle's `dist` lies, `dist` itself when it was moved alone, and in dev the
+ * working directory. A folder outside the project counts only while the client
+ * is where it was: a project that was moved could meet another app's there.
+ */
+const SCHEMA_FOLDER = `function __vuraSchemaFolder(client, path) {
+  const { existsSync } = require("fs"), { relative, resolve } = require("path");
+  const project = resolve(__vuraDirname.replace(/^(.*?)(?:[\\\\/]dist)?[\\\\/]server$|^.*$/, "$1"));
+  const folder = resolve(project, client, path);
+  return /^\\.\\.|:/.test(relative(project, folder)) && !existsSync(resolve(project, client)) ? __vuraDirname : folder;
+}
+`;
+
+/**
  * Keeps external, in a Node bundle (platform 'node'), the built-ins esbuild's
  * own list lacks. esbuild keeps every other bare built-in external there by
  * itself. Exact names only: `external: ['punycode']` also matched the npm
@@ -65,9 +80,10 @@ const MISSING_FROM_ESBUILD = ['inspector/promises', 'readline/promises'];
  * Both paths are then renamed: a runtime written another way finds neither.
  *
  * And it counts a relative path in the database's URL, a SQLite file or a
- * certificate, from the schema's folder, by a path of the same kind. That
- * folder is now looked for in the working directory too, and never above it.
- * library.mjs, for the generator prisma-client of Prisma 6, needs only this.
+ * certificate, from the schema's folder, by a path of the same kind. That path
+ * now starts at the client's own folder, as it does unbundled. library.mjs, for
+ * the generator prisma-client of Prisma 6, needs only this, and the generated
+ * class.ts or client.ts has to say where it lies.
  */
 export function nodeBuiltinsPlugin() {
   const filter = new RegExp(`^(?:${MISSING_FROM_ESBUILD.map(escape).join('|')})$`);
@@ -75,10 +91,19 @@ export function nodeBuiltinsPlugin() {
     name: 'vura-node-builtins',
     setup(build: PluginBuild) {
       build.onResolve({ filter }, args => ({ path: args.path, external: true }));
+      const fromProject = (dir: string) => JSON.stringify(relative(realpathSync(build.initialOptions.absWorkingDir ?? '.'), realpathSync(dir)).split(sep).join('/'));
       build.onLoad({ filter: /[\\/]runtime[\\/](?:library|binary|client)\.m?js$/ }, args => {
         if (!existsSync(join(dirname(args.path), 'library.d.ts'))) return undefined;
-        const runtime = readFileSync(args.path, 'utf8').replace(/([\w$]+)\.dirname,\1\.relativePath\)/, '$1.relativePath.replace(/^(\\.\\.([\\\\/]|$$))+/,""))');
+        // The runtime lies in the folder of its client, or as deep as that one: `@prisma/client` beside `.prisma/client`.
+        const client = fromProject(dirname(dirname(args.path)));
+        const runtime = `${SCHEMA_FOLDER}${readFileSync(args.path, 'utf8').replace(/[\w$.]+\.resolve\(([\w$]+)\.dirname,\1\.relativePath\)/, `__vuraSchemaFolder($1.vuraClient??${client.replace(/\$/g, '$$$$')},$1.relativePath)`)}`;
         return { contents: args.path.endsWith('.mjs') ? runtime : `globalThis.__dirname ??= __vuraDirname; globalThis.__filename ??= __vuraFilename; try { process.loadEnvFile(); } catch {} ${runtime.replace(/\(\{rootEnvPath:([\w$]+)/, '({env:$1=".env"').replace(/(root|schema)EnvPath/g, 'no$1')}` };
+      });
+      build.onLoad({ filter: /[\\/](?:client|class)\.[cm]?ts$/ }, args => {
+        const source = readFileSync(args.path, 'utf8');
+        if (!source.includes('"relativePath": "')) return undefined;
+        const client = fromProject(dirname(args.path).replace(/[\\/]internal$/, ''));
+        return { loader: 'ts' as const, contents: source.replace('"relativePath": "', () => `"vuraClient": ${client},\n  "relativePath": "`) };
       });
     },
   };
