@@ -36,12 +36,11 @@ model Visitor {
 `,
   'src/lib/db.ts': USE,
   'src/api/visitors.ts': `import { visitors } from '../lib/db';
-export const route = { compute: { class: 'dedicated' } };
 export async function GET(_req, reply) { return reply.json(await visitors()); }
 `,
   'src/pages/visitors.tsx': `import { useLoaderData } from '@celsian/vura-core';
 import { visitors } from '../lib/db';
-export const page = { mode: 'server', compute: { class: 'dedicated' } };
+export const page = { mode: 'server' };
 export async function loader() { return visitors(); }
 export default function Visitors() { return <main>{useLoaderData().found ? 'FOUND' : 'LOST'}</main>; }
 `,
@@ -71,6 +70,9 @@ function scaffold(prisma: string, files: Record<string, string>): { dir: string;
 describe.each(['5.22.0', '6.19.3'])('an app with Prisma %s', (prisma) => {
   it('answers from the database after vura build, and in vura dev', async () => {
     const app = scaffold(prisma, FILES);
+    // Neither names a compute class: a Worker cannot run Prisma's client, so both go to the hot server.
+    expect(app.built).toContain('/api/visitors needs @prisma/client');
+    expect(app.built).toContain('src/pages/visitors.tsx stays on the hot server');
     for (const boot of [() => bootServer(app.env, app.dir), () => bootDevServer(app.env, app)]) {
       const server = await boot();
       try {

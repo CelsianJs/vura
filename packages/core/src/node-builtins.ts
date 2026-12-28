@@ -99,6 +99,14 @@ export const NODE_REQUIRE_BANNER = [
   'globalThis.__filename ??= import.meta.filename;',
 ].join('\n');
 
+/**
+ * Prisma's client, and those of its runtimes that need Node, which a client
+ * generated into the project imports. A Worker bundle took the client's
+ * Workers build, whose `.wasm` import failed `vura build`, or its Node build,
+ * which throws as the Worker starts. `@prisma/client/edge` is another module.
+ */
+const PRISMA_FOR_NODE = /^@prisma\/client(?:\/runtime\/(?:library|binary|client)(?:\.m?js)?)?$/;
+
 /** Where a `require()` of something workerd provides goes. */
 const PROVIDED_REQUIRE = 'vura-worker-require';
 /**
@@ -120,8 +128,8 @@ export const UNAVAILABLE = 'vura-worker-unavailable';
  * Node's `require()` gives: the default export, or the namespace when there
  * is none. pg needs this for require('dns') and require('events').
  *
- * A built-in workerd lacks fails the bundle with a clear message, for a
- * caller that keeps what cannot bundle on the hot server. With
+ * A built-in workerd lacks, or Prisma's client, fails the bundle with a clear
+ * message, for a caller that keeps what cannot bundle on the hot server. With
  * `onUnavailable`, the bundle builds instead and throws that message when the
  * Worker starts, for a caller that cannot leave one module out: build() then
  * finds the module in the metafile and places that route on dedicated
@@ -133,6 +141,12 @@ export function workerNodeBuiltinsPlugin(options: { onUnavailable?: (specifier: 
   return {
     name: 'vura-worker-node-builtins',
     setup(build: PluginBuild) {
+      const unavailable = (path: string, importer: string, why: string) => {
+        const text = `${path} is not available in a Worker function: ${why}`;
+        if (!options.onUnavailable) return { errors: [{ text }] };
+        options.onUnavailable(path, importer);
+        return { path, namespace: UNAVAILABLE, pluginData: text };
+      };
       build.onResolve({ filter }, args => {
         const runtime = args.path.startsWith('cloudflare:');
         const name = args.path.replace(/^node:/, '');
@@ -140,11 +154,9 @@ export function workerNodeBuiltinsPlugin(options: { onUnavailable?: (specifier: 
         if (runtime || provided.has(name)) {
           return args.kind === 'require-call' ? { path, namespace: PROVIDED_REQUIRE } : { path, external: true };
         }
-        const text = `${path} is not available in a Worker function: workerd does not provide it under nodejs_compat`;
-        if (!options.onUnavailable) return { errors: [{ text }] };
-        options.onUnavailable(path, args.importer);
-        return { path, namespace: UNAVAILABLE, pluginData: text };
+        return unavailable(path, args.importer, 'workerd does not provide it under nodejs_compat');
       });
+      build.onResolve({ filter: PRISMA_FOR_NODE }, args => unavailable(args.path, args.importer, 'it needs Node'));
       build.onLoad({ filter: /.*/, namespace: PROVIDED_REQUIRE }, args => ({
         loader: 'js',
         contents: `import * as builtin from ${JSON.stringify(args.path)};\nmodule.exports = 'default' in builtin ? builtin.default : builtin;\n`,

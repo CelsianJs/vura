@@ -86,8 +86,10 @@ That page stays only in the server entry. So does any `compute` other than
 The build never fails over a Worker function. What a Worker cannot run stays
 on the hot server, and one warning names it:
 
-- A page that imports something a Worker lacks, such as `node:sqlite`.
-  Only that page is left out.
+- A page, API route or task that imports something a Worker lacks, such as
+  `node:sqlite`. Only that one is left out.
+- A page, API route or task that imports `@prisma/client`, or a generated
+  client that uses its Node runtime. `@prisma/client/edge` stays in a Worker.
 - A page whose code generates code where a request can run it. workerd
   allows `eval`, the `Function` constructor and WebAssembly compiled from
   bytes while a module loads, and refuses them inside a request with a 500.

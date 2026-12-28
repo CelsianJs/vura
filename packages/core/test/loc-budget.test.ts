@@ -450,6 +450,9 @@ describe('A1.4 success metric', () => {
     // __dirname and __filename in Node bundles (2026-12-28): +10, the two
     //   lines NODE_REQUIRE_BANNER gained for Prisma's client and why they are
     //   on globalThis. Measured: 14607. Ceiling 14631 (24 lines headroom).
+    // Prisma's client off Workers (2026-12-28): +12, a pattern and one helper
+    //   for both reasons a module cannot go into a Worker. Measured: 14619.
+    //   Ceiling unchanged (12 lines headroom).
     expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14631);
 
   });

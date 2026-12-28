@@ -989,7 +989,7 @@ function placeOffWorkers(
     .sort(([a], [b]) => a.urlPattern.localeCompare(b.urlPattern));
   if (own.length > 0) {
     const one = own.length === 1;
-    notes.push(`${one ? 'This needs' : 'These need'} a Node built-in workerd does not provide under nodejs_compat, so ${place
+    notes.push(`${one ? 'This needs' : 'These need'} something workerd does not provide under nodejs_compat, so ${place
       ? `${one ? 'it runs' : 'they run'} on dedicated compute instead of as ${one ? 'a Worker function' : 'Worker functions'}`
       : `${one ? 'its Worker function' : 'their Worker functions'} in dist/functions ${one ? 'throws when it starts' : 'throw when they start'}`}: ` +
       own.map(([route, uses]) => `${route.kind === 'task' ? 'task ' : ''}${route.urlPattern} needs ${describeUses(uses)}`).join('; ') + '.');

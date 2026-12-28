@@ -1027,6 +1027,41 @@ export default function Dual() { return <main>GREETING:{useLoaderData().greeting
     }, app.dist);
   }, 90_000);
 
+  it("places on dedicated compute what loads Prisma's client, and keeps @prisma/client/edge in a Worker", async () => {
+    const get = (from: string) => `import { name } from '${from}';\nexport async function GET() { return { name }; }\n`;
+    const app = await buildApp({
+      'node_modules/@prisma/client/package.json': JSON.stringify({
+        name: '@prisma/client',
+        exports: { '.': { workerd: './wasm.js', default: './default.js' }, './edge': './edge.js', './runtime/*': './runtime/*.js' },
+      }),
+      // Prisma 6 and 7 take this one for workerd. esbuild has no loader for it, and the whole build failed.
+      'node_modules/@prisma/client/wasm.js': "module.exports = { name: import('./query_engine_bg.wasm') };\n",
+      'node_modules/@prisma/client/query_engine_bg.wasm': '',
+      'node_modules/@prisma/client/default.js': "exports.name = 'client in ' + typeof __dirname;\n",
+      'node_modules/@prisma/client/edge.js': "exports.name = 'edge';\n",
+      'node_modules/@prisma/client/runtime/library.js': "exports.name = 'library';\n",
+      'node_modules/@prisma/client/runtime/client.js': "exports.name = 'client';\n",
+      'src/generated/client.ts': "export { name } from '@prisma/client/runtime/library';\n",
+      'src/api/db.ts': get('@prisma/client'),
+      'src/api/generated.ts': get('../generated/client'),
+      'src/api/seven.ts': get('@prisma/client/runtime/client'),
+      'src/api/edge.ts': get('@prisma/client/edge'),
+      'src/pages/db.tsx': "import { name } from '@prisma/client';\nexport const page = { mode: 'server' };\nexport default function Db() { return <main>PAGE:{name}</main>; }\n",
+    });
+    expect(Object.fromEntries(readManifest(app.dist).api.map(route => [route.urlPattern, route.kind])))
+      .toEqual({ '/api/db': 'hot', '/api/generated': 'hot', '/api/seven': 'hot', '/api/edge': 'serverless' });
+    const warnings = app.warnings.join('\n');
+    expect(warnings).toContain('/api/db needs @prisma/client (src/api/db.ts); /api/generated needs @prisma/client/runtime/library (src/generated/client.ts); ' +
+      '/api/seven needs @prisma/client/runtime/client (src/api/seven.ts). The Node server serves them.');
+    expect(warnings).toContain('src/pages/db.tsx stays on the hot server: @prisma/client is not available in a Worker function: it needs Node');
+    await withFunction('api_edge', async (mf) => {
+      expect(await (await mf.dispatchFetch('https://app.example/api/edge')).json()).toEqual({ name: 'edge' });
+    }, app.dist);
+    const answers = await nodeFetch(app.dist, ['/api/db', '/api/generated', '/api/seven', '/db']);
+    expect(answers.slice(0, 3).map(({ body }) => body)).toEqual(['client in string', 'library', 'client'].map(name => JSON.stringify({ name })));
+    expect(answers[3]!.body).toContain('PAGE:');
+  }, 90_000);
+
   it('places on dedicated compute an API route or task needing a built-in workerd lacks, and warns again from the cache', async () => {
     const app = await buildApp({
       'node_modules/agent-like/package.json': JSON.stringify({ name: 'agent-like', main: 'index.js' }),
@@ -1039,7 +1074,7 @@ export default function Dual() { return <main>GREETING:{useLoaderData().greeting
     // The summary counts the built manifest, as the route table does.
     expect(app.logs).toContain('  Found 3 API routes');
     expect(app.logs).toContain('  API routes: 1 serverless, 1 hot, 1 task');
-    const warning = '[vura] These need a Node built-in workerd does not provide under nodejs_compat, so they run on dedicated compute instead of as Worker functions: ' +
+    const warning = '[vura] These need something workerd does not provide under nodejs_compat, so they run on dedicated compute instead of as Worker functions: ' +
       'task /api/agent needs node:_http_agent (node_modules/agent-like/index.js); /api/http needs node:_http_agent (src/api/http.ts). The Node server serves them.';
     expect(app.warnings).toEqual([warning]);
 
@@ -1112,7 +1147,7 @@ export default { adapter: lambdaAdapter() };
       'src/api/fine.ts': 'export async function GET() { return { fine: true }; }\n',
     });
     expect(own.warnings).toEqual([
-      '[vura] This needs a Node built-in workerd does not provide under nodejs_compat, so its Worker function in dist/functions throws when it starts: ' +
+      '[vura] This needs something workerd does not provide under nodejs_compat, so its Worker function in dist/functions throws when it starts: ' +
       '/api/http needs node:_http_agent (src/api/http.ts). The lambda adapter gets it as before, and the Node server serves it.',
     ]);
     expect(lambdaFunctions(own.dist)).toEqual(['api_fine_get', 'api_http_get']);
