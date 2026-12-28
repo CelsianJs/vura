@@ -435,4 +435,20 @@ describe('function table', () => {
     expect(middlewareMayRun({ ...manifest, functions: [] }, '/__vura/action')).toBe(false);
     expect(middlewareMayRun({ ...manifest, middleware: undefined }, '/admin')).toBe(false);
   });
+
+  it('knows a page by each of its addresses', () => {
+    const manifest = { ...realistic(), functions: [{
+      kind: 'middleware' as const, id: 'src/middleware', routes: ['*'], url: 'functions/middleware/index.js', matcher: ['/admin', '/team/7', '/über/:path*', '/%C3%A9t%C3%A9', '/größe/:id', '/100%'],
+    }] };
+    const runs = (path: string) => middlewareMayRun(manifest, path);
+    const same = ['/%61dmin', '/admin/index.html', '/admin/index.html.gz', '//admin//', '/.%2Fadmin', '/x%2F..%2fadmin', '/x%5c..%5Cadmin', '/team%2F7', '/team/%37',
+      '/über', '/%C3%BCber/a%2Fb', '/%c3%bcber', '/u%CC%88ber/a', '/été', '/%c3%a9t%c3%a9', '/gr%C3%B6%C3%9Fe/a%2fb', '/gr%C3%B6%C3%9Fe/a%5cb', '/100%25', '/%FF', '/admin%', '/__tasks/%2e%2e%2fadmin'];
+    expect(same.filter((path) => !runs(path))).toEqual([]);
+    const other = ['/%2561dmin', '/admin%20', '/admin.html', '/index.html', '/team/%38', '/team%2F7%2F8', '/uber', '/ete', '/__vura/%61ction', '/__tasks', '/__tasks/admin'];
+    expect(other.filter(runs)).toEqual([]);
+    // Only the framework's own endpoints are left out, not what begins like one.
+    const every = { ...manifest, functions: [] };
+    expect(['/__tasks', '/__tasks/run', '/__vura/x'].some((path) => middlewareMayRun(every, path))).toBe(false);
+    expect(['/__tasks-list', '/__tasks%2f..%2fadmin', '/__vura/%2e%2e/%2e%2e%2fadmin', '/%5F_vura/x'].every((path) => middlewareMayRun(every, path))).toBe(true);
+  });
 });

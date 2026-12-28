@@ -431,35 +431,106 @@ export function resolveMiddlewarePlacement(manifest: RouteManifest): MiddlewareP
   return manifest.functions.some(fn => fn.kind === 'middleware') ? 'function' : 'dedicated';
 }
 
-/** Paths middleware never sees on any target: the framework's own endpoints. */
-const MIDDLEWARE_SKIPPED = ['/__vura/', '/__tasks'];
+/**
+ * Paths middleware never sees on any target: the framework's own endpoints,
+ * the ISR revalidation webhook and the task admin API. An auth guard that
+ * answers 401 to the app's own cache purges would be hard to find.
+ */
+export const MIDDLEWARE_SKIPPED = ['/__vura/', '/__tasks/'];
 
 /**
  * Whether the middleware may run for `pathname`, so an edge serving a static
  * file can skip the middleware function for the rest. The rules are the
- * runtime's `config.matcher`: `/admin` exact, `/team/:id` one segment,
- * `/docs/:path*` and `/assets/*` the rest of the path, a final slash allowed.
- * Without a middleware entry or a matcher, any path but the framework's own may.
+ * runtime's `config.matcher`, see `matchMiddleware`. Without a middleware
+ * entry or a matcher, any path but the framework's own may.
  */
 export function middlewareMayRun(manifest: RouteManifest, pathname: string): boolean {
-  if (!manifest.middleware || MIDDLEWARE_SKIPPED.some(prefix => pathname.startsWith(prefix))) return false;
-  const patterns = manifest.functions?.find(fn => fn.kind === 'middleware')?.matcher;
-  return patterns === undefined || patterns.length === 0 || patterns.some(pattern => matcherRegex(pattern).test(pathname));
+  if (!manifest.middleware) return false;
+  const patterns = manifest.functions?.find(fn => fn.kind === 'middleware')?.matcher ?? [];
+  return matchMiddleware(patterns.map(compileMatcher), pathname) !== null;
 }
 
-function matcherRegex(pattern: string): RegExp {
+/** The escapes of a request path decoded, once, as a file or a parameter is looked up. Null when they are not valid text. */
+export function decodePath(pathname: string): string | null {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+}
+
+/** A path as text in one spelling (NFC). An escaped "/" or "\\" stays an escape: it is part of a name. */
+function pathText(path: string): string | null {
+  return decodePath(path.replace(/%(2f|5c)/gi, (_, code: string) => `%25${code.toUpperCase()}`))?.normalize('NFC') ?? null;
+}
+
+/** The file or page a text leads to: no "." or "..", no empty segment, no final "/", and the folder for its index.html. */
+function pathTarget(text: string): string {
+  const segments: string[] = [];
+  for (const segment of text.replace(/%2F|%5C/g, '/').split(/[/\\]/)) {
+    if (segment === '..') segments.pop();
+    else if (segment !== '' && segment !== '.') segments.push(segment);
+  }
+  return `/${segments.join('/')}`.replace(/\/index\.html(?:\.br|\.gz)?$/, '') || '/';
+}
+
+export interface CompiledMatcher {
+  regex: RegExp;
+  names: string[];
+  /** `regex` for the pattern's text: '/über' and '/%C3%BCber' name one page. */
+  text: RegExp;
+}
+
+/** Compile one `config.matcher` pattern: `/admin` exact, `/team/:id` one segment, `/docs/:path*` and `/assets/*` the rest of the path, a final slash allowed. */
+export function compileMatcher(pattern: string): CompiledMatcher {
+  // On these two a disk does not tell "/ADMIN" from "/admin".
+  const platform = (globalThis as { process?: { platform?: string } }).process?.platform;
+  const flags = platform === 'darwin' || platform === 'win32' ? 'i' : '';
+  const { source, names } = matcherSource(pattern);
+  return { regex: new RegExp(source), names, text: new RegExp(matcherSource(pathText(pattern) ?? pattern.normalize('NFC')).source, flags) };
+}
+
+function matcherSource(pattern: string): { source: string; names: string[] } {
+  const names: string[] = [];
   let source = '^';
   for (const segment of pattern.split('/')) {
     if (segment === '') continue;
     source += '/';
+    const named = /^:([A-Za-z0-9_]+)(\*?)$/.exec(segment);
+    if (named) names.push(named[1]!);
     if (segment === '*') source += '.*';
-    else if (/^:[A-Za-z0-9_]+\*$/.test(segment)) source += '(.*)';
-    else if (/^:[A-Za-z0-9_]+$/.test(segment)) source += '([^/]+)';
+    else if (named) source += named[2] ? '(.*)' : '([^/]+)';
     else source += segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
+  // '/dashboard/:path*' matches '/dashboard' as well as '/dashboard/a/b'.
   if (source.endsWith('(.*)')) source = `${source.slice(0, -'/(.*)'.length)}(?:/(.*))?`;
   else if (source.endsWith('.*')) source = `${source.slice(0, -'/.*'.length)}(?:/.*)?`;
-  return new RegExp(`${source}/?$`);
+  return { source: `${source}/?$`, names };
+}
+
+/**
+ * The parameters the matcher captures when the middleware must run for
+ * `pathname`, or null. No matcher means every path.
+ *
+ * A file and a parameter are looked up by the decoded path, so a pattern is
+ * compared with the path as it was sent and with what it leads to. A path
+ * nobody can decode may be any page: the middleware runs.
+ */
+export function matchMiddleware(matchers: readonly CompiledMatcher[], pathname: string): Record<string, string> | null {
+  const text = pathText(pathname);
+  const target = text === null ? pathname : pathTarget(text);
+  const skipped = (path: string) => path === '/__tasks' || MIDDLEWARE_SKIPPED.some(prefix => path.startsWith(prefix));
+  if (skipped(pathname) && skipped(`${target}/`)) return null;
+  if (matchers.length === 0) return {};
+  const tries: Array<['regex' | 'text', string]> = [['regex', pathname]];
+  if (text !== null) tries.push(['text', text], ['text', target]);
+  for (const [kind, path] of tries) {
+    for (const matcher of matchers) {
+      const hit = matcher[kind].exec(path);
+      if (hit) return Object.fromEntries(matcher.names.flatMap((name, i) => hit[i + 1] === undefined ? [] : [[name, hit[i + 1]!]]));
+    }
+  }
+  return text === null ? {} : null;
 }
 
 export function parseManifest(input: unknown, options: ParseManifestOptions = {}): ParsedManifest {
