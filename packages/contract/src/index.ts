@@ -73,6 +73,8 @@ export interface RouteManifest {
    * Absent from older builds and from builds with Worker functions turned off.
    */
   functions?: FunctionArtifact[];
+  /** The version of `@celsian/vura-core` that made the build. Written by `vura build` since 0.13.2. */
+  vuraVersion?: string;
   timestamp: string;
 }
 

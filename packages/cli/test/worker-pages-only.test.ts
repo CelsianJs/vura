@@ -55,6 +55,7 @@ describe('Worker pages build target', () => {
     rmSync('src/pages/about.tsx');
     for (const target of ['normal', 'only']) {
       if (target === 'only') await buildCommand(['--worker-pages-only']);
+      expect(JSON.parse(readFileSync('dist/manifest.json', 'utf8')).vuraVersion).toMatch(/^\d+\.\d+\.\d+/);
       // Run the emitted module in its own isolate, without the test runner's copy of What.
       const output = execFileSync(process.execPath, ['--input-type=module', '-e', `
         import worker from './dist/functions/vura_pages/index.js';

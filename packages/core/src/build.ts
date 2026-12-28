@@ -10,7 +10,7 @@
 
 import type { PluginBuild } from 'esbuild';
 import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join, dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMissingDir, type RouteManifest, type ApiRoute, type PageRoute } from './manifest.js';
@@ -31,6 +31,12 @@ import type { FunctionArtifact } from '@celsian/vura-contract';
 
 
 const CORE_PACKAGE_DIR = dirname(fileURLToPath(import.meta.url));
+
+/** The text of dist/manifest.json. It names the version of this package, so a host can tell which builds have a fix. */
+function manifestText({ vuraVersion: _older, ...manifest }: RouteManifest): string {
+  const { version } = JSON.parse(readFileSync(join(CORE_PACKAGE_DIR, '..', 'package.json'), 'utf8')) as { version: string };
+  return JSON.stringify({ ...manifest, vuraVersion: version }, null, 2);
+}
 
 function coreModuleFile(moduleName: string): string {
   const tsPath = join(CORE_PACKAGE_DIR, `${moduleName}.ts`);
@@ -615,7 +621,7 @@ export async function buildWorkerPages(
   if (!bundle.isFile() || !bundle.size) throw fail();
   await rm(join(functionsDir, FUNCTION_SOURCES_DIR), { recursive: true, force: true });
   const output = readNodeManifest({ ...manifest, functions: result.functions });
-  await writeFile(join(outDir, 'manifest.json'), JSON.stringify(output, null, 2));
+  await writeFile(join(outDir, 'manifest.json'), manifestText(output));
   return { serverEntry: null, functions: [], taskEntries: [], platformFunctions: result.functions, manifest: output };
 }
 
@@ -860,10 +866,7 @@ export async function build(
   }
 
   // 4. Write manifest
-  await writeFile(
-    join(outDir, 'manifest.json'),
-    JSON.stringify(manifest, null, 2),
-  );
+  await writeFile(join(outDir, 'manifest.json'), manifestText(manifest));
 
   // 4b. Reconcile dist/server and dist/functions with what this build emitted.
   // Runs before the adapter so the adapter sees the same tree a fresh build

@@ -274,6 +274,16 @@ console.log(JSON.stringify({ status: response.status, body: await response.json(
     expect(written.pages).toHaveLength(1);
   });
 
+  it('names the version of core that made the build, and writes the same manifest twice', async () => {
+    const manifestPath = join(projectRoot, 'dist', 'manifest.json');
+    const first = readFileSync(manifestPath, 'utf-8');
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
+    expect(JSON.parse(first).vuraVersion).toBe(version);
+    // A manifest read back from an older build does not keep that build's version.
+    await build({ ...JSON.parse(first), vuraVersion: '0.0.1' }, {}, projectRoot);
+    expect(readFileSync(manifestPath, 'utf-8')).toBe(first);
+  });
+
   // ── 2. Bundled entry is valid ESM ──
 
   it('bundled server entry is parseable JavaScript (ESM)', () => {
