@@ -2,7 +2,7 @@
 
 ## 0.13.2 - 2026-12-28
 
-A security release for apps with a `src/middleware.ts`. Upgrade all nine published Vura JavaScript packages together, then build and deploy again. Dependencies are unchanged from 0.13.1.
+A security release for apps with a `src/middleware.ts`. Upgrade all nine published Vura JavaScript packages together, then build and deploy again. `npm update` changes nothing in an app made by `create-vura`: [the upgrade notes](./docs/releases/v0.13.2.md#how-to-update) have the command. Dependencies are unchanged from 0.13.1.
 
 - **Middleware runs for every address of a path that its matcher names.** The matcher was compared with the address as it was sent, while files, pages and routes are found by the decoded address. In 0.7.0 to 0.13.1 a request could therefore reach something under a matcher without its middleware. An address that cannot be decoded, or that climbs above the root, now runs the middleware too. `ctx.params` is empty then.
 - `ctx.pathname` has no needless escapes any more, and the others are in capitals: `/%7Eme` is `/~me`, `/%c3%bcber` is `/%C3%BCber`. What `encodeURIComponent` writes stays as it is. The values in `ctx.params` follow the same rule.
