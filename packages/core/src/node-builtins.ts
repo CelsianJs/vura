@@ -63,6 +63,11 @@ const MISSING_FROM_ESBUILD = ['inspector/promises', 'readline/promises'];
  * From the bundle's folder that path ends above the project, at no file or at
  * another app's. So its reader gets the one of the working directory instead.
  * Both paths are then renamed: a runtime written another way finds neither.
+ *
+ * And it counts a relative path in the database's URL, a SQLite file or a
+ * certificate, from the schema's folder, by a path of the same kind. That
+ * folder is now looked for in the working directory too, and never above it.
+ * library.mjs, for the generator prisma-client of Prisma 6, needs only this.
  */
 export function nodeBuiltinsPlugin() {
   const filter = new RegExp(`^(?:${MISSING_FROM_ESBUILD.map(escape).join('|')})$`);
@@ -70,9 +75,11 @@ export function nodeBuiltinsPlugin() {
     name: 'vura-node-builtins',
     setup(build: PluginBuild) {
       build.onResolve({ filter }, args => ({ path: args.path, external: true }));
-      build.onLoad({ filter: /[\\/]runtime[\\/](?:library|binary|client)\.js$/ }, args => existsSync(join(dirname(args.path), 'library.d.ts'))
-        ? { contents: `globalThis.__dirname ??= __vuraDirname; globalThis.__filename ??= __vuraFilename; try { process.loadEnvFile(); } catch {} ${readFileSync(args.path, 'utf8').replace(/\(\{rootEnvPath:([\w$]+)/, '({env:$1=".env"').replace(/(root|schema)EnvPath/g, 'no$1')}` }
-        : undefined);
+      build.onLoad({ filter: /[\\/]runtime[\\/](?:library|binary|client)\.m?js$/ }, args => {
+        if (!existsSync(join(dirname(args.path), 'library.d.ts'))) return undefined;
+        const runtime = readFileSync(args.path, 'utf8').replace(/([\w$]+)\.dirname,\1\.relativePath\)/, '$1.relativePath.replace(/^(\\.\\.([\\\\/]|$$))+/,""))');
+        return { contents: args.path.endsWith('.mjs') ? runtime : `globalThis.__dirname ??= __vuraDirname; globalThis.__filename ??= __vuraFilename; try { process.loadEnvFile(); } catch {} ${runtime.replace(/\(\{rootEnvPath:([\w$]+)/, '({env:$1=".env"').replace(/(root|schema)EnvPath/g, 'no$1')}` };
+      });
     },
   };
 }

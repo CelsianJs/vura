@@ -290,6 +290,12 @@ and keeps every variable that is already set. It reads no other `.env`. The
 generator `prisma-client` of Prisma 6 does not read it by itself, bundled or
 not: set the variable. In production, set `DATABASE_URL` itself in any case.
 
+A relative path in that URL, such as `file:./dev.db` or a certificate, counts
+from the schema's folder, as it does unbundled. The server looks for that
+folder, such as `prisma`, in the folder it was started in, and never above it.
+Without one, the path counts from `dist/server`, which every build writes anew.
+In production, use a full path.
+
 The build also puts Prisma's query engines beside the bundle, with the
 `schema.prisma` of the generated client, so `dist` has what the client needs.
 Name every system the server runs on before you build:

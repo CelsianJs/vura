@@ -62,7 +62,7 @@ function scaffold(prisma: string, files: Record<string, string>): { dir: string;
     return result.stdout + result.stderr;
   };
   const dependencies = { '@celsian/vura-core': '*', '@celsian/vura-cli': '*', ws: '^8.23.1', '@prisma/client': prisma, prisma };
-  for (const [file, content] of Object.entries({ 'package.json': JSON.stringify({ name: 'app', private: true, type: 'module', dependencies }), '.env': `DATABASE_URL="${env.DATABASE_URL}"\n`, '../.env': `DATABASE_URL="file:${join(root, 'other.db')}"\n`, ...files })) {
+  for (const [file, content] of Object.entries({ 'package.json': JSON.stringify({ name: 'app', private: true, type: 'module', dependencies }), '.env': 'DATABASE_URL="file:../test.db"\n', '../.env': `DATABASE_URL="file:${join(root, 'other.db')}"\n`, ...files })) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), content);
   }
@@ -95,6 +95,7 @@ describe.each(['5.22.0', '6.19.3'])('an app with Prisma %s', (prisma) => {
       }
     }
     // Without the variable set, the project's own .env counts, as it does for a client that is not bundled.
+    // Its relative path starts at the schema's folder, as `prisma db push` has it.
     // The one in the folder above, of another app, never does.
     for (const found of [true, false]) {
       if (!found) rmSync(join(app.dir, '.env'));

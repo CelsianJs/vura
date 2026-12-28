@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, expect, it } from 'vitest';
 import { NODE_REQUIRE_BANNER, nodeBuiltinsPlugin } from '../src/node-builtins.js';
@@ -23,4 +23,23 @@ it.each([
   const outfile = join(at, 'out.mjs');
   await build({ entryPoints: [join(at, 'client.js')], outfile, bundle: true, platform: 'node', format: 'esm', banner: { js: NODE_REQUIRE_BANNER }, plugins: [nodeBuiltinsPlugin()] });
   expect((await import(pathToFileURL(outfile).href)).default).toEqual(read);
+});
+
+// A relative path in the database's URL counts from the schema's folder. The
+// client knows it by a path from its own folder, npm's or pnpm's. From the
+// bundle's folder that path ends at the database of an app above.
+it.each([
+  ['../../../prisma', 'prisma'], ['../../../../../../prisma', 'prisma'], ['../../../packages/db/prisma', 'packages/db/prisma'], ['../../..', ''], ['..\\..\\prisma', 'prisma'],
+])('Prisma\'s runtime looks for the schema folder %s in the working directory', async (relativePath, found) => {
+  const at = join(dir, `schema-${relativePath.length}`);
+  mkdirSync(join(at, 'runtime'), { recursive: true });
+  writeFileSync(join(at, 'runtime/library.d.ts'), '');
+  // As Prisma 4.10 to 6.19 write it: library.js for prisma-client-js, library.mjs for prisma-client.
+  writeFileSync(join(at, 'runtime/library.js'), 'var Fr={default:require("path")};exports.read=e=>{let p=Fr.default.resolve(e.dirname,e.relativePath);return p}');
+  writeFileSync(join(at, 'runtime/library.mjs'), 'import Po from"node:path";export const read=e=>{let p=Po.resolve(e.dirname,e.relativePath);return p}');
+  const config = `{ dirname: import.meta.dirname, relativePath: ${JSON.stringify(relativePath)} }`;
+  writeFileSync(join(at, 'client.mjs'), `import js from './runtime/library.js'; import { read } from './runtime/library.mjs'; export default [js.read(${config}), read(${config})];`);
+  const outfile = join(at, 'out.mjs');
+  await build({ entryPoints: [join(at, 'client.mjs')], outfile, bundle: true, platform: 'node', format: 'esm', banner: { js: NODE_REQUIRE_BANNER }, plugins: [nodeBuiltinsPlugin()] });
+  expect((await import(pathToFileURL(outfile).href)).default).toEqual([resolve(found), resolve(found)]);
 });
