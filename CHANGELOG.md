@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.2 - 2026-12-28
+
+A security release for apps with a `src/middleware.ts`. Upgrade all nine published Vura JavaScript packages together, then build and deploy again. Dependencies are unchanged from 0.13.1.
+
+- **Middleware runs for every address of a path that its matcher names.** The matcher was compared with the address as it was sent, while files, pages and routes are found by the decoded address. In 0.7.0 to 0.13.1 a request could therefore reach something under a matcher without its middleware. An address that cannot be decoded now runs the middleware too.
+- `ctx.pathname` has no needless escapes any more, and the others are in capitals: `/%7Eme` is `/~me`, `/%c3%bcber` is `/%C3%BCber`. What `encodeURIComponent` writes stays as it is.
+- When an address with an escaped or doubled slash leads to a file, middleware on the Node server sees the file's own address in `ctx.pathname`, `ctx.url` and `ctx.request`.
+
+See [the upgrade notes](./docs/releases/v0.13.2.md).
+
 ## 0.13.1 - 2026-12-27
 
 Upgrade all nine published Vura JavaScript packages together. Dependencies are unchanged from 0.13.0.

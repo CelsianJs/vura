@@ -102,6 +102,16 @@ support. Reader adoption and registry publication are separate release gates.
 
 ## Sign-off
 
+### 0.13.2 candidate · scoped factual review, 2026-12-28
+
+Agent review of the release changes, not a human visual acceptance. The
+affected versions were tried one by one with the published packages, from 0.7.0
+to 0.13.1. The new behavior was checked with the packed candidate in a built
+app, on the Node server and in the generated Worker functions.
+
+Limits: this candidate was not deployed to the Vura Platform. No registry
+publication or production release is inferred from this candidate review.
+
 ### 0.13.1 candidate · scoped factual review, 2026-12-27
 
 Agent review of the release changes, not a human visual acceptance. The run
