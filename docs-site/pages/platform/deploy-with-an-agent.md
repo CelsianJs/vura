@@ -72,7 +72,7 @@ Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` 
 | Next.js, default (server rendering, route handlers, middleware, ISR) | none: `deploy` runs `next build` through OpenNext | The OpenNext Worker and `.open-next/assets` | One serverless Function, static assets on R2 | Yes |
 | Next.js, `output: "standalone"` | - | - | Refused: `NEXT_STANDALONE`. Remove it to deploy serverless | No |
 
-**Next.js through OpenNext** needs `vura-platform` 0.6.0 or later. `deploy` builds a default Next.js app itself with a pinned `@opennextjs/cloudflare`, so do not run `next build` first and do not add OpenNext to the app. It needs Next.js 15.5.29 or later in 15.x, or 16.4.5 or later. `next/image` serves the original image without resizing for now. ISR and `revalidate` work through a per-deployment cache.
+**Next.js through OpenNext** needs `vura-platform` 0.6.0 or later. `deploy` builds a default Next.js app itself with a pinned `@opennextjs/cloudflare`, so do not run `next build` first and do not add OpenNext to the app. It needs Next.js 16.5.2 or a later 16.5. Next.js 15 is refused with `NEXT_VERSION_UNSUPPORTED`: upgrade with Next.js's own tool, `npx @next/codemod@canary upgrade 16.5`, then deploy again. `npx vura-platform@latest doctor --next` checks this without a build. `next/image` serves the original image without resizing for now. ISR and `revalidate` work through a per-deployment cache.
 
 Next.js Cache Components (`cacheComponents: true`, on in a new create-next-app as of Next.js 16.5.1) don't regenerate on Vura yet: a `'use cache'` page keeps serving its build-time copy. To keep ISR, remove `cacheComponents` from next.config, remove the `'use cache'` directives and their `cacheLife` and `cacheTag` calls, then set `export const revalidate = <seconds>` on the page. Since `vura-platform` 0.6.1, `deploy` warns about this at build time. Everything else in Next.js works.
 
@@ -85,7 +85,7 @@ A Vura app can also deploy with the framework's own CLI, `npx @celsian/vura-cli 
 - **Vura:** `vura build` writes `dist/manifest.json`, which tells the platform where each route runs. `vura-platform runtime-map <deployment-id>` shows it after a deploy.
 - **Celsian:** export the app (`export const app = createApp()` or a default export) from `src/app.ts`, `src/index.ts`, `src/server.ts` or `index.ts`, and call `serve()` only when that file runs directly. The bundle is rebuilt on every deploy. `app.task()` and `app.cron()` work differently in a Function; read the deploy's warnings.
 - **What:** the `create-what` starter is a Vite SPA. It deploys like any static site.
-- **Next.js:** a default app deploys through OpenNext (above). For a static site, add `output: "export"` to `next.config`; `deploy` uploads `out/`. Features that need a server, such as dynamic route handlers, middleware and the default image optimizer, are not available in an export; `next build` says which one blocks it.
+- **Next.js:** a default app deploys through OpenNext (above). For a static site, add `output: "export"` to `next.config`; `deploy` uploads `out/`. An export has no server, so it may also use Next.js 15, from 15.5.31 on. Features that need a server, such as dynamic route handlers, middleware and the default image optimizer, are not available in an export; `next build` says which one blocks it.
 
 ## Monorepos
 
