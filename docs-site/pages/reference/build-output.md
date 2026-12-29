@@ -86,8 +86,19 @@ That page stays only in the server entry. So does any `compute` other than
 The build never fails over a Worker function. What a Worker cannot run stays
 on the hot server, and one warning names it:
 
-- A page that imports something a Worker lacks, such as `node:sqlite`.
-  Only that page is left out.
+- A page, API route or task that imports something a Worker lacks, such as
+  `node:sqlite`. Only that one is left out.
+- A page, API route or task whose Prisma client needs Node.
+  `@prisma/client/edge` stays in a Worker, and so does a Prisma 6 client
+  generated with `--no-engine` for Accelerate. Types never move a route, nor
+  does an import nothing uses.
+  With Prisma 4 or 5, a route that loads the client only in one branch, with
+  `await import()` or in a `try`, moves as well.
+  The generator `prisma-client-js` of Prisma 7 with an `output` of its own
+  stays in a Worker too, where its enums work and its queries fail. Give a
+  route that queries with it `compute: { class: 'dedicated' }`.
+- A page, API route or task with a package whose Workers build imports a
+  `.wasm` file. The bundle of a Worker cannot hold one.
 - A page whose code generates code where a request can run it. workerd
   allows `eval`, the `Function` constructor and WebAssembly compiled from
   bytes while a module loads, and refuses them inside a request with a 500.
@@ -264,6 +275,59 @@ function isAppError(e: unknown): e is AppError {
   return e instanceof Error && (e as AppError).kind === 'AppError';
 }
 ```
+
+### Prisma's client in a bundle
+
+A server bundle is an ES module, which has no `__dirname` and no `__filename`.
+The client of Prisma 4.10 to 6 needs both, so the build gives it the folder and
+file of the bundle. Do not use either in your own code: use `process.cwd()` for
+a file in the project. A route that sets them itself, to load Prisma 5 in a
+Worker, now runs on dedicated compute: import from `@prisma/client/edge` to keep
+it in a Worker.
+
+As that client loads, the server reads `.env` from the folder it was started in,
+and keeps every variable that is already set. It reads no other `.env`. The
+generator `prisma-client` of Prisma 6 does not read it by itself, bundled or
+not, and nor does Prisma 7: set the variable. In production, set `DATABASE_URL`
+itself in any case.
+
+A relative path in that URL, such as `file:./dev.db` or a certificate, counts
+from the schema's folder, as it does unbundled, whatever folder the server was
+started in. The schema has to lie where it did when you built, seen from `dist`.
+Without it, as in an image made from `dist` alone, the path counts from
+`dist/server`, which every build writes anew. In production, use a full path.
+With Prisma 7 the driver adapter opens the file, and counts from the folder the
+server was started in. `@prisma/adapter-libsql` works in a bundle.
+`@prisma/adapter-better-sqlite3` stops with "__filename is not defined".
+
+The build also puts Prisma's query engines beside the bundle, with the
+`schema.prisma` of the generated client, so `dist` has what the client needs.
+Name every system the server runs on before you build:
+
+```prisma
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x", "linux-arm64-openssl-3.0.x"]
+}
+```
+
+The second is Linux on x64, the third on arm64, such as Docker on a Mac with
+Apple silicon. Each adds 14 to 20 MB to `dist/server`. The engine needs OpenSSL,
+which `node:22-slim` lacks: the `dist/Dockerfile` the build writes then installs
+it, and a Dockerfile of your own needs this line as well:
+
+```dockerfile
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl
+```
+
+`ca-certificates` is for a database whose certificate Prisma has to check
+(`sslaccept=strict`): the engine asks the system's list, which is empty there.
+
+Prisma 7 has no engine file. With two Prisma clients in one app, use Prisma 5
+or later: version 4 reads `schema.prisma`, and only one fits there.
+
+Prisma 8 has no `prisma generate` and generates no client. It was not tested
+with Vura.
 
 ---
 

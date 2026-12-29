@@ -9,9 +9,9 @@
  */
 
 import type { PluginBuild } from 'esbuild';
-import { writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
-import { join, dirname, extname, relative, resolve, sep } from 'node:path';
+import { copyFile, writeFile, mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, join, dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMissingDir, type RouteManifest, type ApiRoute, type PageRoute } from './manifest.js';
 import { checkBodyLimit, checkCacheMaxEntries, checkPublicCacheControl, type VuraConfig, type AdapterBuildContext } from './config.js';
@@ -670,15 +670,22 @@ export async function build(
     ? hashKey([cache.envKey, 'server-modules', ...serverModuleJobs.map(j => `${j.filePath}->${relative(serverDir, j.outfile)}`)])
     : '';
   const serverModHit = cache && serverModuleJobs.length > 0
-    ? await cache.tryRestoreStage('server-modules', serverModKey, serverDir, outDir)
+    ? await cache.tryRestoreStage<string[] | undefined>('server-modules', serverModKey, serverDir, outDir)
     : null;
+  let clients = serverModHit?.meta ?? [];
   if (!serverModHit) {
-    const inputs = await bundleRouteModules(serverModuleJobs, projectRoot, 'node', true, Boolean(cache));
+    const inputs = await bundleRouteModules(serverModuleJobs, projectRoot, 'node', true, true);
+    clients = prismaClients(inputs, projectRoot);
     if (cache && serverModuleJobs.length > 0) {
-      void cache.saveStage('server-modules', serverModKey, inputs, serverDir, outDir, serverModRels);
+      void cache.saveStage('server-modules', serverModKey, inputs, serverDir, outDir, serverModRels, clients);
     }
   }
   for (const job of serverModuleJobs) serverWritten.add(job.outfile);
+  for (const file of await prismaEngines(clients.map(dir => join(projectRoot, dir)))) {
+    const beside = join(serverDir, basename(file));
+    await copyFile(file, beside);
+    serverWritten.add(beside);
+  }
 
   // Generated route/page artifacts use ESM .js output. Make the dist/server
   // subtree self-describing so Node treats those files as modules even when
@@ -905,6 +912,34 @@ export async function build(
 // there it failed the Worker with "Module not found: file:///bundle/ws".
 const NODE_EXTERNALS = ['ws', 'node:*'];
 
+/** A query engine of Prisma 4 to 6: a native file beside the client it is for. */
+const PRISMA_ENGINE = /^(?:lib)?query[-_]engine-/;
+
+/**
+ * The folders of the Prisma clients in a bundle that have an engine, relative
+ * to the project: `index.js` is the generator prisma-client-js, `client.ts` is
+ * prisma-client.
+ */
+function prismaClients(inputs: string[], projectRoot: string): string[] {
+  const dirs = new Set(inputs.filter(input => /\/(?:index\.js|client\.[cm]?ts)$/.test(input)).map(input => dirname(input)));
+  return [...dirs].filter(dir => {
+    const full = join(projectRoot, dir);
+    return existsSync(full) && readdirSync(full).some(name => PRISMA_ENGINE.test(name));
+  });
+}
+
+/**
+ * The engines of those clients, with the schema prisma-client-js knows its
+ * folder by. Bundled, a client looks beside the bundle, then in the folder it
+ * was generated into, seen from where the server starts. dist alone has no
+ * such folder, nor has an upload that lays node_modules out in another way
+ * than pnpm.
+ */
+async function prismaEngines(clients: string[]): Promise<string[]> {
+  return (await Promise.all(clients.map(async dir => (await readdir(dir))
+    .filter(name => name === 'schema.prisma' || PRISMA_ENGINE.test(name)).map(name => join(dir, name))))).flat();
+}
+
 /** A built-in workerd lacks, and the file importing it, relative to the project root. */
 interface UnavailableBuiltin {
   specifier: string;
@@ -989,7 +1024,7 @@ function placeOffWorkers(
     .sort(([a], [b]) => a.urlPattern.localeCompare(b.urlPattern));
   if (own.length > 0) {
     const one = own.length === 1;
-    notes.push(`${one ? 'This needs' : 'These need'} a Node built-in workerd does not provide under nodejs_compat, so ${place
+    notes.push(`${one ? 'This needs' : 'These need'} something workerd does not provide under nodejs_compat, so ${place
       ? `${one ? 'it runs' : 'they run'} on dedicated compute instead of as ${one ? 'a Worker function' : 'Worker functions'}`
       : `${one ? 'its Worker function' : 'their Worker functions'} in dist/functions ${one ? 'throws when it starts' : 'throw when they start'}`}: ` +
       own.map(([route, uses]) => `${route.kind === 'task' ? 'task ' : ''}${route.urlPattern} needs ${describeUses(uses)}`).join('; ') + '.');

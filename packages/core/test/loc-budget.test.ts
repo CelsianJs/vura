@@ -447,7 +447,31 @@ describe('A1.4 success metric', () => {
     //   and stops the build at anything else a page uses (serverOnlyUses), at a
     //   copy, and at a link that gives one file two roles (goesThrough).
     //   Measured: 14579. Ceiling 14603 (24 lines headroom).
-    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14603);
+    // __dirname and __filename in Node bundles (2026-12-28): +10, the two
+    //   lines NODE_REQUIRE_BANNER gained for Prisma's client and why they are
+    //   on globalThis. Measured: 14607. Ceiling 14631 (24 lines headroom).
+    // Prisma's client off Workers (2026-12-28): +12, a pattern and one helper
+    //   for both reasons a module cannot go into a Worker. Measured: 14619.
+    //   Ceiling unchanged (12 lines headroom).
+    // Prisma's query engine beside the server bundle (2026-12-28): +27, find
+    //   the generated client among the bundle's inputs, copy its engine.
+    //   Measured: 14646. Ceiling 14670 (24 lines headroom).
+    // Prisma by what a client imports, not by its name (2026-12-28): +13, so a
+    //   client for Accelerate stays in a Worker, one with an output folder of its
+    //   own leaves it, and prisma-client gets its engine. Measured: 14659.
+    //   Ceiling unchanged (11 lines headroom).
+    // __dirname only as Prisma's runtime loads (2026-12-28): +4, so other code
+    //   keeps a missing __dirname. Measured: 14663. Ceiling unchanged (7 lines headroom).
+    // What needs Node, by the file an import ends at (2026-12-28): +10, so a
+    //   route that works in a Worker stays there, whatever its import is called.
+    //   Measured: 14673. Ceiling 14697 (24 lines headroom).
+    // What nothing uses of Prisma stays in a Worker, and its .env (2026-12-28):
+    //   +15. The stand-in keeps the file's sideEffects, and pages, actions and
+    //   middleware are judged by what their bundle holds. Measured: 14688.
+    //   Ceiling unchanged (9 lines headroom).
+    // No .env of another folder for Prisma's client (2026-12-28): +1, a line of
+    //   JSDoc. Measured: 14689. Ceiling unchanged (8 lines headroom).
+    expect(locOf(join(__dirname, '..', 'src'))).toBeLessThan(14697);
 
   });
 });
