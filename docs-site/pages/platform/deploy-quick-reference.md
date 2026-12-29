@@ -30,12 +30,12 @@ curl -sI <url> | grep -i x-vura-deployment-id          # must name the new deplo
 | App | Works today | Changes when |
 |---|---|---|
 | Static, React, Vite, What SPA | Yes | - |
-| Vura (static, client, hybrid pages, API routes) | Yes | - |
+| Vura (static, client, hybrid pages, API routes) | Yes; with a `src/middleware.ts` on Vura 0.13.2 or later | - |
 | Vura `mode: 'server'` pages | Yes on Vura 0.12.0 or later (serverless); 0.11 or older is refused `HOT_APPROVAL_REQUIRED` | - |
 | Celsian | Yes | - |
 | Next.js `output: "export"` | Yes | - |
-| Next.js default (OpenNext) | Yes; `next/image` is not resized; `cacheComponents` pages do not regenerate (remove it, the `'use cache'` directives and their `cacheLife`/`cacheTag` calls, then use `revalidate`) | OpenNext supports Cache Components; image resizing |
-| WebSockets, SSE hubs, `kind: 'hot'` | Only with hot approval and a paid plan | - |
+| Next.js default (OpenNext) | Yes, on Next.js 16.5.2 or a later 16.5; `next/image` is not resized | Image resizing |
+| WebSockets, SSE hubs, `kind: 'hot'` | No | Hot servers open; then with approval and a paid plan |
 | Next.js `output: "standalone"` | No (`NEXT_STANDALONE`) | - |
 | `deploy --git`, Git push | No | The build machine is live |
 
@@ -46,7 +46,7 @@ printf '%s' "$VALUE" | vura-platform env set KEY --stdin --scope production   # 
 vura-platform logs <deployment-id> --source runtime --json                   # or build, edge
 vura-platform deployment rollback --json
 vura-platform deployment promote <deployment-id> --json
-vura-platform domains add <domain> --json && vura-platform domains verify <domain> --json
+vura-platform domains add <domain> --json                                    # set the DNS record it prints; it then goes live by itself
 vura-platform projects delete <project-id> --yes --json                      # 0.6.1 or later; waits until it is gone
 ```
 

@@ -5,7 +5,7 @@
 
 This page is written for coding agents as much as for people. Every command takes `--json`, prints one JSON result on stdout, and sends progress to stderr. The short version is on [Deploy quick reference](/platform/deploy-quick-reference).
 
-> **Status on 2026-12-11.** Every team can deploy static files and serverless code (API routes, a Celsian app, a default Next.js app, Vura `mode: 'server'` pages). Hot servers need approval for the project and an active paid plan. Builds from Git (`deploy --git`) wait for the build machine, so build locally and upload. The [quick reference](/platform/deploy-quick-reference) table says what changes when the build machine lands.
+> **Status on 2026-12-28.** Every team can deploy static files and serverless code (API routes, a Celsian app, a default Next.js app, Vura `mode: 'server'` pages). Hot servers are not open yet: a production deploy that needs one is refused. Builds from Git (`deploy --git`) wait for the build machine, so build locally and upload. The [quick reference](/platform/deploy-quick-reference) table says what changes when the build machine lands.
 
 ## The one command
 
@@ -72,9 +72,11 @@ Pick the team with `vura-platform teams --json` and pass its `slug` as `--team` 
 | Next.js, default (server rendering, route handlers, middleware, ISR) | none: `deploy` runs `next build` through OpenNext | The OpenNext Worker and `.open-next/assets` | One serverless Function, static assets on R2 | Yes |
 | Next.js, `output: "standalone"` | - | - | Refused: `NEXT_STANDALONE`. Remove it to deploy serverless | No |
 
-**Next.js through OpenNext** needs `vura-platform` 0.6.0 or later. `deploy` builds a default Next.js app itself with a pinned `@opennextjs/cloudflare`, so do not run `next build` first and do not add OpenNext to the app. It needs Next.js 15.5.29 or later in 15.x, or 16.4.5 or later. `next/image` serves the original image without resizing for now. ISR and `revalidate` work through a per-deployment cache.
+**Next.js through OpenNext** needs `vura-platform` 0.6.0 or later. `deploy` builds a default Next.js app itself with a pinned `@opennextjs/cloudflare`, so do not run `next build` first and do not add OpenNext to the app. It needs Next.js 16.5.2 or a later 16.5. Next.js 15 is refused with `NEXT_VERSION_UNSUPPORTED`: upgrade with Next.js's own tool, `npx @next/codemod@canary upgrade 16.5 --skip-adoption`, then deploy again. `npx vura-platform@latest doctor --next` checks this without a build. `next/image` serves the original image without resizing for now. ISR and `revalidate` work through a per-deployment cache.
 
-Next.js Cache Components (`cacheComponents: true`, on in a new create-next-app as of Next.js 16.5.1) don't regenerate on Vura yet: a `'use cache'` page keeps serving its build-time copy. To keep ISR, remove `cacheComponents` from next.config, remove the `'use cache'` directives and their `cacheLife` and `cacheTag` calls, then set `export const revalidate = <seconds>` on the page. Since `vura-platform` 0.6.1, `deploy` warns about this at build time. Everything else in Next.js works.
+Next.js Cache Components (`cacheComponents: true`, on in a new create-next-app) need `vura-platform` 0.6.5 or later. With an older CLI, `'use cache'` pages keep serving their build-time copy: deploy again with `npx vura-platform@latest`.
+
+**Vura apps with a `src/middleware.ts`** need Vura 0.13.2 or later. `deploy` refuses an older build and prints the command to update.
 
 **Vura server pages** run serverless from Vura 0.12.0 on (`npm create vura@latest` scaffolds the current release). An app on Vura 0.11 or older is refused with `HOT_APPROVAL_REQUIRED`: upgrade with `npm install @celsian/vura-core@0.12 @celsian/vura-cli@0.12 @celsian/vura-adapter-vura@0.12`, rebuild, redeploy.
 
@@ -85,7 +87,7 @@ A Vura app can also deploy with the framework's own CLI, `npx @celsian/vura-cli 
 - **Vura:** `vura build` writes `dist/manifest.json`, which tells the platform where each route runs. `vura-platform runtime-map <deployment-id>` shows it after a deploy.
 - **Celsian:** export the app (`export const app = createApp()` or a default export) from `src/app.ts`, `src/index.ts`, `src/server.ts` or `index.ts`, and call `serve()` only when that file runs directly. The bundle is rebuilt on every deploy. `app.task()` and `app.cron()` work differently in a Function; read the deploy's warnings.
 - **What:** the `create-what` starter is a Vite SPA. It deploys like any static site.
-- **Next.js:** a default app deploys through OpenNext (above). For a static site, add `output: "export"` to `next.config`; `deploy` uploads `out/`. Features that need a server, such as dynamic route handlers, middleware and the default image optimizer, are not available in an export; `next build` says which one blocks it.
+- **Next.js:** a default app deploys through OpenNext (above). For a static site, add `output: "export"` to `next.config`; `deploy` uploads `out/`. An export has no server, so it may also use Next.js 15, from 15.5.31 on. Features that need a server, such as dynamic route handlers, middleware and the default image optimizer, are not available in an export; `next build` says which one blocks it.
 
 ## Monorepos
 
@@ -150,7 +152,8 @@ Serverless code runs on Cloudflare Workers. Raw TCP sockets are blocked, so a Po
 | Task | Command |
 |---|---|
 | Add a custom domain | `vura-platform domains add app.example.com --json`, then create the DNS records it prints |
-| Check the domain | `vura-platform domains verify app.example.com --json` |
+| See how far a domain is | `vura-platform domains verify app.example.com --json`. It goes live by itself once the DNS record is there |
+| Send `www` to the main domain | `vura-platform domains add www.example.com --redirect example.com --json` |
 | See deployments | `vura-platform deployments --limit 10 --json` |
 | Move production to a ready deployment | `vura-platform deployment promote <deployment-id> --json` |
 | Roll back production | `vura-platform deployment rollback --json` |
@@ -181,9 +184,9 @@ With `--json`, a failure prints `{"error": {"code", "message", "nextAction"}}` a
 | Limit | Value |
 |---|---|
 | Upload size | 50 MB compressed |
-| `deploy` wait | 5 minutes for ready (`--timeout <seconds>` changes it), then up to 2 minutes for the promotion and 3 for the live check |
+| `deploy` wait | 5 minutes for ready, 20 with a hot server (`--timeout <seconds>` changes it), then up to 2 minutes for the promotion and 3 for the live check |
 | Raw TCP from serverless code | Blocked; use HTTP drivers |
-| WebSockets, SSE hubs, long-running processes | Hot server only, after approval, on a paid plan |
+| WebSockets, SSE hubs, long-running processes | Hot server only: not open yet, then after approval, on a paid plan |
 | Git builds (`deploy --git`, Git push) | Not available until the build machine is live; build locally and upload |
 
 ## What only a person can do
