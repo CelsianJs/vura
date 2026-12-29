@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.14.0 - date open
+## 0.14.0 - 2026-12-28
 
 Apps that use Prisma start and build. Upgrade all nine published Vura JavaScript packages together, then build and deploy again. [The upgrade notes](./docs/releases/v0.14.0.md#how-to-update) have the command. Dependencies are unchanged from 0.13.2.
 

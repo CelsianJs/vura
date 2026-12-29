@@ -102,7 +102,7 @@ support. Reader adoption and registry publication are separate release gates.
 
 ## Sign-off
 
-### 0.14.0 candidate · scoped factual review, date open
+### 0.14.0 candidate · scoped factual review, 2026-12-28
 
 Agent review of the release changes, not a human visual acceptance. The Prisma
 claims were checked with packed packages and real installs of Prisma 4.16, 5.22,
