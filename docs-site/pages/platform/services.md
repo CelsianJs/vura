@@ -28,10 +28,10 @@ Or add them in the dashboard under **Settings → Services**. When `vura.json` h
 | `start` | the command, run with `/bin/sh -c` in the service directory. It must stay in the foreground (no `&`, `nohup`, `pm2 start`) |
 | `root` | directory to run in, relative to the repo (default: the project root) |
 | `health` | web: a path such as `"/health"` that must answer 2xx within 2 s (default: the port accepts connections). worker: `{ "port": 4711, "path": "/health" }` (default: the process is alive) |
-| `size` | `nano` 256 MB · `small` 512 MB (default) · `medium` 1 GB · `large` 2 GB / 2 vCPU. Pro allows up to 1 GB / 2 vCPU per machine, so `medium` is the largest size Pro plans currently reach |
+| `size` | `small` 512 MB (default) · `medium` 1 GB · `large` 2 GB / 2 vCPU · `xlarge` 4 GB / 2 vCPU · `2xlarge` 8 GB / 4 vCPU. Starter allows up to `large`, Pro up to `2xlarge` |
 | `concurrency` | web only: connections one machine takes at once (default 250, max 2000) |
 
-Services need an active paid plan, so a free plan cannot run them at any size. Leave `size` off and it clamps down to the largest size your plan allows on its own. A plan with a small cap shrinks that default to fit: on starter, which caps service size at 256 MB, a service with no `size` set runs as `nano` with nothing to change. Set a `size` yourself and it stays fixed: if it is still above your plan's cap, the deploy fails with 422 `SERVICE_SIZE_NOT_ALLOWED`.
+Services need an active paid plan, so a free plan cannot run them at any size. Leave `size` off and the service runs as `small`. Set a `size` above what your plan allows and the deploy fails with 422 `SERVICE_SIZE_NOT_ALLOWED`. A service still set to the old `nano` size runs as `small`.
 
 Service names start with a lowercase letter and use only lowercase letters, digits and `-`, up to 20 characters. They cannot contain `--`, start with `d-`, or end with `-`. A project has at most 10 services.
 
