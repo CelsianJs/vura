@@ -20,7 +20,6 @@ const BUILD_SCRIPT = join(DOCS_ROOT, 'build.mjs');
 const versions = JSON.parse(readFileSync(join(DOCS_ROOT, 'versions.json'), 'utf8'));
 const corePkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'core', 'package.json'), 'utf8'));
 const docsVercel = JSON.parse(readFileSync(join(DOCS_ROOT, 'vercel.json'), 'utf8'));
-const rootVercel = JSON.parse(readFileSync(join(REPO_ROOT, 'vercel.json'), 'utf8'));
 
 function runBuild(args) {
   execFileSync(process.execPath, [BUILD_SCRIPT, ...args], {
@@ -291,12 +290,10 @@ test('--vura build produces valid dist/static/** and manifest.json covering all 
   }
 });
 
-test('docs-site/vercel.json and root vercel.json define /v/latest and exact-version redirects', () => {
-  for (const [label, cfg] of [['docs-site/vercel.json', docsVercel], ['vercel.json', rootVercel]]) {
-    const has = (source, destination) =>
-      cfg.redirects.some((r) => r.source === source && r.destination === destination);
-    assert.ok(has('/v/latest/:path*', '/:path*'), `${label}: missing /v/latest/:path* -> /:path*`);
-    assert.ok(has(`/v/${versions.latestExact}/:path*`, '/:path*'), `${label}: missing /v/${versions.latestExact}/:path* -> /:path*`);
-    assert.ok(has('/v/0.9.0/:path*', '/v/0.9/:path*'), `${label}: missing /v/0.9.0/:path* -> /v/0.9/:path*`);
-  }
+test('docs-site/vercel.json defines /v/latest and exact-version redirects', () => {
+  const has = (source, destination) =>
+    docsVercel.redirects.some((r) => r.source === source && r.destination === destination);
+  assert.ok(has('/v/latest/:path*', '/:path*'), 'missing /v/latest/:path* -> /:path*');
+  assert.ok(has(`/v/${versions.latestExact}/:path*`, '/:path*'), `missing /v/${versions.latestExact}/:path* -> /:path*`);
+  assert.ok(has('/v/0.9.0/:path*', '/v/0.9/:path*'), 'missing /v/0.9.0/:path* -> /v/0.9/:path*');
 });

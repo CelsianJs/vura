@@ -253,7 +253,6 @@ export async function snapshotDocs(options = {}) {
     writeFileSync(join(docsSiteDir, 'llms.txt'), llmsTxt);
   }
   updateVercelRedirects(join(docsSiteDir, 'vercel.json'), next, dryRun);
-  updateVercelRedirects(join(rootDir, 'vercel.json'), next, dryRun);
 
   return {
     mode,
