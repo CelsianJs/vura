@@ -175,9 +175,7 @@ Record the workflow run and the final dist-tags in the release evidence.
 
 The framework docs live in `docs-site/` and run on Vura itself.
 `.github/workflows/deploy-docs-site.yml` builds and uploads them on every merge
-to `main` that touches `docs-site/**` or `packages/core/package.json`. Until the
-DNS of **vura.io** points at Vura, Vercel builds the same merge and serves that
-name.
+to `main` that touches `docs-site/**` or `packages/core/package.json`.
 
 The `Docs site` CI workflow (`.github/workflows/docs-site.yml`) runs on every
 PR and push that touches `docs-site/**` or `packages/core/package.json`. It

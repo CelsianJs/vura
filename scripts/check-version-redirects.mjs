@@ -3,9 +3,9 @@
 //
 // "Published" is every release tag v<x.y.z> whose minor line has an entry in
 // docs-site/versions.json, plus each entry's own `exact`. Each one needs its
-// four redirects, with the right destination, in vercel.json and
-// docs-site/vercel.json. A docs:snapshot run once dropped the previous patch
-// release's redirects (0.12.0 when 0.12.1 shipped) and nothing noticed.
+// four redirects, with the right destination, in docs-site/vercel.json. A
+// docs:snapshot run once dropped the previous patch release's redirects (0.12.0
+// when 0.12.1 shipped) and nothing noticed.
 //
 // Needs the release tags: in CI, check out with `fetch-tags: true`.
 import { execFileSync } from 'node:child_process';
@@ -57,7 +57,6 @@ export function checkVersionRedirects(rootDir = ROOT) {
   }
   const read = (path) => JSON.parse(readFileSync(join(rootDir, path), 'utf8'));
   return versionRedirectProblems(read('docs-site/versions.json'), tags, {
-    'vercel.json': read('vercel.json'),
     'docs-site/vercel.json': read('docs-site/vercel.json'),
   });
 }

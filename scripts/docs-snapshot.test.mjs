@@ -35,7 +35,6 @@ function createFixture() {
   cpSync(join(REPO_ROOT, 'docs-site', 'pages'), join(dir, 'docs-site', 'pages'), { recursive: true });
   cpSync(join(REPO_ROOT, 'docs-site', 'versions'), join(dir, 'docs-site', 'versions'), { recursive: true });
   cpSync(join(REPO_ROOT, 'docs-site', 'vercel.json'), join(dir, 'docs-site', 'vercel.json'));
-  cpSync(join(REPO_ROOT, 'vercel.json'), join(dir, 'vercel.json'));
   cpSync(join(REPO_ROOT, 'docs-site', 'llms.txt'), join(dir, 'docs-site', 'llms.txt'));
   return dir;
 }
@@ -88,27 +87,23 @@ describe('docs-snapshot', () => {
     // line's current exact only, so a patch release dropped the previous
     // patch's links (0.12.0 when 0.12.1 shipped).
     const dir = createFixture();
-    const files = ['vercel.json', join('docs-site', 'vercel.json')];
-    const exacts = (file) => exactVersionsInRedirects(JSON.parse(readFileSync(join(dir, file), 'utf8')).redirects);
-    const before = files.map(exacts);
+    const file = join('docs-site', 'vercel.json');
+    const read = () => JSON.parse(readFileSync(join(dir, file), 'utf8'));
+    const before = exactVersionsInRedirects(read().redirects);
 
     await snapshotDocs({ rootDir: dir, version: nextPatchExact, date: '2026-12-15' });
-    for (const [i, file] of files.entries()) {
-      const after = exacts(file);
-      for (const exact of before[i]) expect(after, `${file} lost /v/${exact}`).toContain(exact);
-      expect(after).toContain(nextPatchExact);
-    }
+    const after = exactVersionsInRedirects(read().redirects);
+    for (const exact of before) expect(after, `lost /v/${exact}`).toContain(exact);
+    expect(after).toContain(nextPatchExact);
 
     await snapshotDocs({ rootDir: dir, version: nextMinorExact, date: '2027-01-10' });
     const manifest = JSON.parse(readFileSync(join(dir, 'docs-site', 'versions.json'), 'utf8'));
-    for (const file of files) {
-      const vercel = JSON.parse(readFileSync(join(dir, file), 'utf8'));
-      // The whole outgoing minor line now points at its archive, not the root.
-      for (const exact of [currentExact, nextPatchExact]) {
-        expect(vercel.redirects).toContainEqual({ source: `/v/${exact}/:path*`, destination: `/v/${currentMinor}/:path*`, permanent: false });
-      }
-      expect(versionRedirectProblems(manifest, [...before[0], nextPatchExact, nextMinorExact], { [file]: vercel })).toEqual([]);
+    const vercel = read();
+    // The whole outgoing minor line now points at its archive, not the root.
+    for (const exact of [currentExact, nextPatchExact]) {
+      expect(vercel.redirects).toContainEqual({ source: `/v/${exact}/:path*`, destination: `/v/${currentMinor}/:path*`, permanent: false });
     }
+    expect(versionRedirectProblems(manifest, [...before, nextPatchExact, nextMinorExact], { [file]: vercel })).toEqual([]);
   });
 
   it('flags a published version whose redirects disappeared or point at the wrong docs', () => {

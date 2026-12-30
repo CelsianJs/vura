@@ -5,10 +5,10 @@ name: Docs site
 # run code on them). Depot CI was retired for this workflow on 2026-10-19.
 on:
   pull_request:
-    paths: ['docs-site/**', 'packages/core/package.json', 'scripts/docs-snapshot.mjs', 'scripts/check-version-redirects.mjs', 'vercel.json']
+    paths: ['docs-site/**', 'packages/core/package.json', 'scripts/docs-snapshot.mjs', 'scripts/check-version-redirects.mjs']
   push:
     branches: [main]
-    paths: ['docs-site/**', 'packages/core/package.json', 'scripts/docs-snapshot.mjs', 'scripts/check-version-redirects.mjs', 'vercel.json']
+    paths: ['docs-site/**', 'packages/core/package.json', 'scripts/docs-snapshot.mjs', 'scripts/check-version-redirects.mjs']
   workflow_dispatch:
 
 permissions:

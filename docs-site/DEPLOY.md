@@ -5,11 +5,8 @@ vura.io runs on Vura.
 | Field | Value |
 |---|---|
 | Project | `vura-io` (`d962062c-6e1c-42ff-9087-1169e79e0844`), the only one in the team Vura Docs |
-| Domain | `vura.io`, and https://vura-io-21f26cd2.vura.app |
+| Domains | `vura.io`, `www.vura.io` (redirects to it), and https://vura-io-21f26cd2.vura.app |
 | Deploys | `.github/workflows/deploy-docs-site.yml`, on every merge to `main` that touches the docs or Vura's version |
-
-Until the DNS of vura.io changes, the Vercel project `zvn-dev/vura` also builds
-every merge, from the root `vercel.json`, and serves the domain.
 
 ## How a deploy works
 
@@ -23,11 +20,11 @@ every merge, from the root `vercel.json`, and serves the domain.
 
 Both environments admit `main` only.
 
-The redirects are in `docs-site/vercel.json` and, the same, in the root
-`vercel.json`: `pnpm docs:snapshot` writes them and
-`scripts/check-version-redirects.mjs` checks them. The deploy script copies them
-to `docs-site/vura.json`, which is not checked in, and adds two headers. Vura
-takes 50 redirects, so it leaves out each one that only repeats another.
+The redirects are in `docs-site/vercel.json`, from when the site was on Vercel:
+`pnpm docs:snapshot` writes them and `scripts/check-version-redirects.mjs` checks
+them. The deploy script copies them to `docs-site/vura.json`, which is not checked
+in, and adds two headers. Vura takes 50 redirects, so it leaves out each one that
+only repeats another.
 
 ## By hand
 
