@@ -3,10 +3,10 @@
 // title filter when Headband does not answer.
 //
 // The index lives in zvndev's Headband project "Vura docs" (6CgjRH8Qq_Ix), on
-// its `main` branch. A production build fills it (build-step.mjs). Vercel holds
-// two production-only env vars: VURA_DOCS_SEARCH_KEY, a branch search key that
-// is inlined into /search.js (a search key is meant for browsers), and
-// VURA_DOCS_ADMIN_KEY, a branch admin key the build's sync uses (a Secret).
+// its `main` branch. The deploy workflow's build fills it (build-step.mjs). Its
+// GitHub environment `docs-search` holds VURA_DOCS_SEARCH_KEY, a branch search
+// key that is inlined into /search.js (a search key is meant for browsers), and
+// VURA_DOCS_ADMIN_KEY, a branch admin key the build's sync uses (a secret).
 
 /** The index uid. */
 export const DOCS_SEARCH_INDEX = 'vura-docs';

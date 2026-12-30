@@ -30,15 +30,12 @@ export class DocsSyncError extends Error {
 }
 
 /**
- * Whether this build syncs the index: a Vercel production build with the admin
- * key, or a run someone asked for with DOCS_SEARCH_SYNC=1. Previews and local
- * builds never touch it, because their docs are not the live docs.
+ * Whether this build syncs the index: only with the admin key, and when
+ * DOCS_SEARCH_SYNC=1 asks for it, as the deploy workflow does. Other builds
+ * never touch it, because their docs are not the live docs.
  */
 export function syncPlan(env) {
-  const asked = env.DOCS_SEARCH_SYNC === '1';
-  if (env.VERCEL_ENV !== 'production' && !asked) {
-    return { run: false, reason: 'not a production build (DOCS_SEARCH_SYNC=1 runs it anyway)' };
-  }
+  if (env.DOCS_SEARCH_SYNC !== '1') return { run: false, reason: 'DOCS_SEARCH_SYNC=1 did not ask for it' };
   const adminKey = env.VURA_DOCS_ADMIN_KEY?.trim() ?? '';
   if (!adminKey) return { run: false, reason: 'VURA_DOCS_ADMIN_KEY is not set' };
   if (!/^hb_adm_\S+$/.test(adminKey)) {

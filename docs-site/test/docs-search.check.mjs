@@ -119,14 +119,14 @@ test('every page loads /search.js, and the nav button stays hidden until it runs
   assert.match(landing, /<script src="\/search\.js" defer><\/script>/);
 });
 
-test('the built /search.js has its config inlined, and no key outside production', () => {
+test('the built /search.js has its config inlined, and no key when the build got none', () => {
   const src = readFileSync(join(dist, 'search.js'), 'utf8');
   assert.ok(!src.includes(CONFIG_MARKER), 'the config marker is still there');
   const core = loadSearchScript(src);
   assert.equal(core.config.index, DOCS_SEARCH_INDEX);
   assert.equal(core.config.host, 'https://api.headband.dev');
   assert.ok(core.config.titles.length > pages.length * 4);
-  if (process.env.VERCEL_ENV !== 'production') assert.equal(core.config.key, '');
+  if (!process.env.VURA_DOCS_SEARCH_KEY) assert.equal(core.config.key, '');
   assert.doesNotMatch(src, /hb_adm_/, 'an admin key must never reach the browser');
 });
 
@@ -158,7 +158,7 @@ test('a sync that fails warns, never throws, and still writes the box', async ()
   const result = await runDocsSearch({
     staticDir: dir,
     groups: DOC_GROUPS,
-    env: { VERCEL_ENV: 'production', VURA_DOCS_ADMIN_KEY: 'hb_adm_test', VURA_DOCS_SEARCH_KEY: 'hb_src_test' },
+    env: { DOCS_SEARCH_SYNC: '1', VURA_DOCS_ADMIN_KEY: 'hb_adm_test', VURA_DOCS_SEARCH_KEY: 'hb_src_test' },
     fetch: async () => {
       throw new Error('connect ECONNREFUSED');
     },
@@ -178,7 +178,7 @@ test('records that do not look whole never reach the index', async () => {
   const result = await runDocsSearch({
     staticDir: dir,
     groups: DOC_GROUPS,
-    env: { VERCEL_ENV: 'production', VURA_DOCS_ADMIN_KEY: 'hb_adm_test' },
+    env: { DOCS_SEARCH_SYNC: '1', VURA_DOCS_ADMIN_KEY: 'hb_adm_test' },
     fetch: async () => {
       calls++;
       return new Response('{}');
@@ -196,14 +196,14 @@ test('records that do not look whole never reach the index', async () => {
 
 // --- sync -------------------------------------------------------------------------
 
-test('only a production build with an admin key syncs', () => {
+test('only a build that was asked to, with an admin key, syncs', () => {
   assert.equal(syncPlan({}).run, false);
-  assert.equal(syncPlan({ VERCEL_ENV: 'preview', VURA_DOCS_ADMIN_KEY: 'hb_adm_x' }).run, false);
-  assert.match(syncPlan({ VERCEL_ENV: 'production' }).reason, /not set/);
-  assert.match(syncPlan({ VERCEL_ENV: 'production', VURA_DOCS_ADMIN_KEY: 'hb_src_x' }).reason, /not an admin key/);
-  const plan = syncPlan({ VERCEL_ENV: 'production', VURA_DOCS_ADMIN_KEY: ' hb_adm_x ' });
+  assert.equal(syncPlan({ VURA_DOCS_ADMIN_KEY: 'hb_adm_x' }).run, false);
+  assert.equal(syncPlan({ DOCS_SEARCH_SYNC: 'true', VURA_DOCS_ADMIN_KEY: 'hb_adm_x' }).run, false);
+  assert.match(syncPlan({ DOCS_SEARCH_SYNC: '1' }).reason, /not set/);
+  assert.match(syncPlan({ DOCS_SEARCH_SYNC: '1', VURA_DOCS_ADMIN_KEY: 'hb_src_x' }).reason, /not an admin key/);
+  const plan = syncPlan({ DOCS_SEARCH_SYNC: '1', VURA_DOCS_ADMIN_KEY: ' hb_adm_x ' });
   assert.deepEqual(plan, { run: true, adminKey: 'hb_adm_x', host: 'https://api.headband.dev' });
-  assert.equal(syncPlan({ DOCS_SEARCH_SYNC: '1', VURA_DOCS_ADMIN_KEY: 'hb_adm_x' }).run, true);
 });
 
 test('records that miss a page, prose or anchors are refused', () => {
