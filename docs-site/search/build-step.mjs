@@ -3,9 +3,9 @@
 // 1. Builds the records from the pages the build just wrote (records.mjs).
 // 2. Writes <prefix>/search-index.json (scoped to this version only) and
 //    <prefix>/search.js (../search.js with its version-scoped config inlined).
-// 3. On a Vercel production build for the latest unprefixed docs with
-//    VURA_DOCS_ADMIN_KEY, or when DOCS_SEARCH_SYNC=1 asks for it, syncs the
-//    index on Headband (sync.mjs). Archived versions never touch Headband.
+// 3. For the latest unprefixed docs, when DOCS_SEARCH_SYNC=1 asks for it, syncs
+//    the index on Headband (sync.mjs) with VURA_DOCS_ADMIN_KEY. Archived
+//    versions never touch Headband.
 //
 // Nothing here fails the build. Records that do not look whole leave the live
 // index as it is, and a failed sync warns: the box then still searches the
@@ -44,7 +44,7 @@ export function buildVersion() {
   return Math.floor(Date.now() / 1000);
 }
 
-/** The browser's search key, or "" when this build has none (local, previews, CI). */
+/** The browser's search key, or "" when this build has none (local, pull requests). */
 export function searchKey(env) {
   const key = env.VURA_DOCS_SEARCH_KEY?.trim() ?? '';
   return /^hb_src_\S+$/.test(key) ? key : '';

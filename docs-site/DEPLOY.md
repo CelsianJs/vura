@@ -1,39 +1,52 @@
 # Docs site deployment
 
-## Vercel project
+vura.io runs on Vura.
 
 | Field | Value |
 |---|---|
-| Project | `zvn-dev/vura` |
-| Domain | `vura.io` |
-| Org | `zvn-dev` (ZVN Dev) |
-| Build config | root `vercel.json` (governs the root-directory project) |
+| Project | `vura-io` (`4117e364-5b8a-4a04-a17c-e19e9604a18a`) in the Vura Dogfood team |
+| Domain | `vura.io`, and https://vura-io-fae244da.vura.app |
+| Deploys | `.github/workflows/deploy-docs-site.yml`, on every merge to `main` that touches the docs or Vura's version |
 
-## How the build works
+Until the DNS of vura.io changes, the Vercel project `zvn-dev/vura` also builds
+every merge, from the root `vercel.json`, and serves the domain.
 
-The root `vercel.json` at the repo root points Vercel at the docs site:
+## How a deploy works
 
-```json
-{
-  "buildCommand": "npm --prefix docs-site install && npm --prefix docs-site run build",
-  "outputDirectory": "docs-site/dist",
-  "trailingSlash": true
-}
+1. **Build** installs `docs-site`, builds it (`node build.mjs` writes
+   `docs-site/dist`) and updates the search index. It runs in the GitHub
+   environment `docs-search`, which holds the search keys.
+2. **Deploy** takes those files and uploads them with
+   `scripts/deploy-docs-site.mjs`. It runs in the environment `vura-sites`, which
+   holds the deploy token `VURA_TOKEN`.
+
+Both environments admit `main` only.
+
+The redirects are in `docs-site/vercel.json` and, the same, in the root
+`vercel.json`: `pnpm docs:snapshot` writes them and
+`scripts/check-version-redirects.mjs` checks them. The deploy script copies them
+to `docs-site/vura.json`, which is not checked in, and adds two headers. Vura
+takes 50 redirects, so it leaves out each one that only repeats another.
+
+## By hand
+
+```sh
+npm --prefix docs-site ci && npm --prefix docs-site run build
+node scripts/deploy-docs-site.mjs
 ```
 
-`docs-site/vercel.json` exists for local reference (`vercel dev` from inside
-`docs-site/`), but the **root `vercel.json` wins** for the Vercel project
-because the project is configured with no custom root directory.
+This needs `VURA_TOKEN` or a signed-in `vura-platform`. Build with
+`VURA_DOCS_SEARCH_KEY` (see below), or the search box asks its own small index
+instead of Headband.
 
-`sites/landing/index.html` (the former GitHub redirect) is now unused — it
-is superseded by the docs-site build. The file is left in place (harmless).
+## Going back
 
-## Preview deploys
+```sh
+npx vura-platform deployments 4117e364-5b8a-4a04-a17c-e19e9604a18a
+npx vura-platform deployment promote <deployment-id>
+```
 
-Vercel fires a preview deployment on every PR automatically. The "Vercel"
-check in the PR links to the preview URL. No extra configuration is needed —
-the Vercel GitHub integration is already installed on the `CelsianJs/vura`
-repository (confirmed via PR #23 and PR #24 Vercel checks).
+Then revert the merge, or the next deploy brings the change back.
 
 ## CI gate
 
@@ -48,26 +61,7 @@ touches `docs-site/**` or `packages/core/package.json`. It:
 4. Uploads `docs-site/dist` as a build artifact
 
 The `Docs site / build` check must be green before tagging a release
-(see RELEASING.md — the v0.5 gate).
-
-## Manual deploy / promotion
-
-Production deploys happen automatically on merge to `main`. To manually
-promote a preview:
-
-```sh
-vercel promote <deployment-url> --scope zvn-dev
-```
-
-Or use the Vercel dashboard → Deployments → Promote to Production.
-
-## `VERCEL_TOKEN`
-
-The `VERCEL_TOKEN` secret is needed only for CLI-driven deploys from CI.
-Preview/production deploys via the GitHub integration do not require it.
-If you need to add it: Vercel dashboard → Account Settings → Tokens →
-create a token scoped to `zvn-dev`, then add it as a repo secret
-`VERCEL_TOKEN`.
+(see RELEASING.md — the v0.5 gate). It deploys nothing.
 
 ## Docs search on Headband
 
@@ -80,21 +74,22 @@ or zero hits.
 |---|---|
 | Headband project | `Vura docs` (`6CgjRH8Qq_Ix`) in zvndev's org, branch `main` |
 | Index | `vura-docs` |
-| `VURA_DOCS_SEARCH_KEY` | Branch search key, Vercel production only. Inlined into `/search.js`: a search key is public by design |
-| `VURA_DOCS_ADMIN_KEY` | Branch admin key, Vercel production only, a Secret. Used only by the build's sync |
+| `VURA_DOCS_SEARCH_KEY` | Branch search key, a variable of the GitHub environment `docs-search`. Inlined into `/search.js`: a search key is public by design |
+| `VURA_DOCS_ADMIN_KEY` | Branch admin key, a secret of the same environment. Used only by the build's sync |
+| `DOCS_SEARCH_SYNC` | `1`, a variable of the same environment. Without it a build leaves the index alone |
 
 `node build.mjs` builds the records from the pages it just wrote
-(`search/records.mjs`) and writes `/search.js`. On a Vercel production build
-with the admin key it then syncs the index (`search/sync.mjs`): create the
+(`search/records.mjs`) and writes `/search.js`. With `DOCS_SEARCH_SYNC=1` and
+the admin key it then syncs the index (`search/sync.mjs`): create the
 index if missing, apply settings, write, wait, delete ids the docs no longer
 have. Each record carries the commit time, so an older build does not
 overwrite a newer one. Two syncs that overlap exactly can still leave the older
-docs; the next production build corrects that. Records that do not look whole are refused. A failed sync warns
+docs; the next deploy corrects that. Records that do not look whole are refused. A failed sync warns
 in the build log (`[docs-search] warning: ...`) and never fails the build.
-Previews and local builds skip it.
+Pull requests and local builds skip it.
 
-To sync by hand, make a branch admin key on the project for the run, then
-delete it (Vercel's copy is a Secret and cannot be read back):
+To sync by hand, start the workflow by hand. Without it, make a branch admin key
+on the project for the run, then delete it (GitHub's copy cannot be read back):
 
 ```sh
 VURA_DOCS_ADMIN_KEY=<branch admin key> DOCS_SEARCH_SYNC=1 node build.mjs

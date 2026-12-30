@@ -59,7 +59,7 @@
     for (var i = 0; i < titles.length; i++) known[titles[i].p + '#' + titles[i].a] = titles[i];
 
     function hrefFor(page, anchor) {
-      // Like the sidebar's links. Vercel adds the slash and keeps the fragment.
+      // Like the sidebar's links: no slash at the end.
       return (page.replace(/\/+$/, '') || '/') + (anchor ? '#' + encodeURIComponent(anchor) : '');
     }
 

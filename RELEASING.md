@@ -173,16 +173,9 @@ Record the workflow run and the final dist-tags in the release evidence.
 
 ## Docs site — vura.io
 
-The framework docs live in `docs-site/` and deploy to **vura.io** via the
-Vercel project `zvn-dev/vura`. The root `vercel.json` governs the build:
-
-```json
-{
-  "buildCommand": "npm --prefix docs-site install && npm --prefix docs-site run build",
-  "outputDirectory": "docs-site/dist",
-  "trailingSlash": true
-}
-```
+The framework docs live in `docs-site/` and deploy to **vura.io**, on Vura
+itself. `.github/workflows/deploy-docs-site.yml` builds and uploads them on
+every merge to `main` that touches `docs-site/**` or `packages/core/package.json`.
 
 The `Docs site` CI workflow (`.github/workflows/docs-site.yml`) runs on every
 PR and push that touches `docs-site/**` or `packages/core/package.json`. It
@@ -190,7 +183,7 @@ builds the site, checks for broken links (skipping external GitHub URLs whose
 target paths only exist post-merge), and asserts that the version badge in
 `dist/index.html` matches `packages/core/package.json`.
 
-Preview deployments fire automatically on every PR via the Vercel GitHub
-integration — the "Vercel" check in each PR links to the preview URL.
+Pull requests get no preview address. The workflow run keeps the built site as
+the artifact `docs-site-dist`.
 
 For more detail see `docs-site/DEPLOY.md`.

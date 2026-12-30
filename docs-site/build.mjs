@@ -11,7 +11,7 @@
 //   agent feeds         -> /llms.txt, /llms-full.txt, and /v/<id>/llms{.txt,-full.txt}
 //
 // Two output shapes:
-//   default        -> dist/<clean-route>/index.html  (flat; served by Vercel for vura.io)
+//   default        -> dist/<clean-route>/index.html  (flat; what vura.io serves)
 //   --vura flag    -> dist/static/<clean-route>/index.html + dist/manifest.json
 //                    (the Vura Platform artifact shape ingested by `vura deploy`)
 //   --out <dir>    -> optional custom output directory (defaults to docs-site/dist)
@@ -464,7 +464,7 @@ ${head}
 }
 
 // ---------------------------------------------------------------------------
-// Write helpers (flat Vercel layout and --vura static/ + manifest.json layout)
+// Write helpers (flat layout and --vura static/ + manifest.json layout)
 // ---------------------------------------------------------------------------
 function writePage(routePath, html, filePath) {
   const normalizedUrl = routePath === '/' ? '/' : routePath.replace(/\/+$/, '');

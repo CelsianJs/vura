@@ -1,0 +1,91 @@
+name: Deploy docs site
+
+# Builds docs-site/ and uploads it to Vura (docs-site/DEPLOY.md). GitHub-hosted
+# runners, for the reason given in docs-site.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs-site/**'
+      - 'packages/core/package.json'
+      - 'scripts/deploy-docs-site.mjs'
+      - '.github/workflows/deploy-docs-site.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time, so an older one cannot finish last.
+concurrency:
+  group: deploy-docs-site-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  # Also updates the docs search index, so it holds that key.
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: docs-search
+    outputs:
+      artifact: ${{ steps.keep.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm --prefix docs-site ci
+
+      - name: Build
+        env:
+          VURA_DOCS_SEARCH_KEY: ${{ vars.VURA_DOCS_SEARCH_KEY }}
+          VURA_DOCS_ADMIN_KEY: ${{ secrets.VURA_DOCS_ADMIN_KEY }}
+          DOCS_SEARCH_SYNC: ${{ vars.DOCS_SEARCH_SYNC }}
+        run: npm --prefix docs-site run build
+
+      - name: Keep the build
+        id: keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: docs-site
+          path: docs-site/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  # The only job with the deploy token, so it runs nothing of the build. It
+  # takes the files by the ID the build job reported, and only into dist: a
+  # package.json or node_modules beside it would make the CLI run code from there.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: vura-sites
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      - name: Get the build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: docs-site/dist
+
+      - name: Install the Vura CLI
+        run: npx --yes vura-platform@0.6.6 --version
+
+      - name: Deploy
+        env:
+          VURA_TOKEN: ${{ secrets.VURA_TOKEN }}
+        run: node scripts/deploy-docs-site.mjs
