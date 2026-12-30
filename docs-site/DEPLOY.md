@@ -4,8 +4,8 @@ vura.io runs on Vura.
 
 | Field | Value |
 |---|---|
-| Project | `vura-io` (`4117e364-5b8a-4a04-a17c-e19e9604a18a`) in the Vura Dogfood team |
-| Domain | `vura.io`, and https://vura-io-fae244da.vura.app |
+| Project | `vura-io` (`d962062c-6e1c-42ff-9087-1169e79e0844`), the only one in the team Vura Docs |
+| Domain | `vura.io`, and https://vura-io-21f26cd2.vura.app |
 | Deploys | `.github/workflows/deploy-docs-site.yml`, on every merge to `main` that touches the docs or Vura's version |
 
 Until the DNS of vura.io changes, the Vercel project `zvn-dev/vura` also builds
@@ -18,7 +18,8 @@ every merge, from the root `vercel.json`, and serves the domain.
    environment `docs-search`, which holds the search keys.
 2. **Deploy** takes those files and uploads them with
    `scripts/deploy-docs-site.mjs`. It runs in the environment `vura-sites`, which
-   holds the deploy token `VURA_TOKEN`.
+   holds the deploy token `VURA_TOKEN`. A deploy token reaches every project of
+   its team, so this project has a team of its own.
 
 Both environments admit `main` only.
 
@@ -42,7 +43,7 @@ instead of Headband.
 ## Going back
 
 ```sh
-npx vura-platform deployments 4117e364-5b8a-4a04-a17c-e19e9604a18a
+npx vura-platform deployments d962062c-6e1c-42ff-9087-1169e79e0844
 npx vura-platform deployment promote <deployment-id>
 ```
 

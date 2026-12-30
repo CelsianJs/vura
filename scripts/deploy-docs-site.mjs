@@ -15,7 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SITE = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'docs-site');
-const PROJECT = '4117e364-5b8a-4a04-a17c-e19e9604a18a';
+const PROJECT = 'd962062c-6e1c-42ff-9087-1169e79e0844';
 const CLI = 'vura-platform@0.6.6';
 
 const HEADERS = {

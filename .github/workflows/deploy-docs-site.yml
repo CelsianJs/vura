@@ -29,6 +29,7 @@ jobs:
     environment: docs-search
     outputs:
       artifact: ${{ steps.keep.outputs.artifact-id }}
+      attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -66,7 +67,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: vura-sites
+    env:
+      # npx picks the newest packages the CLI allows. This date stops that, so
+      # raise it together with the CLI's version in scripts/deploy-docs-site.mjs.
+      npm_config_before: '2026-12-29T03:00:00Z'
     steps:
+      # The docs may be newer by now. "Re-run all jobs" builds them again from main.
+      - name: Refuse the build of an earlier attempt
+        if: needs.build.outputs.attempt != github.run_attempt
+        run: |
+          echo '::error title=Not deployed::This is the build of an earlier attempt. Choose "Re-run all jobs" instead.'
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
